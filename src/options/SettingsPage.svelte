@@ -329,6 +329,10 @@
 
 	/** Save Profile: block on global collision, warn (non-blocking) on unmapped. */
 	function saveProfile(): void {
+		// Hard-block save while any controller action is unbound (the red coverage
+		// banner). The Save Profile button is also disabled in this state; this guard
+		// is the defensive floor for keyboard/programmatic invocation.
+		if (!bindsComplete) return;
 		const g = $state.snapshot(draftGlobals) as Globals;
 		const p = $state.snapshot(draftProfile) as Profile;
 		const issues = validateBindPlan(g, p);
@@ -675,7 +679,7 @@
 			{/if}
 			<button
 				type="button"
-				class="bg-pad-green text-pad-bg cursor-pointer rounded-md px-3.5 py-1.5 text-sm font-semibold hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50"
+				class="bg-pad-green text-pad-white cursor-pointer rounded-md px-3.5 py-1.5 text-sm font-semibold hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50"
 				disabled={!globalsDirty}
 				onclick={saveGlobal}
 			>
@@ -775,8 +779,9 @@
 			{/if}
 			<button
 				type="button"
-				class="bg-pad-green text-pad-bg cursor-pointer rounded-md px-3.5 py-1.5 text-sm font-semibold hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50"
-				disabled={!profileDirty}
+				class="bg-pad-green text-pad-white cursor-pointer rounded-md px-3.5 py-1.5 text-sm font-semibold hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50"
+				disabled={!profileDirty || !bindsComplete}
+				title={!bindsComplete ? m.opt_unmapped_warning({}, { locale }) : undefined}
 				onclick={saveProfile}
 			>
 				{m.opt_save_profile({}, { locale })}

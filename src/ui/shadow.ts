@@ -98,8 +98,6 @@ export type OverlayProps = {
 	iconUrl: string;
 	/** Mirror of config.enabled — drives the on/off subtitle + orb dim. */
 	enabled: boolean;
-	toggleCombo: Combo;
-	helpCombo: Combo;
 	/** Invoked when the user closes via the close button or backdrop click. */
 	onClose: () => void;
 	/** Open the advanced settings page (keybinds are configured there, not here). */

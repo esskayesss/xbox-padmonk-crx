@@ -131,8 +131,6 @@ function main(): void {
 		controllerUrl,
 		iconUrl,
 		enabled: config.enabled,
-		toggleCombo: config.toggleCombo,
-		helpCombo: config.helpCombo,
 		onClose: closeOverlay,
 		onConfigure: openOptions,
 		profiles,

@@ -136,13 +136,19 @@
 	}
 
 	// Outside-interaction close. Lives over a game in a shadow root, so we watch
-	// window pointerdown and close when the target is outside our root. Bound
-	// only while open; the $effect cleanup detaches it on close/destroy.
+	// window pointerdown and close when the click is outside our root. We test
+	// e.composedPath() (NOT e.target): a window-level listener sees the event
+	// RETARGETED to the shadow host, so `rootEl.contains(e.target)` is always
+	// false (the host is an ancestor of rootEl, not a descendant) — which would
+	// fire closePanel on every pointerdown, including on our own options, closing
+	// the panel before the option's click can select. composedPath() pierces the
+	// shadow boundary and includes rootEl for in-panel clicks. Bound only while
+	// open; the $effect cleanup detaches it on close/destroy.
 	$effect(() => {
 		if (!open) return;
 		const onWindowPointerDown = (e: PointerEvent) => {
-			const target = e.target as Node | null;
-			if (rootEl && target && !rootEl.contains(target)) closePanel();
+			const path = e.composedPath();
+			if (rootEl && !path.includes(rootEl)) closePanel();
 		};
 		window.addEventListener('pointerdown', onWindowPointerDown, true);
 		return () => window.removeEventListener('pointerdown', onWindowPointerDown, true);

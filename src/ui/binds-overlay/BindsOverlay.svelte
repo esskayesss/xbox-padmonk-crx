@@ -19,11 +19,10 @@
 	// aspect-ratio, and absolute positioning use inline var(--color-pad-*)/rgba
 	// matched to the legacy CSS — no raw hex.
 	import { prettyInput } from '../../core/labels';
-	import { comboLabel } from '../../core/combos';
 	import { actionEq, allBindsConfigured } from '../../core/controller-actions';
 	import { m, t } from '../../core/i18n';
 	import ProfileSelect from './ProfileSelect.svelte';
-	import type { Action, Bindings, Combo } from '../../core/types';
+	import type { Action, Bindings } from '../../core/types';
 	import type { Locale, MessageKey } from '../../core/i18n';
 
 	interface Props {
@@ -34,8 +33,6 @@
 		controllerUrl: string;
 		iconUrl: string;
 		enabled: boolean;
-		toggleCombo: Combo;
-		helpCombo: Combo;
 		onClose: () => void;
 		onConfigure: () => void;
 		// --- Bind Profiles (header dropselect + save-as-default) -----------------
@@ -54,8 +51,6 @@
 		controllerUrl,
 		iconUrl,
 		enabled,
-		toggleCombo,
-		helpCombo,
 		onClose,
 		onConfigure,
 		profiles,
@@ -252,19 +247,27 @@
 							<span class="text-pad-accent" aria-hidden="true">★</span>
 						</button>
 					{/if}
-					<span class="text-pad-muted text-xs whitespace-nowrap max-binds:whitespace-normal">
-						{m.overlay_shortcut_hint(
-							{ toggle: comboLabel(toggleCombo, locale), close: comboLabel(helpCombo, locale) },
-							{ locale },
-						)}
-					</span>
 					<button
 						type="button"
-						class="bg-pad-white text-pad-ink hover:bg-pad-key flex cursor-pointer flex-col items-start rounded-sm px-3 py-2"
+						class="bg-pad-white text-pad-ink hover:bg-pad-key flex cursor-pointer items-center gap-1.5 rounded-sm px-3 py-2"
 						onclick={onConfigure}
 					>
 						<span class="text-sm">{m.overlay_configure({}, { locale })}</span>
-						<span class="mt-1 text-lg leading-none" aria-hidden="true">↗</span>
+						<span class="text-base leading-none" aria-hidden="true">↗</span>
+					</button>
+					<button
+						type="button"
+						class="pad-surface text-pad-text hover:bg-pad-key/10 grid size-9 shrink-0 cursor-pointer place-items-center rounded-sm border text-xl leading-none"
+						aria-label={m.overlay_close({}, { locale })}
+						title={m.overlay_close({}, { locale })}
+						onpointerdown={stop}
+						onmousedown={stop}
+						onclick={(e) => {
+							e.stopPropagation();
+							onClose();
+						}}
+					>
+						<span aria-hidden="true">×</span>
 					</button>
 				</div>
 			</div>
