@@ -164,6 +164,8 @@
 	"overlay_profile_panel_label": "Vybrat profil",
 	"overlay_save_default_game": "Nastavit jako výchozí pro {game}",
 	"overlay_save_default_global": "Nastavit jako globální výchozí",
+	"overlay_scope_game": "Výchozí pro hru",
+	"overlay_scope_global": "Globální výchozí",
 	"overlay_toast_loaded": "Načten profil {profile} pro {game}",
 	"lang_name_cs": "Čeština",
 	"opt_conflict_title": "Přeřadit vstup?",

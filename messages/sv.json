@@ -164,6 +164,8 @@
 	"overlay_profile_panel_label": "Välj profil",
 	"overlay_save_default_game": "Ange som standard för {game}",
 	"overlay_save_default_global": "Ange som global standard",
+	"overlay_scope_game": "Spelstandard",
+	"overlay_scope_global": "Global standard",
 	"overlay_toast_loaded": "Laddade {profile} för {game}",
 	"lang_name_sv": "Svenska",
 	"opt_conflict_title": "Tilldela om indata?",

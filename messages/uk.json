@@ -164,6 +164,8 @@
 	"overlay_profile_panel_label": "Вибрати профіль",
 	"overlay_save_default_game": "Установити за замовчуванням для {game}",
 	"overlay_save_default_global": "Установити глобальним за замовчуванням",
+	"overlay_scope_game": "За замовчуванням для гри",
+	"overlay_scope_global": "Глобальний за замовчуванням",
 	"overlay_toast_loaded": "Завантажено профіль {profile} для {game}",
 	"lang_name_uk": "Українська",
 	"opt_conflict_title": "Перепризначити ввід?",

@@ -110,8 +110,12 @@ export type OverlayProps = {
 	activeProfileId: string;
 	/** The captured human name for the current game, or null. */
 	gameName: string | null;
+	/** Best-effort poster/box-art URL for the current game, or '' when unknown. */
+	gameImageUrl: string;
 	/** The current default profile id for THIS context (game default or global). */
 	contextDefaultProfileId: string;
+	/** Whether a per-game default is in effect ('game') or the global one ('global'). */
+	contextScope: 'game' | 'global';
 	/** Session-local profile switch (no durable write). */
 	onSelectProfile: (id: string) => void;
 	/** Save the active profile as the default for the current context (durable). */

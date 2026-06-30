@@ -86,6 +86,12 @@ export interface SeenGame {
 	slug: string;
 	/** Last-seen timestamp (ms epoch); finite. */
 	lastSeen: number;
+	/**
+	 * Best-effort poster/box-art URL captured from the live Xbox page (Microsoft
+	 * Store catalog image, e.g. store-images.s-microsoft.com). Optional: absent
+	 * until art is seen, and never required for resolution — purely cosmetic.
+	 */
+	imageUrl?: string;
 }
 
 /** The durable store persisted under the `profiles` key. */
@@ -349,6 +355,7 @@ export function normalizeProfilesState(raw: unknown): ProfilesState {
 				name: typeof v.name === 'string' ? v.name : '',
 				slug: typeof v.slug === 'string' ? v.slug : '',
 				lastSeen: finiteNum(v.lastSeen, now),
+				...(typeof v.imageUrl === 'string' && v.imageUrl ? { imageUrl: v.imageUrl } : {}),
 			};
 		}
 	}

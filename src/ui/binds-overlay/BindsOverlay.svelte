@@ -39,7 +39,9 @@
 		profiles: { id: string; name: string }[];
 		activeProfileId: string;
 		gameName: string | null;
+		gameImageUrl: string;
 		contextDefaultProfileId: string;
+		contextScope: 'game' | 'global';
 		onSelectProfile: (id: string) => void;
 		onSaveAsDefault: () => void;
 	}
@@ -56,7 +58,9 @@
 		profiles,
 		activeProfileId,
 		gameName,
+		gameImageUrl,
 		contextDefaultProfileId,
+		contextScope,
 		onSelectProfile,
 		onSaveAsDefault,
 	}: Props = $props();
@@ -234,7 +238,7 @@
 					{#if showSaveDefault}
 						<button
 							type="button"
-							class="pad-surface text-pad-text hover:bg-pad-key/10 grid size-9 shrink-0 cursor-pointer place-items-center rounded-sm border text-base leading-none"
+							class="pad-surface text-pad-text hover:bg-pad-key/10 grid size-9 shrink-0 cursor-pointer place-items-center rounded-sm border"
 							aria-label={saveDefaultLabel}
 							title={saveDefaultLabel}
 							onpointerdown={stop}
@@ -244,7 +248,20 @@
 								onSaveAsDefault();
 							}}
 						>
-							<span class="text-pad-accent" aria-hidden="true">★</span>
+							<!-- Floppy-disk "save" glyph (clearer than a star = bookmark). -->
+							<svg
+								class="text-pad-accent size-4.5"
+								viewBox="0 0 24 24"
+								fill="none"
+								stroke="currentColor"
+								stroke-width="2"
+								stroke-linecap="round"
+								stroke-linejoin="round"
+								aria-hidden="true"
+							>
+								<path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2Z" />
+								<path d="M17 21v-8H7v8M7 3v5h8" />
+							</svg>
 						</button>
 					{/if}
 					<button
@@ -269,6 +286,31 @@
 					>
 						<span aria-hidden="true">×</span>
 					</button>
+				</div>
+			</div>
+
+			<!-- Context strip: which default is in effect + (best-effort) game poster. -->
+			<div
+				class="bg-pad-bg-2/60 border-pad-chip mb-4 flex items-center gap-3 rounded-sm border px-3 py-2"
+			>
+				{#if gameImageUrl}
+					<img
+						src={gameImageUrl}
+						alt={gameName ?? ''}
+						class="border-pad-chip h-12 w-9 shrink-0 rounded-xs border object-cover"
+						loading="lazy"
+					/>
+				{/if}
+				<div class="min-w-0">
+					{#if gameName}
+						<div class="text-pad-text truncate text-sm font-semibold">{gameName}</div>
+					{/if}
+					<div class="text-pad-muted flex items-center gap-1.5 text-xs tracking-wide uppercase">
+						<span class="text-pad-accent" aria-hidden="true">●</span>
+						{contextScope === 'game'
+							? m.overlay_scope_game({}, { locale })
+							: m.overlay_scope_global({}, { locale })}
+					</div>
 				</div>
 			</div>
 

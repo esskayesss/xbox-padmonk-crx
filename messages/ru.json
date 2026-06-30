@@ -164,6 +164,8 @@
 	"overlay_profile_panel_label": "Выбрать профиль",
 	"overlay_save_default_game": "Назначить по умолчанию для {game}",
 	"overlay_save_default_global": "Назначить глобальным по умолчанию",
+	"overlay_scope_game": "По умолчанию для игры",
+	"overlay_scope_global": "Глобальный по умолчанию",
 	"overlay_toast_loaded": "Загружен профиль {profile} для {game}",
 	"lang_name_ru": "Русский",
 	"opt_conflict_title": "Переназначить ввод?",

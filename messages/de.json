@@ -164,6 +164,8 @@
 	"overlay_profile_panel_label": "Profil auswählen",
 	"overlay_save_default_game": "Als Standard für {game} festlegen",
 	"overlay_save_default_global": "Als globalen Standard festlegen",
+	"overlay_scope_game": "Spielstandard",
+	"overlay_scope_global": "Globaler Standard",
 	"overlay_toast_loaded": "{profile} für {game} geladen",
 	"lang_name_de": "Deutsch",
 	"opt_conflict_title": "Eingabe neu belegen?",

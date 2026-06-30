@@ -164,6 +164,8 @@
 	"overlay_profile_panel_label": "Seleziona profilo",
 	"overlay_save_default_game": "Imposta come predefinito per {game}",
 	"overlay_save_default_global": "Imposta come predefinito globale",
+	"overlay_scope_game": "Predefinito del gioco",
+	"overlay_scope_global": "Predefinito globale",
 	"overlay_toast_loaded": "{profile} caricato per {game}",
 	"lang_name_it": "Italiano",
 	"opt_conflict_title": "Riassegnare l’input?",

@@ -38,6 +38,7 @@
 				productId,
 				// name floor: captured name -> prettified slug -> productId (never blank).
 				name: game.name.trim() || prettifySlug(game.slug) || productId,
+				imageUrl: game.imageUrl ?? '',
 				lastSeen: game.lastSeen,
 				profileId: pstate.gameDefaults[productId] ?? GLOBAL_SENTINEL,
 			}))
@@ -95,7 +96,19 @@
 			<tbody>
 				{#each rows as row (row.productId)}
 					<tr class="border-pad-chip border-b last:border-b-0">
-						<td class="text-pad-text/85 px-4 py-2.5 font-semibold">{row.name}</td>
+						<td class="px-4 py-2.5">
+							<div class="flex items-center gap-2.5">
+								{#if row.imageUrl}
+									<img
+										src={row.imageUrl}
+										alt={row.name}
+										class="border-pad-chip h-10 w-[30px] shrink-0 rounded-xs border object-cover"
+										loading="lazy"
+									/>
+								{/if}
+								<span class="text-pad-text/85 font-semibold">{row.name}</span>
+							</div>
+						</td>
 						<td class="px-4 py-2.5">
 							<select
 								class="pad-number rounded-sm px-2 py-1 text-sm"

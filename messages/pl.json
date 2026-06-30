@@ -164,6 +164,8 @@
 	"overlay_profile_panel_label": "Wybierz profil",
 	"overlay_save_default_game": "Ustaw jako domyślny dla {game}",
 	"overlay_save_default_global": "Ustaw jako domyślny globalny",
+	"overlay_scope_game": "Domyślny dla gry",
+	"overlay_scope_global": "Domyślny globalny",
 	"overlay_toast_loaded": "Wczytano profil {profile} dla {game}",
 	"lang_name_pl": "Polski",
 	"opt_conflict_title": "Zmienić przypisanie?",

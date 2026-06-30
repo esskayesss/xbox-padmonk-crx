@@ -57,8 +57,12 @@ interface BridgePayload {
 	slug: string | null;
 	/** The captured human name for productId from the seen-games registry, or null. */
 	gameName: string | null;
+	/** Best-effort poster/box-art URL for the current game, or '' when unknown. */
+	gameImageUrl: string;
 	/** The current default profile id for THIS context (game default or global). */
 	contextDefaultProfileId: string;
+	/** Whether a per-game default is in effect ('game') or the global one ('global'). */
+	contextScope: 'game' | 'global';
 }
 
 /** chrome.runtime.getURL with a guard for when chrome.* is unavailable. */
@@ -97,6 +101,38 @@ let slug: string | null = null;
 // churn (document.title may settle late; we accept the first real name we see).
 const upsertedGames = new Set<string>();
 
+// Poster-art throttle: stop scanning the DOM for a product's box art once we've
+// captured a URL for it this page load (the durable record then persists it).
+const capturedImages = new Set<string>();
+
+/**
+ * Best-effort poster/box-art URL for the current game, scraped from the live
+ * page. Prefers the largest Microsoft Store catalog image already rendered
+ * (store-images.s-microsoft.com — the box/hero art), falling back to an og:image
+ * meta tag. Returns '' when nothing suitable is on the page (e.g. the bare
+ * /stream/ surface). Cosmetic only; never gates resolution.
+ */
+function extractGameImageUrl(): string {
+	try {
+		let best = '';
+		let bestArea = 0;
+		for (const img of Array.from(document.images)) {
+			const src = img.currentSrc || img.src;
+			if (!src || !src.includes('store-images.s-microsoft.com')) continue;
+			const area = (img.naturalWidth || img.width || 0) * (img.naturalHeight || img.height || 0);
+			if (area >= bestArea) {
+				bestArea = area;
+				best = src;
+			}
+		}
+		if (best) return best;
+		const og = document.querySelector('meta[property="og:image"]')?.getAttribute('content') ?? '';
+		return og.startsWith('http') ? og : '';
+	} catch {
+		return '';
+	}
+}
+
 // Serialize resolveAndPost: init, the 1s nav poll, and onProfilesChanged can all
 // fire concurrently. Each run reads/writes module-scoped resolution state and
 // awaits storage — left unguarded, two runs interleave and tear the TabProfile /
@@ -116,7 +152,9 @@ const EMPTY_CONTEXT = {
 	productId: null as string | null,
 	slug: null as string | null,
 	gameName: null as string | null,
+	gameImageUrl: '',
 	contextDefaultProfileId: '',
+	contextScope: 'global' as 'game' | 'global',
 };
 
 // The last full payload we posted — replayed verbatim when MAIN sends `hello`
@@ -150,9 +188,12 @@ function postResolved(): void {
 	const config = projectProfileConfig(pstate, activeProfileId);
 	const profiles = pstate.profiles.map((p) => ({ id: p.id, name: p.name }));
 	const gameName = productId ? (pstate.seenGames[productId]?.name ?? null) : null;
+	const gameImageUrl = productId ? (pstate.seenGames[productId]?.imageUrl ?? '') : '';
+	const hasGameDefault = productId != null && pstate.gameDefaults[productId] != null;
 	const contextDefaultProfileId = productId
 		? (pstate.gameDefaults[productId] ?? pstate.globalDefaultProfileId)
 		: pstate.globalDefaultProfileId;
+	const contextScope: 'game' | 'global' = hasGameDefault ? 'game' : 'global';
 	lastPayload = {
 		__padmonk: 'config',
 		config,
@@ -162,7 +203,9 @@ function postResolved(): void {
 		productId,
 		slug,
 		gameName,
+		gameImageUrl,
 		contextDefaultProfileId,
+		contextScope,
 	};
 	window.postMessage(lastPayload, '*');
 }
@@ -238,30 +281,39 @@ async function resolveAndPost(isNavigation: boolean): Promise<void> {
 		});
 	}
 
-	// Seen-games (durable label registry). Capture the human name once per game
-	// per load; only write when it actually differs from what we already stored.
-	if (nextProductId && !upsertedGames.has(nextProductId)) {
+	// Seen-games (durable label registry + poster art). Capture the human name and
+	// box art once per game per load; only write when something actually differs.
+	if (nextProductId) {
 		// Display name may be a slug fallback; titleName is '' unless a REAL document
 		// title was captured (empty slug ⇒ boilerplate/empty titles return '').
 		const name = gameNameFromTitle(document.title, nextSlug ?? '');
 		const titleName = gameNameFromTitle(document.title, '');
-		if (name) {
+		const imageUrl = extractGameImageUrl();
+		const needName = name !== '' && !upsertedGames.has(nextProductId);
+		const needImage = imageUrl !== '' && !capturedImages.has(nextProductId);
+		if (needName || needImage) {
 			// Merge onto the FRESHEST state, not the possibly-stale module pstate: a
 			// concurrent durable save (save-as-default / set-enabled) may have landed.
 			// upsertSeenGame only touches seenGames, so merging preserves that save.
 			const freshNow = await readProfilesState();
-			if (name !== freshNow.seenGames[nextProductId]?.name) {
+			const prev = freshNow.seenGames[nextProductId];
+			const nextName = name || prev?.name || '';
+			const nextImage = imageUrl || prev?.imageUrl || '';
+			const changed = !prev || prev.name !== nextName || (prev.imageUrl ?? '') !== nextImage;
+			if (changed && (nextName !== '' || nextImage !== '')) {
 				const merged = upsertSeenGame(freshNow, nextProductId, {
-					name,
+					name: nextName,
 					slug: nextSlug ?? '',
 					lastSeen: Date.now(),
+					...(nextImage ? { imageUrl: nextImage } : {}),
 				});
 				pstate = merged;
 				await writeProfilesState(merged);
 			}
-			// Only LOCK once a real title settled; a slug-fallback entry stays retryable
-			// so the durable name upgrades when the document title finally arrives.
-			if (titleName !== '') upsertedGames.add(nextProductId);
+			// Only LOCK the name once a real title settled; a slug-fallback entry stays
+			// retryable so the durable name upgrades when the title finally arrives.
+			if (name !== '' && titleName !== '') upsertedGames.add(nextProductId);
+			if (imageUrl !== '') capturedImages.add(nextProductId);
 		}
 	}
 

@@ -164,6 +164,8 @@
 	"overlay_profile_panel_label": "プロファイルを選択",
 	"overlay_save_default_game": "{game} の既定に設定",
 	"overlay_save_default_global": "グローバルの既定に設定",
+	"overlay_scope_game": "ゲームの既定",
+	"overlay_scope_global": "グローバルの既定",
 	"overlay_toast_loaded": "{game} に {profile} を読み込みました",
 	"lang_name_ja": "日本語",
 	"opt_conflict_title": "入力を再割り当てしますか？",

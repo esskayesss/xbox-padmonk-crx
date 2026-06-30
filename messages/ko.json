@@ -164,6 +164,8 @@
 	"overlay_profile_panel_label": "프로필 선택",
 	"overlay_save_default_game": "{game} 의 기본값으로 설정",
 	"overlay_save_default_global": "전역 기본값으로 설정",
+	"overlay_scope_game": "게임 기본값",
+	"overlay_scope_global": "전역 기본값",
 	"overlay_toast_loaded": "{game} 에 {profile} 불러옴",
 	"lang_name_ko": "한국어",
 	"opt_conflict_title": "입력을 재할당할까요?",

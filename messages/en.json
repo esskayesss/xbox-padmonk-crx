@@ -190,6 +190,8 @@
 	"overlay_profile_panel_label": "Select profile",
 	"overlay_save_default_game": "Set as default for {game}",
 	"overlay_save_default_global": "Set as the global default",
+	"overlay_scope_game": "Game default",
+	"overlay_scope_global": "Global default",
 	"overlay_toast_loaded": "Loaded {profile} for {game}",
 	"lang_name_en": "English",
 	"opt_mapping_title": "Game → Profile mapping",

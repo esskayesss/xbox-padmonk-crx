@@ -64,7 +64,9 @@ function main(): void {
 	let profiles: { id: string; name: string }[] = [];
 	let activeProfileId = '';
 	let gameName: string | null = null;
+	let gameImageUrl = '';
 	let contextDefaultProfileId = '';
+	let contextScope: 'game' | 'global' = 'global';
 
 	// Auto-load toast state. `id` bumps on every new toast so re-showing the same
 	// profile/game retriggers the Toast component's dismiss timer.
@@ -136,7 +138,9 @@ function main(): void {
 		profiles,
 		activeProfileId,
 		gameName,
+		gameImageUrl,
 		contextDefaultProfileId,
+		contextScope,
 		onSelectProfile,
 		onSaveAsDefault,
 	});
@@ -344,9 +348,11 @@ function main(): void {
 		}
 		if (typeof d.activeProfileId === 'string') activeProfileId = d.activeProfileId;
 		gameName = typeof d.gameName === 'string' ? d.gameName : null;
+		gameImageUrl = typeof d.gameImageUrl === 'string' ? d.gameImageUrl : '';
 		if (typeof d.contextDefaultProfileId === 'string') {
 			contextDefaultProfileId = d.contextDefaultProfileId;
 		}
+		contextScope = d.contextScope === 'game' ? 'game' : 'global';
 		config = normalizeConfig(d.config);
 		refreshUi();
 	});

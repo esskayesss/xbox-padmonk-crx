@@ -164,6 +164,8 @@
 	"overlay_profile_panel_label": "Profiel selecteren",
 	"overlay_save_default_game": "Instellen als standaard voor {game}",
 	"overlay_save_default_global": "Instellen als globale standaard",
+	"overlay_scope_game": "Spelstandaard",
+	"overlay_scope_global": "Globale standaard",
 	"overlay_toast_loaded": "{profile} geladen voor {game}",
 	"lang_name_nl": "Nederlands",
 	"opt_conflict_title": "Invoer opnieuw toewijzen?",

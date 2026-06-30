@@ -164,6 +164,8 @@
 	"overlay_profile_panel_label": "选择配置文件",
 	"overlay_save_default_game": "设为 {game} 的默认",
 	"overlay_save_default_global": "设为全局默认",
+	"overlay_scope_game": "游戏默认",
+	"overlay_scope_global": "全局默认",
 	"overlay_toast_loaded": "已为 {game} 加载 {profile}",
 	"lang_name_zh-CN": "简体中文",
 	"opt_conflict_title": "重新分配输入？",

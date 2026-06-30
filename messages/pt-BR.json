@@ -164,6 +164,8 @@
 	"overlay_profile_panel_label": "Selecionar perfil",
 	"overlay_save_default_game": "Definir como padrão para {game}",
 	"overlay_save_default_global": "Definir como padrão global",
+	"overlay_scope_game": "Padrão do jogo",
+	"overlay_scope_global": "Padrão global",
 	"overlay_toast_loaded": "Perfil {profile} carregado para {game}",
 	"lang_name_pt-BR": "Português (Brasil)",
 	"opt_conflict_title": "Reatribuir entrada?",

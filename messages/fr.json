@@ -164,6 +164,8 @@
 	"overlay_profile_panel_label": "Sélectionner un profil",
 	"overlay_save_default_game": "Définir par défaut pour {game}",
 	"overlay_save_default_global": "Définir comme valeur par défaut globale",
+	"overlay_scope_game": "Par défaut du jeu",
+	"overlay_scope_global": "Par défaut global",
 	"overlay_toast_loaded": "{profile} chargé pour {game}",
 	"lang_name_fr": "Français",
 	"opt_conflict_title": "Réassigner l’entrée ?",

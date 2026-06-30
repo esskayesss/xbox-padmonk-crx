@@ -164,6 +164,8 @@
 	"overlay_profile_panel_label": "प्रोफ़ाइल चुनें",
 	"overlay_save_default_game": "{game} के लिए डिफ़ॉल्ट सेट करें",
 	"overlay_save_default_global": "ग्लोबल डिफ़ॉल्ट सेट करें",
+	"overlay_scope_game": "गेम डिफ़ॉल्ट",
+	"overlay_scope_global": "ग्लोबल डिफ़ॉल्ट",
 	"overlay_toast_loaded": "{game} के लिए {profile} लोड किया",
 	"lang_name_hi": "हिन्दी",
 	"opt_conflict_title": "इनपुट फिर से असाइन करें?",
