@@ -1,9 +1,18 @@
+import type { ProfilesState } from '../core/profiles';
 import {
-	clearTabProfile,
+	clearTabProfiles,
 	onProfilesChanged,
-	readProfilesState,
 	setSessionAccessLevel,
 } from '../shared/profiles-storage';
+import { ProfilesMutationOwner } from './profiles-mutations';
+import { gameRefFromPath } from '../content/page-match';
+import { isDeclaredContentSurface } from '../shared/surface-authorization';
+import {
+	parseProfilesWorkerRequest,
+	PROFILES_IMPORT,
+	PROFILES_MUTATION,
+	PROFILES_READ,
+} from '../shared/profiles-worker-protocol';
 
 const COLORED_ICON = {
 	16: 'icons/icon-16.png',
@@ -19,21 +28,61 @@ const DISABLED_ICON = {
 	128: 'icons/icon-disabled-128.png',
 };
 
+// Sole durable authority owner. Reads share its tail with mutations/imports so
+// initialization repair/recovery cannot overwrite a newer committed mutation.
+const profilesMutationOwner = new ProfilesMutationOwner();
+let observedActionAuthority: ProfilesState | null = null;
+
 async function setActionIcon(enabled: boolean): Promise<void> {
 	await chrome.action.setIcon({ path: enabled ? COLORED_ICON : DISABLED_ICON });
 	await chrome.action.setTitle({ title: enabled ? 'padmonk — ON' : 'padmonk — OFF' });
 }
 
 async function updateActionIconFromStorage(): Promise<void> {
-	const state = await readProfilesState();
-	await setActionIcon(state.globals.enabled);
+	try {
+		const state = await profilesMutationOwner.readAuthority();
+		if (observedActionAuthority && state.revision < observedActionAuthority.revision) return;
+		observedActionAuthority = state;
+		await setActionIcon(state.globals.enabled);
+	} catch (error) {
+		console.error('padmonk: action icon update failed:', error);
+	}
 }
 
-// Grant content scripts (untrusted contexts) the ability to write
-// chrome.storage.session, then sync the toolbar icon. Run on initial SW
-// evaluation and on both lifecycle events so the access level survives a
-// worker restart.
-void setSessionAccessLevel();
+async function updateActionIcon(enabled: boolean): Promise<void> {
+	try {
+		await setActionIcon(enabled);
+	} catch (error) {
+		console.error('padmonk: action icon update failed:', error);
+	}
+}
+
+async function clearTabProfileSafely(tabId: number): Promise<void> {
+	try {
+		await clearTabProfiles(tabId);
+	} catch (error) {
+		// Tab removal also fires while Chrome tears down storage during browser shutdown.
+		if (error instanceof Error && error.message.includes('The browser is shutting down.')) return;
+		console.error('padmonk: tab profile cleanup failed:', error);
+	}
+}
+
+// Worker lifecycle owns bounded access-level retries. Storage helper rejects
+// invocation failure; catches here prevent unhandled rejections on worker boot.
+const SESSION_ACCESS_RETRY_MS = 250;
+const SESSION_ACCESS_ATTEMPTS = 3;
+function configureSessionAccessLevel(attempt = 1): void {
+	void setSessionAccessLevel().catch((error: unknown) => {
+		console.warn(`padmonk: setSessionAccessLevel failed (attempt ${attempt}):`, error);
+		if (attempt < SESSION_ACCESS_ATTEMPTS) {
+			setTimeout(() => configureSessionAccessLevel(attempt + 1), SESSION_ACCESS_RETRY_MS);
+		}
+	});
+}
+
+// Grant content scripts session access, then sync toolbar icon. Repeat on
+// lifecycle events because access level may reset across browser updates.
+configureSessionAccessLevel();
 void updateActionIconFromStorage();
 
 // --- What's-new gating -----------------------------------------------------
@@ -71,7 +120,7 @@ function isMeaningful(prev: string | undefined, current: string): boolean {
 // permission, so no manifest change. lastWhatsNewVersion is a standalone
 // chrome.storage.local key, intentionally separate from the profiles store.
 chrome.runtime.onInstalled.addListener(({ reason, previousVersion }) => {
-	void setSessionAccessLevel();
+	configureSessionAccessLevel();
 	void updateActionIconFromStorage();
 	void (async () => {
 		try {
@@ -95,30 +144,159 @@ chrome.runtime.onInstalled.addListener(({ reason, previousVersion }) => {
 });
 
 chrome.runtime.onStartup.addListener(() => {
-	void setSessionAccessLevel();
+	configureSessionAccessLevel();
 	void updateActionIconFromStorage();
 });
 
-onProfilesChanged((state) => void setActionIcon(state.globals.enabled));
+onProfilesChanged((state) => {
+	if (observedActionAuthority && state.revision < observedActionAuthority.revision) return;
+	observedActionAuthority = state;
+	void updateActionIcon(state.globals.enabled);
+});
 
-// Content-script message relay. Two messages:
-//   - 'open-options': openOptionsPage isn't exposed to content scripts, so the
-//     bridge relays the request here.
-//   - 'whoami': the bridge has no direct way to learn its own tabId (needed to
-//     key chrome.storage.session). sender.tab.id is available here WITHOUT the
-//     `tabs` permission, so we hand it back. Returning true keeps the response
-//     channel open for the async sendResponse.
+function isExtensionDocumentSender(
+	sender: chrome.runtime.MessageSender,
+	path: 'src/options/index.html' | 'src/popup/index.html' | 'src/whatsnew/index.html',
+): boolean {
+	if (sender.id !== chrome.runtime.id || typeof sender.url !== 'string') return false;
+	try {
+		const expected = new URL(chrome.runtime.getURL(path));
+		const actual = new URL(sender.url);
+		if (
+			actual.origin !== expected.origin ||
+			actual.protocol !== expected.protocol ||
+			actual.host !== expected.host ||
+			actual.pathname !== expected.pathname
+		)
+			return false;
+		return sender.tab ? sender.frameId === 0 : sender.frameId === undefined;
+	} catch {
+		return false;
+	}
+}
+
+/** Import may only originate from this extension's top-level Options document. */
+function isOptionsImportSender(sender: chrome.runtime.MessageSender): boolean {
+	return isExtensionDocumentSender(sender, 'src/options/index.html');
+}
+
+/** Worker authority reads are available only to known extension pages or matched content. */
+function isProfilesReadSender(
+	sender: chrome.runtime.MessageSender,
+	contentContext: ContentBridgeContext | null,
+): boolean {
+	return (
+		contentContext !== null ||
+		isExtensionDocumentSender(sender, 'src/options/index.html') ||
+		isExtensionDocumentSender(sender, 'src/popup/index.html') ||
+		isExtensionDocumentSender(sender, 'src/whatsnew/index.html')
+	);
+}
+
+interface ContentBridgeContext {
+	productId: string | null;
+}
+
+/** Content scripts on declared Xbox/tester surfaces may relay in every matched frame. */
+function contentBridgeContext(sender: chrome.runtime.MessageSender): ContentBridgeContext | null {
+	if (sender.id !== chrome.runtime.id || !sender.tab || typeof sender.url !== 'string') return null;
+	try {
+		const url = new URL(sender.url);
+		return isDeclaredContentSurface(url)
+			? { productId: gameRefFromPath(url.pathname)?.productId ?? null }
+			: null;
+	} catch {
+		return null;
+	}
+}
+
+/** Content bridge gets only commands it needs; worker revalidates every payload. */
+function isAllowedContentMutation(command: unknown, context: ContentBridgeContext): boolean {
+	if (typeof command !== 'object' || command === null) return false;
+	const raw = command as Record<string, unknown>;
+	switch (raw.type) {
+		case 'update-globals': {
+			const patch = raw.patch;
+			return (
+				typeof patch === 'object' &&
+				patch !== null &&
+				Object.keys(patch).length === 1 &&
+				Object.hasOwn(patch, 'enabled') &&
+				typeof (patch as Record<string, unknown>).enabled === 'boolean'
+			);
+		}
+		case 'observe-seen-game':
+			return context.productId !== null && raw.productId === context.productId;
+		case 'set-game-default':
+			return context.productId !== null && raw.productId === context.productId;
+		case 'set-global-default':
+			return context.productId === null;
+		default:
+			return false;
+	}
+}
+
+// Content-bridge relays are accepted from every manifest-matched frame. Options/
+// popup retain their own extension-document mutation path. Worker context and
+// narrow command validation stay independent of page-world message input.
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+	const contentContext = contentBridgeContext(sender);
 	if (msg?.__padmonk === 'open-options') {
+		if (!contentContext) {
+			sendResponse({ ok: false, error: 'Unauthorized content bridge sender' });
+			return true;
+		}
 		void chrome.runtime.openOptionsPage();
 		return;
 	}
 	if (msg?.__padmonk === 'whoami') {
-		sendResponse({ tabId: sender.tab?.id ?? null });
+		sendResponse({
+			tabId: contentContext ? (sender.tab?.id ?? null) : null,
+			frameId: contentContext ? (sender.frameId ?? 0) : null,
+		});
 		return true;
+	}
+	const request = parseProfilesWorkerRequest(msg);
+	if (!request) return;
+	switch (request.__padmonk) {
+		case PROFILES_READ:
+			if (!isProfilesReadSender(sender, contentContext)) {
+				sendResponse({ ok: false, error: 'Unauthorized profiles read' });
+				return true;
+			}
+			void profilesMutationOwner.readAuthority().then(
+				(state) => sendResponse({ ok: true, state }),
+				(error: unknown) =>
+					sendResponse({
+						ok: false,
+						error: error instanceof Error ? error.message : String(error),
+					}),
+			);
+			return true;
+		case PROFILES_MUTATION: {
+			const extensionSender =
+				isExtensionDocumentSender(sender, 'src/options/index.html') ||
+				isExtensionDocumentSender(sender, 'src/popup/index.html');
+			if (
+				(!contentContext && !extensionSender) ||
+				(contentContext && !isAllowedContentMutation(request.command, contentContext))
+			) {
+				sendResponse({ ok: false, error: 'Unauthorized profiles mutation' });
+				return true;
+			}
+			void profilesMutationOwner.mutate(request.command).then(sendResponse);
+			return true;
+		}
+		case PROFILES_IMPORT:
+			if (!isOptionsImportSender(sender)) {
+				sendResponse({ ok: false, error: 'Unauthorized profiles import' });
+				return true;
+			}
+			void profilesMutationOwner.importValidated(request.state).then(sendResponse);
+			return true;
 	}
 });
 
 // Clean up a tab's ephemeral profile record when the tab closes. onRemoved +
 // sender.tab.id both work WITHOUT the `tabs` permission, so no manifest change.
-chrome.tabs.onRemoved.addListener((tabId) => void clearTabProfile(tabId));
+chrome.tabs.onRemoved.addListener((tabId) => void clearTabProfileSafely(tabId));

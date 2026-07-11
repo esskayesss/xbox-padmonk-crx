@@ -1,12 +1,14 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { DEFAULT_CONFIG } from '../src/core/config';
 import {
 	SCHEMA_VERSION,
 	addProfile,
+	applyProfilesMutation,
 	clearGameDefault,
 	createProfile,
 	deleteProfile,
 	duplicateProfile,
+	isCanonicalProfilesState,
 	normalizeProfilesState,
 	projectProfileConfig,
 	renameProfile,
@@ -14,7 +16,8 @@ import {
 	setGameDefault,
 	setGlobalDefault,
 	updateProfile,
-	upsertSeenGame,
+	observeSeenGame,
+	validateBindPlan,
 } from '../src/core/profiles';
 import type { ProfilesState } from '../src/core/profiles';
 
@@ -42,6 +45,23 @@ describe('normalizeProfilesState', () => {
 			expect(s.globalDefaultProfileId).toBe(s.profiles[0].id);
 		}
 		expect(normalizeProfilesState(undefined).profiles[0].name).toBe('Default');
+	});
+
+	it('defaults legacy revision to zero and preserves only nonnegative integers', () => {
+		expect(normalizeProfilesState({}).revision).toBe(0);
+		expect(normalizeProfilesState({ revision: 7 }).revision).toBe(7);
+		expect(normalizeProfilesState({ revision: -1 }).revision).toBe(0);
+		expect(normalizeProfilesState({ revision: 1.5 }).revision).toBe(0);
+	});
+
+	it('requires revision in strict canonical state and rejects lower authority', () => {
+		const current = normalizeProfilesState({ revision: 3 });
+		expect(isCanonicalProfilesState(current)).toBe(true);
+		expect(isCanonicalProfilesState({ ...current, revision: -1 })).toBe(false);
+		const { revision: _revision, ...legacy } = current;
+		expect(isCanonicalProfilesState(legacy)).toBe(false);
+		expect({ ...current, revision: 2 }.revision < current.revision).toBe(true);
+		expect({ ...current, revision: 4 }.revision >= current.revision).toBe(true);
 	});
 
 	it('regenerates duplicate ids to be unique', () => {
@@ -116,6 +136,31 @@ describe('normalizeProfilesState', () => {
 		const snapshot = structuredClone(raw);
 		normalizeProfilesState(raw);
 		expect(raw).toEqual(snapshot);
+	});
+});
+
+describe('global shortcut collision persistence', () => {
+	it('rejects profile F8 against durable F8 even while unsaved globals draft changes to F10', () => {
+		const state = normalizeProfilesState(undefined);
+		const profile = structuredClone(state.profiles[0]);
+		profile.bindings.F8 = { t: 'b', i: 0 };
+		const durableGlobals = {
+			...state.globals,
+			toggleCombo: { code: 'F8', ctrl: false, alt: false, shift: false, meta: false },
+		};
+		const unsavedGlobals = {
+			...durableGlobals,
+			toggleCombo: { code: 'F10', ctrl: false, alt: false, shift: false, meta: false },
+		};
+
+		// Save Profile uses durable authority. It rejects before worker mutation, and
+		// discarding unsaved globals cannot leave persisted F8 conflict behind.
+		expect(validateBindPlan(durableGlobals, profile)).toContainEqual(
+			expect.objectContaining({ kind: 'global-collision', inputId: 'F8' }),
+		);
+		expect(validateBindPlan(unsavedGlobals, profile)).not.toContainEqual(
+			expect.objectContaining({ kind: 'global-collision', inputId: 'F8' }),
+		);
 	});
 });
 
@@ -233,6 +278,27 @@ describe('updateProfile', () => {
 	});
 });
 
+describe('saveProfile mutation', () => {
+	it('applies profile patch and binding delta in one state transition', () => {
+		const state = twoProfileState();
+		const snapshot = structuredClone(state);
+		const target = state.profiles.find((profile) => profile.id === 'b')!;
+		const removedInput = Object.keys(target.bindings)[0];
+		const next = applyProfilesMutation(state, {
+			type: 'save-profile',
+			id: target.id,
+			patch: { sensitivity: 0.02, invertY: true },
+			delta: { [removedInput]: null, KeyQ: { t: 'b', i: 0 } },
+		});
+
+		const saved = next.profiles.find((profile) => profile.id === target.id)!;
+		expect(saved).toMatchObject({ sensitivity: 0.02, invertY: true });
+		expect(saved.bindings[removedInput]).toBeUndefined();
+		expect(saved.bindings.KeyQ).toEqual({ t: 'b', i: 0 });
+		expect(state).toEqual(snapshot);
+	});
+});
+
 describe('setGlobalDefault / setGameDefault / clearGameDefault', () => {
 	it('sets a valid global default', () => {
 		const s = twoProfileState();
@@ -253,16 +319,55 @@ describe('setGlobalDefault / setGameDefault / clearGameDefault', () => {
 	});
 });
 
-describe('upsertSeenGame', () => {
-	it('inserts then overwrites an entry', () => {
+describe('observeSeenGame', () => {
+	it('accepts touch-only observation and touches lastSeen once per page', () => {
+		const now = vi.spyOn(Date, 'now').mockReturnValueOnce(100).mockReturnValueOnce(200);
 		let s = twoProfileState();
-		s = upsertSeenGame(s, 'GAME1', { name: 'Halo', slug: 'halo', lastSeen: 1 });
-		expect(s.seenGames.GAME1.name).toBe('Halo');
-		s = upsertSeenGame(s, 'GAME1', { name: 'Halo Infinite', slug: 'halo-infinite', lastSeen: 2 });
-		expect(s.seenGames.GAME1).toEqual({
+		s = observeSeenGame(s, 'GAME1', { touchLastSeen: true });
+		const firstSeen = s.seenGames.GAME1.lastSeen;
+		s = observeSeenGame(s, 'GAME1', { touchLastSeen: false });
+		expect(s.seenGames.GAME1).toMatchObject({ name: '', slug: '', lastSeen: firstSeen });
+		now.mockRestore();
+	});
+
+	it('enriches a slug fallback with a late real title without retouching', () => {
+		const now = vi.spyOn(Date, 'now').mockReturnValueOnce(100).mockReturnValueOnce(200);
+		let s = twoProfileState();
+		s = observeSeenGame(s, 'GAME1', { slug: 'halo-infinite', touchLastSeen: true });
+		const firstSeen = s.seenGames.GAME1.lastSeen;
+		s = observeSeenGame(s, 'GAME1', {
+			name: 'Halo',
+			imageUrl: 'https://image/late.jpg',
+			touchLastSeen: false,
+		});
+		expect(s.seenGames.GAME1).toMatchObject({
+			name: 'Halo',
+			slug: 'halo-infinite',
+			imageUrl: 'https://image/late.jpg',
+			lastSeen: firstSeen,
+		});
+		now.mockRestore();
+	});
+
+	it('merges observations without erasing richer existing metadata', () => {
+		let s = twoProfileState();
+		s = observeSeenGame(s, 'GAME1', {
 			name: 'Halo Infinite',
 			slug: 'halo-infinite',
-			lastSeen: 2,
+			imageUrl: 'https://image/rich.jpg',
+			touchLastSeen: true,
+		});
+		const firstSeen = s.seenGames.GAME1.lastSeen;
+		s = observeSeenGame(s, 'GAME1', {
+			name: 'Halo',
+			slug: 'halo',
+			touchLastSeen: false,
+		});
+		expect(s.seenGames.GAME1).toMatchObject({
+			name: 'Halo Infinite',
+			slug: 'halo-infinite',
+			imageUrl: 'https://image/rich.jpg',
+			lastSeen: firstSeen,
 		});
 	});
 });

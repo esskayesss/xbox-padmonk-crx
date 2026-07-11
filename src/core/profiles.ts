@@ -1,9 +1,8 @@
 // Profile store: data model + pure, framework-free helpers.
 //
-// This module is the FOUNDATIONAL contract for the "Bind Profiles" feature
-// (see docs/plans/profiles-and-game-defaults.md §§2,3,6). It owns:
+// This module owns:
 //   - the durable ProfilesState shape (key `profiles`),
-//   - the ephemeral per-tab TabProfile shape (key `tab:${tabId}`),
+//   - the ephemeral tab/frame TabProfile shape,
 //   - every pure transform over those shapes (normalize / resolve / mutate).
 //
 // Hard rules for this file:
@@ -25,6 +24,7 @@
 //   - `globalDefaultProfileId` references an existing profile (else profiles[0]).
 //   - `gameDefaults` values all reference existing profiles (dangling pruned).
 //   - `version === SCHEMA_VERSION`.
+//   - `revision` is a nonnegative, worker-owned durable authority sequence.
 //
 // The reuse-`normalizeConfig` choice is deliberate: config.ts already owns the
 // only correct definitions of "valid bindings" and "clamped aim", but keeps
@@ -34,9 +34,19 @@
 // global combos. This is the single defensive discipline for the whole feature.
 
 import { DEFAULT_CONFIG, normalizeConfig } from './config';
+import {
+	hasOnlyKeys,
+	isBindings,
+	isCombo,
+	isFiniteNumber,
+	isNonEmptyString,
+	isNonEmptyStringMap,
+	isSeenGames,
+	isSupportedLocale,
+} from './import-validation';
 import { CONTROLLER_ACTIONS, actionKey, buildDefaultBindings } from './controller-actions';
 import type { Locale } from '../paraglide/runtime.js';
-import type { Bindings, Combo, Config } from './types';
+import type { Action, Bindings, Combo, Config } from './types';
 
 /** Schema marker persisted with the store; bump on a breaking shape change. */
 export const SCHEMA_VERSION = 1;
@@ -80,6 +90,21 @@ export interface Globals {
 	helpCombo: Combo;
 }
 
+/** Fields a narrow profile update may change. Identity and timestamps stay owned by core. */
+export type ProfilePatch = Partial<
+	Pick<
+		Profile,
+		| 'name'
+		| 'bindings'
+		| 'sensitivity'
+		| 'smoothing'
+		| 'aimMin'
+		| 'aimCurve'
+		| 'invertY'
+		| 'lockPointerOnClick'
+	>
+>;
+
 /** A label registry entry: the human title last seen for a product id. */
 export interface SeenGame {
 	name: string;
@@ -98,6 +123,8 @@ export interface SeenGame {
 export interface ProfilesState {
 	/** Schema marker; always SCHEMA_VERSION after normalization. */
 	version: number;
+	/** Worker-owned monotonic authority sequence. Never imported as ordering authority. */
+	revision: number;
 	/** Non-empty list of profiles. */
 	profiles: Profile[];
 	/** Fallback profile id when no per-game default applies. */
@@ -110,21 +137,113 @@ export interface ProfilesState {
 	globals: Globals;
 }
 
+const PROFILES_STATE_KEYS = [
+	'version',
+	'revision',
+	'profiles',
+	'globalDefaultProfileId',
+	'gameDefaults',
+	'seenGames',
+	'globals',
+] as const;
+const PROFILE_KEYS = [
+	'id',
+	'name',
+	'bindings',
+	'sensitivity',
+	'smoothing',
+	'aimMin',
+	'aimCurve',
+	'invertY',
+	'lockPointerOnClick',
+	'createdAt',
+	'updatedAt',
+] as const;
+const GLOBAL_KEYS = ['enabled', 'locale', 'toggleCombo', 'helpCombo'] as const;
+
+function sameCanonicalJson(left: unknown, right: unknown): boolean {
+	if (left === right) return true;
+	if (Array.isArray(left) || Array.isArray(right)) {
+		return (
+			Array.isArray(left) &&
+			Array.isArray(right) &&
+			left.length === right.length &&
+			left.every((value, index) => sameCanonicalJson(value, right[index]))
+		);
+	}
+	if (!isRecord(left) || !isRecord(right)) return false;
+	const leftKeys = Object.keys(left).sort((a, b) => a.localeCompare(b));
+	const rightKeys = Object.keys(right).sort((a, b) => a.localeCompare(b));
+	return (
+		leftKeys.length === rightKeys.length &&
+		leftKeys.every(
+			(key, index) => key === rightKeys[index] && sameCanonicalJson(left[key], right[key]),
+		)
+	);
+}
+
+/** Strictly accept only fully normalized state on privileged wire boundaries. */
+export function isCanonicalProfilesState(raw: unknown): raw is ProfilesState {
+	if (
+		!isRecord(raw) ||
+		!hasOnlyKeys(raw, PROFILES_STATE_KEYS) ||
+		raw.version !== SCHEMA_VERSION ||
+		!isNonnegativeInteger(raw.revision) ||
+		!Array.isArray(raw.profiles) ||
+		raw.profiles.length === 0 ||
+		!raw.profiles.every(
+			(profile) =>
+				isRecord(profile) &&
+				hasOnlyKeys(profile, PROFILE_KEYS) &&
+				isNonEmptyString(profile.id) &&
+				isNonEmptyString(profile.name) &&
+				isBindings(profile.bindings) &&
+				isFiniteNumber(profile.sensitivity) &&
+				isFiniteNumber(profile.smoothing) &&
+				isFiniteNumber(profile.aimMin) &&
+				isFiniteNumber(profile.aimCurve) &&
+				typeof profile.invertY === 'boolean' &&
+				typeof profile.lockPointerOnClick === 'boolean' &&
+				isFiniteNumber(profile.createdAt) &&
+				isFiniteNumber(profile.updatedAt),
+		) ||
+		!isRecord(raw.globals) ||
+		!hasOnlyKeys(raw.globals, GLOBAL_KEYS) ||
+		!isSupportedLocale(raw.globals.locale) ||
+		typeof raw.globals.enabled !== 'boolean' ||
+		!isCombo(raw.globals.toggleCombo) ||
+		!isCombo(raw.globals.helpCombo) ||
+		!isNonEmptyString(raw.globalDefaultProfileId) ||
+		!isNonEmptyStringMap(raw.gameDefaults) ||
+		!isSeenGames(raw.seenGames)
+	)
+		return false;
+	const profiles = raw.profiles as Profile[];
+	const ids = new Set(profiles.map((profile) => profile.id));
+	const names = new Set(profiles.map((profile) => profile.name));
+	return (
+		ids.size === profiles.length &&
+		names.size === profiles.length &&
+		ids.has(raw.globalDefaultProfileId) &&
+		Object.values(raw.gameDefaults).every((id) => ids.has(id)) &&
+		sameCanonicalJson(raw, normalizeProfilesState(raw))
+	);
+}
+
 /**
- * The ephemeral per-tab record kept in `chrome.storage.session` under
- * `tab:${tabId}`. Defined here (not in a chrome-aware module) so it stays a
+ * Ephemeral tab/frame record kept in `chrome.storage.session`. Defined here
+ * (not in a chrome-aware module) so it stays a
  * pure shape other layers can import without pulling in storage code.
  */
 export interface TabProfile {
 	productId: string | null;
 	slug: string | null;
 	profileId: string;
+	/** Unique token generated once by each content-script document. */
+	documentToken: string;
 	/**
-	 * True only for an EXPLICIT overlay pick. An auto-resolved record (a default
-	 * the bridge resolved and wrote back for popup display) is `false`. The bridge
-	 * honors this record as a precedence-1 session override ONLY when `explicit` is
-	 * true, so a durable default change (game/global) still reaches an open tab
-	 * while an explicit pick stays sticky. See content/bridge.ts resolveAndPost.
+	 * True only for an explicit overlay pick. Bridge honors it only when this token
+	 * matches current document, so SPA navigation stays sticky but full reloads reset.
 	 */
 	explicit: boolean;
 }
@@ -135,7 +254,7 @@ export type BindIssueKind = 'in-profile' | 'global-collision' | 'unmapped';
 /**
  * A typed binding issue. Which fields are set depends on `kind`:
  *   - 'global-collision': `inputId` + `comboKind` (blocking at save time).
- *   - 'unmapped':         `actionKey` (non-blocking warning at save time).
+ *   - 'unmapped':         `actionKey` (blocking coverage requirement at save time).
  *   - 'in-profile':       `inputId` + `currentActionKey` (produced at EDIT time
  *                          by `inProfileConflict`, NOT by `validateBindPlan`).
  */
@@ -159,6 +278,10 @@ function isRecord(v: unknown): v is Record<string, unknown> {
 /** Coerce to a finite number, else a fallback. */
 function finiteNum(value: unknown, fallback: number): number {
 	return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+}
+
+function isNonnegativeInteger(value: unknown): value is number {
+	return typeof value === 'number' && Number.isInteger(value) && value >= 0;
 }
 
 /**
@@ -362,6 +485,7 @@ export function normalizeProfilesState(raw: unknown): ProfilesState {
 
 	return {
 		version: SCHEMA_VERSION,
+		revision: isNonnegativeInteger(src.revision) ? src.revision : 0,
 		profiles,
 		globalDefaultProfileId,
 		gameDefaults,
@@ -459,25 +583,41 @@ export function addProfile(state: ProfilesState, profile: Profile): ProfilesStat
 export function updateProfile(
 	state: ProfilesState,
 	id: string,
-	patch: Partial<
-		Pick<
-			Profile,
-			| 'name'
-			| 'bindings'
-			| 'sensitivity'
-			| 'smoothing'
-			| 'aimMin'
-			| 'aimCurve'
-			| 'invertY'
-			| 'lockPointerOnClick'
-		>
-	>,
+	patch: ProfilePatch,
 ): ProfilesState {
 	const now = Date.now();
 	const profiles = state.profiles.map((p) =>
 		p.id === id ? { ...p, ...patch, updatedAt: now } : p,
 	);
 	return normalizeProfilesState({ ...state, profiles });
+}
+
+/** Narrow binding mutation: each input writes an Action or null to delete it. */
+export type BindingDelta = Record<string, Action | null>;
+
+export function updateProfileBindings(
+	state: ProfilesState,
+	id: string,
+	delta: BindingDelta,
+): ProfilesState {
+	return saveProfile(state, id, {}, delta);
+}
+
+/** Apply profile fields and per-input binding changes as one normalized update. */
+export function saveProfile(
+	state: ProfilesState,
+	id: string,
+	patch: ProfilePatch,
+	delta: BindingDelta,
+): ProfilesState {
+	const profile = state.profiles.find((entry) => entry.id === id);
+	if (!profile) return state;
+	const bindings = { ...(patch.bindings ?? profile.bindings) };
+	for (const [inputId, action] of Object.entries(delta)) {
+		if (action) bindings[inputId] = action;
+		else delete bindings[inputId];
+	}
+	return updateProfile(state, id, { ...patch, bindings });
 }
 
 /** Rename a profile (no-op for unknown ids after normalize); bumps updatedAt. */
@@ -523,6 +663,11 @@ export function deleteProfile(state: ProfilesState, id: string): ProfilesState {
 	});
 }
 
+/** Patch globals through the canonical normalizer. */
+export function updateGlobals(state: ProfilesState, patch: Partial<Globals>): ProfilesState {
+	return normalizeProfilesState({ ...state, globals: { ...state.globals, ...patch } });
+}
+
 /** Set the global default profile (normalize falls back if the id is unknown). */
 export function setGlobalDefault(state: ProfilesState, profileId: string): ProfilesState {
 	return normalizeProfilesState({ ...state, globalDefaultProfileId: profileId });
@@ -549,16 +694,107 @@ export function clearGameDefault(state: ProfilesState, productId: string): Profi
 	return normalizeProfilesState({ ...state, gameDefaults });
 }
 
-/** Insert or update the label-registry entry for a product id. */
-export function upsertSeenGame(
+/**
+ * Merge one page observation into a game registry entry. Observations are
+ * deliberately partial: callers never send a stale whole record, so concurrent
+ * name/art captures cannot erase fields discovered by another context.
+ */
+export interface SeenGameObservation {
+	name?: string;
+	slug?: string;
+	imageUrl?: string;
+	/** True only for first observation of this product in one page lifetime. */
+	touchLastSeen: boolean;
+}
+
+function richerText(existing: string, incoming: string | undefined): string {
+	const candidate = incoming?.trim() ?? '';
+	if (!candidate) return existing;
+	return candidate.length > existing.trim().length ? candidate : existing;
+}
+
+function richerGameName(existing: SeenGame | undefined, incoming: string | undefined): string {
+	return richerText(existing?.name ?? '', incoming);
+}
+
+/** Atomically merge a partial observation against current worker authority. */
+export function observeSeenGame(
 	state: ProfilesState,
 	productId: string,
-	game: SeenGame,
+	observation: SeenGameObservation,
 ): ProfilesState {
+	const existing = state.seenGames[productId];
+	const now = Date.now();
+	const name = richerGameName(existing, observation.name);
+	const slug = richerText(existing?.slug ?? '', observation.slug);
+	const imageUrl = observation.imageUrl?.trim() || existing?.imageUrl;
+	const game: SeenGame = {
+		name,
+		slug,
+		// Bridge permits exactly one touch/page. Later art/title enrichment preserves
+		// this timestamp rather than making sort order churn.
+		lastSeen: observation.touchLastSeen || !existing ? now : existing.lastSeen,
+		...(imageUrl ? { imageUrl } : {}),
+	};
 	return normalizeProfilesState({
 		...state,
 		seenGames: { ...state.seenGames, [productId]: game },
 	});
+}
+
+/**
+ * Serialized worker mutations accept only narrow operations. Full-state imports
+ * use the dedicated validated worker route.
+ */
+export type ProfilesMutationCommand =
+	| { type: 'add-profile'; profile: Profile }
+	| { type: 'update-profile'; id: string; patch: ProfilePatch }
+	| { type: 'update-profile-bindings'; id: string; delta: BindingDelta }
+	| { type: 'save-profile'; id: string; patch: ProfilePatch; delta: BindingDelta }
+	| { type: 'rename-profile'; id: string; name: string }
+	| { type: 'duplicate-profile'; id: string }
+	| { type: 'delete-profile'; id: string }
+	| { type: 'update-globals'; patch: Partial<Globals> }
+	| { type: 'set-global-default'; profileId: string }
+	| { type: 'set-game-default'; productId: string; profileId: string }
+	| { type: 'clear-game-default'; productId: string }
+	| { type: 'observe-seen-game'; productId: string; observation: SeenGameObservation };
+
+/** Apply one ProfilesMutationCommand without I/O. */
+export function applyProfilesMutation(
+	state: ProfilesState,
+	command: ProfilesMutationCommand,
+): ProfilesState {
+	switch (command.type) {
+		case 'add-profile':
+			return addProfile(state, command.profile);
+		case 'update-profile':
+			return updateProfile(state, command.id, command.patch);
+		case 'update-profile-bindings':
+			return updateProfileBindings(state, command.id, command.delta);
+		case 'save-profile':
+			return saveProfile(state, command.id, command.patch, command.delta);
+		case 'rename-profile':
+			return renameProfile(state, command.id, command.name);
+		case 'duplicate-profile':
+			return duplicateProfile(state, command.id);
+		case 'delete-profile':
+			return deleteProfile(state, command.id);
+		case 'update-globals':
+			return updateGlobals(state, command.patch);
+		case 'set-global-default':
+			return setGlobalDefault(state, command.profileId);
+		case 'set-game-default':
+			return setGameDefault(state, command.productId, command.profileId);
+		case 'clear-game-default':
+			return clearGameDefault(state, command.productId);
+		case 'observe-seen-game':
+			return observeSeenGame(state, command.productId, command.observation);
+		default: {
+			const unknownCommand: never = command;
+			throw new Error(`Unknown profiles mutation: ${String(unknownCommand)}`);
+		}
+	}
 }
 
 /**
@@ -611,9 +847,8 @@ export function migrateLegacyConfig(rawConfig: unknown): ProfilesState {
  *     ids can never equal a keyboard combo code, so they're naturally excluded.
  *     One issue per offending combo (`comboKind: 'toggle' | 'help'`).
  *
- *   - 'unmapped' (WARNING, non-blocking): a controller action in the registry
- *     has no input bound to it in the draft. Saving is still allowed — a user
- *     may intentionally leave a bind empty.
+ *   - 'unmapped' (BLOCKING): a controller action in the registry has no input
+ *     bound to it in the draft. Every action needs coverage before profile save.
  *
  * NOTE: the third kind, 'in-profile', is NOT produced here. It is an EDIT-time
  * concern surfaced by `inProfileConflict` when the user assigns one inputId that
@@ -630,7 +865,7 @@ export function validateBindPlan(draftGlobals: Globals, draftProfile: Profile): 
 		if (comboKind) issues.push({ kind: 'global-collision', inputId, comboKind });
 	}
 
-	// Unmapped registry actions (warning).
+	// Unmapped registry actions (blocking coverage requirement).
 	const bound = new Set<string>();
 	for (const action of Object.values(draftProfile.bindings)) bound.add(actionKey(action));
 	for (const entry of CONTROLLER_ACTIONS) {

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_CONFIG } from '../src/core/config';
-import { migrateLegacyConfig, normalizeProfilesState } from '../src/core/profiles';
+import { normalizeProfilesState } from '../src/core/profiles';
 import type { ProfilesState, TabProfile } from '../src/core/profiles';
 
 // ---- in-memory chrome.storage mock -----------------------------------------
@@ -8,7 +8,7 @@ import type { ProfilesState, TabProfile } from '../src/core/profiles';
 // Models chrome.storage.local + .sync + .session as plain object stores plus a
 // shared onChanged dispatcher, so we can assert local-first reads, sync->local
 // migration, legacy-config migration + key removal, the debounced sync backup,
-// onChanged normalization, and per-tab session round-trips without a real
+// onChanged normalization, and tab/frame session round-trips without a real
 // browser. .session additionally carries a setAccessLevel spy.
 
 type Store = Record<string, unknown>;
@@ -22,15 +22,42 @@ let syncStore: Store;
 let sessionStore: Store;
 let listeners: ChangeListener[];
 let setAccessLevelSpy: ReturnType<typeof vi.fn>;
+let lastErrorMessage: string | undefined;
+let syncOperations: string[];
+let syncQuotaBytes: number | null;
+
+const SYNC_INDEX_KEY = 'profiles:sync-index';
+const SYNC_CHUNK_PREFIX = 'profiles:sync:';
+const CHROME_SYNC_TOTAL_BYTES = 102_400;
+const SYNC_MAX_DECODED_BYTES = 24 * 1024;
+
+function storageBytes(store: Store): number {
+	return Object.entries(store).reduce(
+		(total, [key, value]) =>
+			total + new TextEncoder().encode(key + JSON.stringify(value)).byteLength,
+		0,
+	);
+}
 
 function makeArea(store: () => Store, area: chrome.storage.AreaName) {
 	return {
-		get(key: string, cb: (items: Store) => void) {
+		get(key: string | null, cb: (items: Store) => void) {
 			const s = store();
-			cb(key in s ? { [key]: s[key] } : {});
+			cb(key === null ? { ...s } : key in s ? { [key]: s[key] } : {});
 		},
 		set(items: Store, cb?: () => void) {
+			if (area === 'sync') syncOperations.push(`set:${Object.keys(items).join(',')}`);
 			const s = store();
+			if (
+				area === 'sync' &&
+				syncQuotaBytes !== null &&
+				storageBytes({ ...s, ...items }) > syncQuotaBytes
+			) {
+				lastErrorMessage = 'MAX_TOTAL_BYTES quota exceeded';
+				cb?.();
+				lastErrorMessage = undefined;
+				return;
+			}
 			const changes: { [k: string]: chrome.storage.StorageChange } = {};
 			for (const [k, v] of Object.entries(items)) {
 				changes[k] = { oldValue: s[k], newValue: v };
@@ -39,12 +66,15 @@ function makeArea(store: () => Store, area: chrome.storage.AreaName) {
 			cb?.();
 			for (const l of listeners) l(changes, area);
 		},
-		remove(key: string, cb?: () => void) {
+		remove(key: string | string[], cb?: () => void) {
+			if (area === 'sync')
+				syncOperations.push(`remove:${(Array.isArray(key) ? key : [key]).join(',')}`);
 			const s = store();
 			const changes: { [k: string]: chrome.storage.StorageChange } = {};
-			if (key in s) {
-				changes[key] = { oldValue: s[key], newValue: undefined };
-				delete s[key];
+			for (const current of Array.isArray(key) ? key : [key]) {
+				if (!(current in s)) continue;
+				changes[current] = { oldValue: s[current], newValue: undefined };
+				delete s[current];
 			}
 			cb?.();
 			for (const l of listeners) l(changes, area);
@@ -58,6 +88,11 @@ function installChrome(withSession = true) {
 	};
 	session.setAccessLevel = setAccessLevelSpy;
 	(globalThis as unknown as { chrome: unknown }).chrome = {
+		runtime: {
+			get lastError() {
+				return lastErrorMessage ? { message: lastErrorMessage } : undefined;
+			},
+		},
 		storage: {
 			local: makeArea(() => localStore, 'local'),
 			sync: makeArea(() => syncStore, 'sync'),
@@ -78,6 +113,9 @@ beforeEach(() => {
 	sessionStore = {};
 	listeners = [];
 	setAccessLevelSpy = vi.fn(() => Promise.resolve());
+	lastErrorMessage = undefined;
+	syncOperations = [];
+	syncQuotaBytes = null;
 	vi.useFakeTimers();
 	installChrome();
 });
@@ -88,8 +126,77 @@ afterEach(() => {
 });
 
 // Re-import fresh each test so the module-level debounce timer is isolated.
-async function loadStorage() {
+function loadStorage() {
 	return import('../src/shared/profiles-storage');
+}
+
+function syncChunkKeys(): string[] {
+	return Object.keys(syncStore).filter((key) => key.startsWith(SYNC_CHUNK_PREFIX));
+}
+
+function readChunkedSyncState(): ProfilesState {
+	const index = syncStore[SYNC_INDEX_KEY] as { generation: string; chunkCount: number };
+	const encoded = Array.from(
+		{ length: index.chunkCount },
+		(_, chunk) => syncStore[`${SYNC_CHUNK_PREFIX}${index.generation}:${chunk}`] as string,
+	).join('');
+	const binary = atob(encoded);
+	const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
+	try {
+		return JSON.parse(new TextDecoder().decode(bytes)) as ProfilesState;
+	} catch (error) {
+		throw new Error(`invalid test Sync backup: ${String(error)}`);
+	}
+}
+
+function putChunkedGeneration(generation: string, state: ProfilesState): string[] {
+	const json = JSON.stringify(normalizeProfilesState({ ...state, seenGames: {} }));
+	const bytes = new TextEncoder().encode(json);
+	const binary = String.fromCharCode(...bytes);
+	const encoded = btoa(binary);
+	const chunks = Array.from({ length: Math.ceil(encoded.length / 6_000) }, (_, index) =>
+		encoded.slice(index * 6_000, (index + 1) * 6_000),
+	);
+	for (const [index, chunk] of chunks.entries()) {
+		syncStore[`${SYNC_CHUNK_PREFIX}${generation}:${index}`] = chunk;
+	}
+	syncStore[SYNC_INDEX_KEY] = {
+		format: 1,
+		generation,
+		chunkCount: chunks.length,
+		byteLength: bytes.byteLength,
+		revision: state.revision,
+	};
+	return chunks.map((_, index) => `${SYNC_CHUNK_PREFIX}${generation}:${index}`);
+}
+
+async function flushSyncBackup(): Promise<void> {
+	await vi.advanceTimersByTimeAsync(400);
+}
+
+function syncPayloadBytes(state: ProfilesState): number {
+	return new TextEncoder().encode(JSON.stringify({ ...state, seenGames: {} })).byteLength;
+}
+
+function maxSyncPayloadState(locale: ProfilesState['globals']['locale']): ProfilesState {
+	const base = normalizeProfilesState(undefined);
+	const profileId = base.profiles[0].id;
+	const withoutDefaults = normalizeProfilesState({
+		...base,
+		globals: { ...base.globals, locale },
+		gameDefaults: {},
+	});
+	const keyLength =
+		SYNC_MAX_DECODED_BYTES -
+		syncPayloadBytes(withoutDefaults) -
+		JSON.stringify(profileId).length -
+		3; // key quotes + colon
+	const state = normalizeProfilesState({
+		...withoutDefaults,
+		gameDefaults: { ['x'.repeat(keyLength)]: profileId },
+	});
+	expect(syncPayloadBytes(state)).toBe(SYNC_MAX_DECODED_BYTES);
+	return state;
 }
 
 describe('readProfilesState', () => {
@@ -98,28 +205,108 @@ describe('readProfilesState', () => {
 		const raw = normalizeProfilesState(undefined);
 		raw.profiles[0].sensitivity = 999;
 		localStore.profiles = raw;
-		const { readProfilesState } = await loadStorage();
-		const state = await readProfilesState();
+		const { initializeProfilesState } = await loadStorage();
+		const state = await initializeProfilesState();
 		expect(state.profiles[0].sensitivity).toBe(0.05); // clamped
 		expect(syncStore.profiles).toBeUndefined(); // local hit: sync untouched
 	});
 
-	it('falls back to sync and migrates the profiles store into local', async () => {
+	it('recovers sync state into local, then refreshes stripped sync backup', async () => {
 		const raw = normalizeProfilesState(undefined);
 		raw.globals.enabled = false;
+		raw.seenGames = { GAME1: { name: 'Halo', slug: 'halo', lastSeen: 1 } };
 		syncStore.profiles = raw;
-		const { readProfilesState } = await loadStorage();
-		const state = await readProfilesState();
+		const { initializeProfilesState } = await loadStorage();
+		const state = await initializeProfilesState();
 		expect(state.globals.enabled).toBe(false);
-		// migrated copy now lives in local
-		expect((localStore.profiles as ProfilesState).globals.enabled).toBe(false);
+		// Recovered local authority keeps registry data.
+		expect((localStore.profiles as ProfilesState).seenGames).toEqual(raw.seenGames);
+		await flushSyncBackup();
+		// Refreshed backup remains bounded after verified local recovery.
+		expect(readChunkedSyncState().seenGames).toEqual({});
+		expect(syncStore.profiles).toBeUndefined();
+	});
+
+	it('migrates a valid revisionless monolith to revision 0', async () => {
+		const current = normalizeProfilesState(undefined);
+		current.globals.locale = 'ja';
+		const { revision: _revision, ...legacy } = current;
+		syncStore.profiles = legacy;
+		const { initializeProfilesState } = await loadStorage();
+		await expect(initializeProfilesState()).resolves.toMatchObject({
+			revision: 0,
+			globals: { locale: 'ja' },
+		});
+		expect((localStore.profiles as ProfilesState).revision).toBe(0);
+	});
+
+	it.each([
+		'not a ProfilesState',
+		{},
+		{ version: 1, profiles: [] },
+		{ version: 1, profiles: [{}], globalDefaultProfileId: 'missing', gameDefaults: {} },
+	])('fails closed for malformed monolithic Sync value %#', async (malformed) => {
+		syncStore.profiles = malformed;
+		const { initializeProfilesState } = await loadStorage();
+		await expect(initializeProfilesState()).rejects.toThrow('incomplete or corrupt');
+		expect(localStore.profiles).toBeUndefined();
+		expect(syncStore.profiles).toBe(malformed);
+	});
+
+	it.each([
+		{ format: 1, generation: 'oversized-count', chunkCount: 7, byteLength: 0, revision: 0 },
+		{ format: 1, generation: 'oversized-bytes', chunkCount: 1, byteLength: 24_577, revision: 0 },
+	])('rejects Sync index metadata outside conservative quota bounds', async (index) => {
+		syncStore[SYNC_INDEX_KEY] = index;
+		const { initializeProfilesState } = await loadStorage();
+		await expect(initializeProfilesState()).rejects.toThrow('incomplete or corrupt');
+		expect(localStore.profiles).toBeUndefined();
+		expect(syncStore[SYNC_INDEX_KEY]).toEqual(index);
+	});
+
+	it('rejects sync exceptions instead of treating failure as absent', async () => {
+		const originalGet = chrome.storage.sync.get;
+		chrome.storage.sync.get = () => {
+			throw new Error('sync offline');
+		};
+		const { initializeProfilesState } = await loadStorage();
+		await expect(initializeProfilesState()).rejects.toThrow('sync offline');
+		chrome.storage.sync.get = originalGet;
+	});
+
+	it('persists one canonical repair, refreshes its backup, and never repairs again', async () => {
+		localStore.profiles = {
+			profiles: [
+				{ id: 'duplicate', name: 'One', createdAt: 'bad', updatedAt: null },
+				{ id: 'duplicate', name: 'Two', createdAt: Infinity, updatedAt: {} },
+			],
+			seenGames: { GAME1: { name: 'Halo', slug: 'halo', lastSeen: 1 } },
+		};
+		const local = chrome.storage.local as unknown as {
+			set: (items: Store, cb?: () => void) => void;
+		};
+		const originalSet = local.set;
+		const set = vi.fn(originalSet);
+		local.set = set;
+		const { initializeProfilesState } = await loadStorage();
+		const first = await initializeProfilesState();
+		const persisted = structuredClone(localStore.profiles);
+		expect(set).toHaveBeenCalledTimes(1);
+
+		const second = await initializeProfilesState();
+		expect(set).toHaveBeenCalledTimes(1);
+		expect(new Set(first.profiles.map((p) => p.id)).size).toBe(2);
+		expect(second).toEqual(first);
+		expect(localStore.profiles).toEqual(persisted);
+		await flushSyncBackup();
+		expect(readChunkedSyncState().seenGames).toEqual({});
 	});
 
 	it('migrates a legacy config key, persists profiles, and removes the legacy key from both areas', async () => {
 		localStore.config = { ...DEFAULT_CONFIG, sensitivity: 0.02 };
 		syncStore.config = { ...DEFAULT_CONFIG, sensitivity: 0.02 };
-		const { readProfilesState } = await loadStorage();
-		const state = await readProfilesState();
+		const { initializeProfilesState } = await loadStorage();
+		const state = await initializeProfilesState();
 
 		// One Default profile carrying the migrated per-profile fields.
 		expect(state.profiles).toHaveLength(1);
@@ -132,9 +319,34 @@ describe('readProfilesState', () => {
 		expect('config' in localStore).toBe(false);
 		expect('config' in syncStore).toBe(false);
 
-		// Debounced sync backup of the new store lands at 400ms.
+		// Debounced chunked Sync backup lands at 400ms.
+		await flushSyncBackup();
+		expect(syncStore[SYNC_INDEX_KEY]).toBeDefined();
+		expect(syncStore.profiles).toBeUndefined();
+	});
+
+	it('retains legacy config when verified local profiles persistence fails', async () => {
+		const legacy = { ...DEFAULT_CONFIG, sensitivity: 0.02 };
+		localStore.config = legacy;
+		syncStore.config = legacy;
+		const local = chrome.storage.local as unknown as {
+			set: (items: Store, cb?: () => void) => void;
+		};
+		const originalSet = local.set;
+		local.set = (_items, cb) => {
+			// Chrome reports a failed set before committing destination data.
+			lastErrorMessage = 'disk full';
+			cb?.();
+			lastErrorMessage = undefined;
+		};
+		const { initializeProfilesState } = await loadStorage();
+		await expect(initializeProfilesState()).rejects.toThrow('disk full');
+		expect(localStore.config).toEqual(legacy);
+		expect(syncStore.config).toEqual(legacy);
+		expect(localStore.profiles).toBeUndefined();
 		await vi.advanceTimersByTimeAsync(400);
-		expect(syncStore.profiles).toBeDefined();
+		expect(syncStore.profiles).toBeUndefined();
+		local.set = originalSet;
 	});
 
 	it('seeds one Default profile and the locale from chrome.i18n on true first run', async () => {
@@ -142,8 +354,8 @@ describe('readProfilesState', () => {
 			getUILanguage: vi.fn(() => 'pt-PT'),
 		} as unknown as typeof chrome.i18n;
 
-		const { readProfilesState } = await loadStorage();
-		const seeded = await readProfilesState();
+		const { initializeProfilesState } = await loadStorage();
+		const seeded = await initializeProfilesState();
 		expect(seeded.profiles).toHaveLength(1);
 		expect(seeded.profiles[0].name).toBe('Default');
 		expect(seeded.globals.locale).toBe('pt-BR');
@@ -151,37 +363,131 @@ describe('readProfilesState', () => {
 	});
 
 	it('returns a normalized Default with base locale when nothing stored and chrome.i18n is absent', async () => {
-		const { readProfilesState } = await loadStorage();
-		const state = await readProfilesState();
+		const { initializeProfilesState } = await loadStorage();
+		const state = await initializeProfilesState();
 		expect(state.profiles).toHaveLength(1);
 		expect(state.globals.locale).toBe(DEFAULT_CONFIG.locale);
 	});
 });
 
 describe('writeProfilesState', () => {
-	it('writes local immediately and debounces the sync backup', async () => {
+	it('writes local immediately, then publishes chunks before index', async () => {
 		const { writeProfilesState } = await loadStorage();
 		const state = normalizeProfilesState(undefined);
 		state.globals.enabled = false;
 		await writeProfilesState(state);
-		expect((localStore.profiles as ProfilesState).globals.enabled).toBe(false); // instant
-		expect(syncStore.profiles).toBeUndefined(); // not yet
-		vi.advanceTimersByTime(400);
-		expect((syncStore.profiles as ProfilesState).globals.enabled).toBe(false); // debounced
+		expect((localStore.profiles as ProfilesState).globals.enabled).toBe(false);
+		expect(syncStore[SYNC_INDEX_KEY]).toBeUndefined();
+		await flushSyncBackup();
+		const indexAt = syncOperations.findIndex((operation) => operation === `set:${SYNC_INDEX_KEY}`);
+		const finalChunkAt = Math.max(
+			...syncOperations.map((operation, index) =>
+				operation.startsWith(`set:${SYNC_CHUNK_PREFIX}`) ? index : -1,
+			),
+		);
+		expect(indexAt).toBeGreaterThan(finalChunkAt);
+		expect(readChunkedSyncState().globals.enabled).toBe(false);
 	});
 
-	it('coalesces rapid writes into one sync backup', async () => {
+	it('rejects chrome.runtime.lastError from local writes', async () => {
+		const local = chrome.storage.local as unknown as {
+			set: (items: Store, cb?: () => void) => void;
+		};
+		const originalSet = local.set;
+		local.set = (items, cb) => {
+			lastErrorMessage = 'quota exceeded';
+			originalSet(items, cb);
+			lastErrorMessage = undefined;
+		};
+		const { writeProfilesState } = await loadStorage();
+		await expect(writeProfilesState(normalizeProfilesState(undefined))).rejects.toThrow(
+			'quota exceeded',
+		);
+		local.set = originalSet;
+	});
+
+	it('coalesces rapid writes into one chunked sync backup', async () => {
 		const { writeProfilesState } = await loadStorage();
 		const base = normalizeProfilesState(undefined);
 		await writeProfilesState({ ...base, globals: { ...base.globals, locale: 'de' } });
 		await writeProfilesState({ ...base, globals: { ...base.globals, locale: 'es' } });
 		await writeProfilesState({ ...base, globals: { ...base.globals, locale: 'fr' } });
-		expect(syncStore.profiles).toBeUndefined();
-		vi.advanceTimersByTime(400);
-		expect((syncStore.profiles as ProfilesState).globals.locale).toBe('fr');
+		await flushSyncBackup();
+		expect(
+			syncOperations.filter((operation) => operation === `set:${SYNC_INDEX_KEY}`),
+		).toHaveLength(1);
+		expect(readChunkedSyncState().globals.locale).toBe('fr');
 	});
 
-	it('strips seenGames from the sync backup but keeps it full in local (8KB per-item quota)', async () => {
+	it('uses multiple safely-sized UTF-8/base64 chunks for large Unicode state', async () => {
+		const { writeProfilesState } = await loadStorage();
+		const base = normalizeProfilesState(undefined);
+		const profileId = base.profiles[0].id;
+		const state = normalizeProfilesState({
+			...base,
+			profiles: [{ ...base.profiles[0], name: '控制器'.repeat(13) }],
+			gameDefaults: Object.fromEntries(
+				Array.from({ length: 400 }, (_, index) => [`游戏-${index}-漢字`, profileId]),
+			),
+		});
+		await writeProfilesState(state);
+		await flushSyncBackup();
+		const chunks = syncChunkKeys();
+		expect(chunks.length).toBeGreaterThan(1);
+		for (const key of chunks) {
+			const bytes = new TextEncoder().encode(JSON.stringify({ [key]: syncStore[key] })).byteLength;
+			expect(bytes).toBeLessThan(8192);
+		}
+		expect(readChunkedSyncState().profiles[0].name).toBe('控制器'.repeat(13));
+	});
+
+	it('allows two maximum-size generations within Chrome Sync total quota, then removes predecessor', async () => {
+		syncQuotaBytes = CHROME_SYNC_TOTAL_BYTES;
+		const { writeProfilesState } = await loadStorage();
+		await writeProfilesState(maxSyncPayloadState('de'));
+		await flushSyncBackup();
+		const oldChunks = syncChunkKeys();
+		const sync = chrome.storage.sync as unknown as {
+			set: (items: Store, cb?: () => void) => void;
+		};
+		const originalSet = sync.set;
+		let coexistenceBytes = 0;
+		sync.set = (items, cb) => {
+			originalSet(items, cb);
+			if (Object.hasOwn(items, SYNC_INDEX_KEY)) coexistenceBytes = storageBytes(syncStore);
+		};
+
+		await writeProfilesState(maxSyncPayloadState('fr'));
+		await flushSyncBackup();
+		sync.set = originalSet;
+
+		expect(coexistenceBytes).toBeGreaterThan(2 * SYNC_MAX_DECODED_BYTES);
+		expect(coexistenceBytes).toBeLessThanOrEqual(CHROME_SYNC_TOTAL_BYTES);
+		for (const key of oldChunks) expect(syncStore[key]).toBeUndefined();
+		expect(readChunkedSyncState().globals.locale).toBe('fr');
+	});
+
+	it('skips oversized Sync backup while preserving local authority and reporting ceiling', async () => {
+		const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+		const { writeProfilesState } = await loadStorage();
+		const state = maxSyncPayloadState('de');
+		state.gameDefaults['too-large'] = state.profiles[0].id;
+		await writeProfilesState(state);
+		await flushSyncBackup();
+
+		expect(localStore.profiles).toEqual(normalizeProfilesState(state));
+		expect(syncStore[SYNC_INDEX_KEY]).toBeUndefined();
+		expect(syncChunkKeys()).toEqual([]);
+		expect(error).toHaveBeenCalledWith(
+			'padmonk: profiles sync backup failed:',
+			expect.objectContaining({
+				message:
+					'padmonk: profiles Sync backup unavailable: payload exceeds 24576-byte decoded ceiling; local state remains safe',
+			}),
+		);
+	});
+
+	it('strips seenGames from backup but keeps it in local', async () => {
 		const { writeProfilesState } = await loadStorage();
 		const base = normalizeProfilesState(undefined);
 		const state: ProfilesState = {
@@ -189,18 +495,234 @@ describe('writeProfilesState', () => {
 			seenGames: { GAME1: { name: 'Halo', slug: 'halo', lastSeen: 1 } },
 		};
 		await writeProfilesState(state);
-		// Local keeps the full state (instant live path).
-		expect((localStore.profiles as ProfilesState).seenGames).toEqual({
-			GAME1: { name: 'Halo', slug: 'halo', lastSeen: 1 },
+		expect((localStore.profiles as ProfilesState).seenGames).toEqual(state.seenGames);
+		await flushSyncBackup();
+		expect(readChunkedSyncState().seenGames).toEqual({});
+	});
+
+	it('cleans own uncommitted chunks after chunk or index publication failure', async () => {
+		const { writeProfilesState } = await loadStorage();
+		const base = maxSyncPayloadState('de');
+		await writeProfilesState(base);
+		await flushSyncBackup();
+		const oldIndex = structuredClone(syncStore[SYNC_INDEX_KEY]);
+		const oldChunks = syncChunkKeys();
+		const sync = chrome.storage.sync as unknown as {
+			set: (items: Store, cb?: () => void) => void;
+		};
+		const originalSet = sync.set;
+		const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+		for (const failureKey of [SYNC_CHUNK_PREFIX, SYNC_INDEX_KEY]) {
+			sync.set = (items, cb) => {
+				if (Object.keys(items).some((key) => key.startsWith(failureKey))) {
+					lastErrorMessage = 'sync interrupted';
+					cb?.();
+					lastErrorMessage = undefined;
+					return;
+				}
+				originalSet(items, cb);
+			};
+			await writeProfilesState(maxSyncPayloadState('fr'));
+			await flushSyncBackup();
+			expect(syncStore[SYNC_INDEX_KEY]).toEqual(oldIndex);
+			expect(syncChunkKeys()).toEqual(oldChunks);
+			localStore = {};
+			vi.resetModules();
+			const { initializeProfilesState } = await loadStorage();
+			await expect(initializeProfilesState()).resolves.toMatchObject({
+				globals: { locale: 'de' },
+			});
+		}
+		sync.set = originalSet;
+		expect(error).toHaveBeenCalled();
+	});
+
+	it('never removes another device uncommitted chunks while cleaning failed own generation', async () => {
+		const { writeProfilesState } = await loadStorage();
+		const base = maxSyncPayloadState('de');
+		await writeProfilesState(base);
+		await flushSyncBackup();
+		const oldChunks = syncChunkKeys();
+		const sync = chrome.storage.sync as unknown as {
+			set: (items: Store, cb?: () => void) => void;
+		};
+		const originalSet = sync.set;
+		let writes = 0;
+		let bChunks: string[] = [];
+		sync.set = (items, cb) => {
+			if (!Object.keys(items).some((key) => key.startsWith(SYNC_CHUNK_PREFIX))) {
+				originalSet(items, cb);
+				return;
+			}
+			writes += 1;
+			if (writes === 1) {
+				originalSet(items, cb);
+				const index = syncStore[SYNC_INDEX_KEY];
+				bChunks = putChunkedGeneration('device-b-in-progress', maxSyncPayloadState('it'));
+				syncStore[SYNC_INDEX_KEY] = index;
+				return;
+			}
+			lastErrorMessage = 'sync interrupted';
+			cb?.();
+			lastErrorMessage = undefined;
+		};
+		const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+		await writeProfilesState(maxSyncPayloadState('fr'));
+		await flushSyncBackup();
+		sync.set = originalSet;
+
+		for (const key of oldChunks) expect(syncStore[key]).toBeDefined();
+		for (const key of bChunks) expect(syncStore[key]).toBeDefined();
+		expect(syncChunkKeys()).toHaveLength(oldChunks.length + bChunks.length);
+		expect(error).toHaveBeenCalled();
+	});
+
+	it('recovers sync-only chunked state, rejects corrupt chunks, and falls back to legacy monolith', async () => {
+		const { writeProfilesState } = await loadStorage();
+		const state = normalizeProfilesState(undefined);
+		state.globals.locale = 'ja';
+		await writeProfilesState(state);
+		await flushSyncBackup();
+		localStore = {};
+		vi.resetModules();
+		let storage = await loadStorage();
+		await expect(storage.initializeProfilesState()).resolves.toMatchObject({
+			globals: { locale: 'ja' },
 		});
-		vi.advanceTimersByTime(400);
-		// Sync item is bounded: seenGames stripped, everything else preserved.
-		expect((syncStore.profiles as ProfilesState).seenGames).toEqual({});
-		expect((syncStore.profiles as ProfilesState).profiles).toHaveLength(state.profiles.length);
+		await flushSyncBackup();
+
+		const missing = syncChunkKeys()[0];
+		delete syncStore[missing];
+		localStore = {};
+		vi.resetModules();
+		storage = await loadStorage();
+		await expect(storage.initializeProfilesState()).rejects.toThrow('incomplete or corrupt');
+
+		syncStore[missing] = 'not valid base64';
+		localStore = {};
+		vi.resetModules();
+		storage = await loadStorage();
+		await expect(storage.initializeProfilesState()).rejects.toThrow('incomplete or corrupt');
+
+		syncStore = { profiles: { ...state, globals: { ...state.globals, locale: 'it' } } };
+		localStore = {};
+		vi.resetModules();
+		storage = await loadStorage();
+		await expect(storage.initializeProfilesState()).resolves.toMatchObject({
+			globals: { locale: 'it' },
+		});
+		await flushSyncBackup();
+		expect(syncStore.profiles).toBeUndefined();
+		expect(syncStore[SYNC_INDEX_KEY]).toBeDefined();
+	});
+
+	it('cleans only previous indexed generation after successful publish', async () => {
+		const { writeProfilesState } = await loadStorage();
+		const base = normalizeProfilesState(undefined);
+		await writeProfilesState({ ...base, globals: { ...base.globals, locale: 'de' } });
+		await flushSyncBackup();
+		const oldChunks = syncChunkKeys();
+		await writeProfilesState({ ...base, globals: { ...base.globals, locale: 'fr' } });
+		await flushSyncBackup();
+		for (const key of oldChunks) expect(syncStore[key]).toBeUndefined();
+		expect(readChunkedSyncState().globals.locale).toBe('fr');
+	});
+
+	it('never deletes B published chunks when B wins between A index and cleanup', async () => {
+		const { writeProfilesState } = await loadStorage();
+		const base = normalizeProfilesState(undefined);
+		await writeProfilesState({ ...base, globals: { ...base.globals, locale: 'de' } });
+		await flushSyncBackup();
+
+		const bState = normalizeProfilesState({ ...base, globals: { ...base.globals, locale: 'it' } });
+		const sync = chrome.storage.sync as unknown as {
+			set: (items: Store, cb?: () => void) => void;
+		};
+		const originalSet = sync.set;
+		let interleaved = false;
+		let bChunks: string[] = [];
+		sync.set = (items, cb) => {
+			originalSet(items, cb);
+			if (Object.hasOwn(items, SYNC_INDEX_KEY) && !interleaved) {
+				interleaved = true;
+				bChunks = putChunkedGeneration('device-b-published', bState);
+			}
+		};
+
+		await writeProfilesState({ ...base, globals: { ...base.globals, locale: 'fr' } });
+		await flushSyncBackup();
+		sync.set = originalSet;
+
+		expect(interleaved).toBe(true);
+		for (const key of bChunks) expect(syncStore[key]).toBeDefined();
+		expect(readChunkedSyncState().globals.locale).toBe('it');
+	});
+
+	it('never deletes B in-progress chunks after A successful cleanup recheck', async () => {
+		const { writeProfilesState } = await loadStorage();
+		const base = normalizeProfilesState(undefined);
+		await writeProfilesState({ ...base, globals: { ...base.globals, locale: 'de' } });
+		await flushSyncBackup();
+
+		const bState = normalizeProfilesState({ ...base, globals: { ...base.globals, locale: 'es' } });
+		const sync = chrome.storage.sync as unknown as {
+			set: (items: Store, cb?: () => void) => void;
+		};
+		const originalSet = sync.set;
+		let interleaved = false;
+		let bChunks: string[] = [];
+		sync.set = (items, cb) => {
+			originalSet(items, cb);
+			if (Object.hasOwn(items, SYNC_INDEX_KEY) && !interleaved) {
+				interleaved = true;
+				const index = syncStore[SYNC_INDEX_KEY];
+				bChunks = putChunkedGeneration('device-b-in-progress', bState);
+				syncStore[SYNC_INDEX_KEY] = index;
+			}
+		};
+
+		await writeProfilesState({ ...base, globals: { ...base.globals, locale: 'fr' } });
+		await flushSyncBackup();
+		sync.set = originalSet;
+
+		expect(interleaved).toBe(true);
+		for (const key of bChunks) expect(syncStore[key]).toBeDefined();
+		expect(readChunkedSyncState().globals.locale).toBe('fr');
 	});
 });
 
 describe('onProfilesChanged', () => {
+	it('ignores sync backup events so stripped seenGames never reach live consumers', async () => {
+		const { onProfilesChanged } = await loadStorage();
+		const seen: ProfilesState[] = [];
+		const off = onProfilesChanged((state) => seen.push(state));
+		const full = normalizeProfilesState({
+			seenGames: { GAME1: { name: 'Halo', slug: 'halo', lastSeen: 1 } },
+		});
+		const stripped = { ...full, seenGames: {} };
+
+		chrome.storage.sync.set({ profiles: stripped });
+		expect(seen).toEqual([]);
+		chrome.storage.local.set({ profiles: full });
+		expect(seen).toHaveLength(1);
+		expect(seen[0].seenGames).toEqual(full.seenGames);
+		off();
+	});
+
+	it('ignores delayed lower-revision local events while accepting newer authority', async () => {
+		const { onProfilesChanged } = await loadStorage();
+		const seen: number[] = [];
+		const off = onProfilesChanged((state) => seen.push(state.revision));
+		const older = normalizeProfilesState({ revision: 2 });
+		const newer = normalizeProfilesState({ revision: 3 });
+		chrome.storage.local.set({ profiles: newer });
+		chrome.storage.local.set({ profiles: older });
+		chrome.storage.local.set({ profiles: { ...newer, revision: 4 } });
+		expect(seen).toEqual([3, 4]);
+		off();
+	});
+
 	it('normalizes the new value and supports unsubscribe', async () => {
 		const { onProfilesChanged } = await loadStorage();
 		const seen: ProfilesState[] = [];
@@ -227,77 +749,90 @@ describe('session helpers', () => {
 		productId: 'prod-1',
 		slug: 'halo',
 		profileId: 'p_abc',
+		documentToken: 'document-a',
 		explicit: true,
 	};
 
-	it('round-trips read/write/clear via the session store', async () => {
-		const { readTabProfile, writeTabProfile, clearTabProfile } = await loadStorage();
-		expect(await readTabProfile(7)).toBeNull();
-		await writeTabProfile(7, tab);
-		expect(sessionStore['tab:7']).toEqual(tab);
-		expect(await readTabProfile(7)).toEqual(tab); // round-trip preserves explicit:true
-		await clearTabProfile(7);
-		expect('tab:7' in sessionStore).toBe(false);
-		expect(await readTabProfile(7)).toBeNull();
+	it('keeps top and matching iframe session records independent', async () => {
+		const { readTabProfile, writeTabProfile } = await loadStorage();
+		const child = { ...tab, profileId: 'p_child' };
+		await writeTabProfile(7, 0, tab);
+		await writeTabProfile(7, 3, child);
+		expect(sessionStore['tab:7:frame:0']).toEqual(tab);
+		expect(sessionStore['tab:7:frame:3']).toEqual(child);
+		expect(await readTabProfile(7, 0)).toEqual(tab);
+		expect(await readTabProfile(7, 3)).toEqual(child);
 	});
 
-	it('defaults explicit to false when the stored record omits it', async () => {
+	it('migrates old top-frame key once without exposing it to child frames', async () => {
 		const { readTabProfile } = await loadStorage();
-		sessionStore['tab:8'] = { productId: 'p', slug: 's', profileId: 'x' }; // no explicit
-		expect(await readTabProfile(8)).toEqual({
+		sessionStore['tab:8'] = tab;
+		expect(await readTabProfile(8, 4)).toBeNull();
+		expect(await readTabProfile(8, 0)).toEqual(tab);
+		expect(sessionStore['tab:8']).toBeUndefined();
+		expect(sessionStore['tab:8:frame:0']).toEqual(tab);
+	});
+
+	it('defaults explicit to false and rejects garbage frame records', async () => {
+		const { readTabProfile } = await loadStorage();
+		sessionStore['tab:8:frame:0'] = { productId: 'p', slug: 's', profileId: 'x' };
+		expect(await readTabProfile(8, 0)).toEqual({
 			productId: 'p',
 			slug: 's',
 			profileId: 'x',
+			documentToken: '',
 			explicit: false,
 		});
+		sessionStore['tab:9:frame:0'] = { productId: 5, slug: [], profileId: null };
+		expect(await readTabProfile(9, 0)).toBeNull();
 	});
 
-	it('reads a garbage session value back as null (shape guard)', async () => {
-		const { readTabProfile } = await loadStorage();
-		sessionStore['tab:9'] = { productId: 5, slug: [], profileId: null };
-		expect(await readTabProfile(9)).toBeNull();
+	it('clears every frame record for a removed tab without touching another tab', async () => {
+		const { writeTabProfile, clearTabProfiles } = await loadStorage();
+		await writeTabProfile(42, 0, tab);
+		await writeTabProfile(42, 2, { ...tab, profileId: 'child' });
+		await writeTabProfile(43, 0, { ...tab, profileId: 'other' });
+		await clearTabProfiles(42);
+		expect(Object.keys(sessionStore)).toEqual(['tab:43:frame:0']);
 	});
 
-	it('setSessionAccessLevel calls the spy with TRUSTED_AND_UNTRUSTED_CONTEXTS', async () => {
+	it('reports tab and frame identity on session changes', async () => {
+		const { onTabProfileChanged, writeTabProfile, clearTabProfiles } = await loadStorage();
+		const events: Array<{ tabId: number; frameId: number; tab: TabProfile | null }> = [];
+		const off = onTabProfileChanged((tabId, frameId, next) =>
+			events.push({ tabId, frameId, tab: next }),
+		);
+		await writeTabProfile(42, 3, tab);
+		expect(events).toEqual([{ tabId: 42, frameId: 3, tab }]);
+		await clearTabProfiles(42);
+		expect(events[1]).toEqual({ tabId: 42, frameId: 3, tab: null });
+		off();
+	});
+
+	it('setSessionAccessLevel calls the API and propagates invocation failure', async () => {
 		const { setSessionAccessLevel } = await loadStorage();
 		await setSessionAccessLevel();
 		expect(setAccessLevelSpy).toHaveBeenCalledWith({
 			accessLevel: 'TRUSTED_AND_UNTRUSTED_CONTEXTS',
 		});
+		setAccessLevelSpy.mockRejectedValueOnce(new Error('not ready'));
+		await expect(setSessionAccessLevel()).rejects.toThrow('not ready');
 	});
 
-	it('onTabProfileChanged parses tab keys and reports removals as null', async () => {
-		const { onTabProfileChanged, writeTabProfile, clearTabProfile } = await loadStorage();
-		const events: Array<{ tabId: number; tab: TabProfile | null }> = [];
-		const off = onTabProfileChanged((tabId, t) => events.push({ tabId, tab: t }));
-
-		await writeTabProfile(42, tab);
-		expect(events).toEqual([{ tabId: 42, tab }]);
-
-		await clearTabProfile(42);
-		expect(events[1]).toEqual({ tabId: 42, tab: null });
-
-		off();
-		await writeTabProfile(42, tab);
-		expect(events).toHaveLength(2); // no callbacks after unsubscribe
-	});
-
-	it('no-ops gracefully when chrome.storage.session is undefined', async () => {
-		installChrome(false); // rebuild chrome without the session area
+	it('no-ops only when chrome.storage.session is absent', async () => {
+		installChrome(false);
 		const {
 			readTabProfile,
 			writeTabProfile,
-			clearTabProfile,
+			clearTabProfiles,
 			setSessionAccessLevel,
 			onTabProfileChanged,
 		} = await loadStorage();
-
-		expect(await readTabProfile(1)).toBeNull();
-		await expect(writeTabProfile(1, tab)).resolves.toBeUndefined();
-		await expect(clearTabProfile(1)).resolves.toBeUndefined();
+		expect(await readTabProfile(1, 0)).toBeNull();
+		await expect(writeTabProfile(1, 0, tab)).resolves.toBeUndefined();
+		await expect(clearTabProfiles(1)).resolves.toBeUndefined();
 		await expect(setSessionAccessLevel()).resolves.toBeUndefined();
 		expect(setAccessLevelSpy).not.toHaveBeenCalled();
-		// subscribing is still safe and unsubscribe is a no-op
 		const off = onTabProfileChanged(() => {});
 		expect(() => off()).not.toThrow();
 	});
