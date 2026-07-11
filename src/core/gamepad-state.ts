@@ -7,6 +7,7 @@ import type { GamepadState } from './types';
 export function createGamepadState(): GamepadState {
 	return {
 		connected: false,
+		virtualIndex: null,
 		buttons: new Array<number>(BUTTON_COUNT).fill(0),
 		axes: new Float64Array(AXIS_COUNT),
 		timestamp: 0,
@@ -34,6 +35,7 @@ export function clearInputs(state: GamepadState): void {
 	// blur/toggle-off and bleed into the next session.
 	state.velX = 0;
 	state.velY = 0;
+	state.lastAimT = 0;
 	state.lastMoveT = 0;
 }
 

@@ -69,14 +69,13 @@ const TITLE_BOILERPLATE = new Set([
  * the first " | ", trim; if that is empty or recognised boilerplate, prettify the
  * slug. Defensive: handles empty title/slug (returns "" when both are empty).
  */
-export function gameNameFromTitle(title: string, slug: string): string {
+export function titleGameName(title: string): string {
 	const raw = typeof title === 'string' ? title : '';
-	const safeSlug = typeof slug === 'string' ? slug : '';
 	// Take the segment before the first " | " separator, then strip a leading "Play ".
-	let candidate = raw.split('|')[0] ?? '';
-	candidate = candidate.replace(/^\s*play\s+/i, '').trim();
-	if (candidate.length > 0 && !TITLE_BOILERPLATE.has(candidate.toLowerCase())) {
-		return candidate;
-	}
-	return prettifySlug(safeSlug);
+	const candidate = (raw.split('|')[0] ?? '').replace(/^\s*play\s+/i, '').trim();
+	return candidate.length > 0 && !TITLE_BOILERPLATE.has(candidate.toLowerCase()) ? candidate : '';
+}
+
+export function gameNameFromTitle(title: string, slug: string): string {
+	return titleGameName(title) || prettifySlug(typeof slug === 'string' ? slug : '');
 }

@@ -11,6 +11,7 @@ describe('createGamepadState', () => {
 	it('starts disconnected with zeroed inputs/outputs', () => {
 		const s = createGamepadState();
 		expect(s.connected).toBe(false);
+		expect(s.virtualIndex).toBeNull();
 		expect(s.buttons).toHaveLength(BUTTON_COUNT);
 		expect(s.buttons.every((v) => v === 0)).toBe(true);
 		expect(s.axes).toHaveLength(AXIS_COUNT);
@@ -29,12 +30,16 @@ describe('clearInputs / resetGamepadState', () => {
 		s.held.add('KeyW');
 		s.mouseDX = 10;
 		s.mouseDY = -10;
+		s.velX = 3;
+		s.velY = -3;
+		s.lastAimT = 12;
 		s.buttons[0] = 1;
 		s.axes[0] = 0.5;
 		clearInputs(s);
 		expect(s.held.size).toBe(0);
 		expect(s.mouseDX).toBe(0);
 		expect(s.mouseDY).toBe(0);
+		expect([s.velX, s.velY, s.lastAimT]).toEqual([0, 0, 0]);
 		// outputs untouched
 		expect(s.buttons[0]).toBe(1);
 		expect(s.axes[0]).toBe(0.5);

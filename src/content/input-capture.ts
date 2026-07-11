@@ -16,12 +16,43 @@ import type { Config } from '../core/types';
  * coordinator implements this; input-capture only calls it. Keeps state +
  * lifecycle in one place and listeners in another.
  */
+/** Hardware-originated events only. Synthetic page events must not mutate pad state. */
+export function isTrustedHardwareEvent(event: Pick<Event, 'isTrusted'>): boolean {
+	return event.isTrusted;
+}
+
+/** Ignore duplicate delivery of same DOM event across capture targets. */
+export function createEventDeduper(): (event: Event) => boolean {
+	const handled = new WeakSet<Event>();
+	return (event: Event): boolean => {
+		if (handled.has(event)) return false;
+		handled.add(event);
+		return true;
+	};
+}
+
+/** Shared trust + dedupe gate used by every hardware input handler. */
+export interface InputEventCoordinator {
+	handle<T extends Event>(event: T, handler: (event: T) => void): boolean;
+}
+
+export function createInputEventCoordinator(): InputEventCoordinator {
+	const claimEvent = createEventDeduper();
+	return {
+		handle<T extends Event>(event: T, handler: (event: T) => void): boolean {
+			if (!isTrustedHardwareEvent(event) || !claimEvent(event)) return false;
+			handler(event);
+			return true;
+		},
+	};
+}
+
 export interface CaptureController {
 	/** Current live config (re-read each event — config swaps via the bridge). */
 	getConfig(): Config;
 	/** True when an input id has a binding (drives swallow + apply decisions). */
 	isBound(id: string): boolean;
-	/** Press/release a bound input: mutate held + fire connect on first down. */
+	/** Apply input edge; releases clear held state even after disable/remapping. */
 	apply(id: string, down: boolean): void;
 	/** Toggle-combo pressed (F8): flip enabled. */
 	onToggleCombo(): void;
@@ -83,7 +114,10 @@ export function installInputCapture(ctrl: CaptureController): () => void {
 
 	// --- Keyboard --------------------------------------------------------------
 	function onKey(e: KeyboardEvent, down: boolean): void {
-		if (ctrl.isUiEvent(e)) return;
+		if (ctrl.isUiEvent(e)) {
+			if (!down) ctrl.apply(e.code, false);
+			return;
+		}
 		const config = ctrl.getConfig();
 
 		// Combos + Escape are checked BEFORE the enabled gate, so the toggle combo
@@ -106,6 +140,9 @@ export function installInputCapture(ctrl: CaptureController): () => void {
 			// overlay is closed. (Match legacy: swallow only mattered with overlay up.)
 		}
 
+		// A release can arrive after config disabled or remapped its id. It must still
+		// drop held state, but disabled/unbound releases should not swallow page input.
+		if (!down) ctrl.apply(e.code, false);
 		if (!config.enabled) return;
 
 		const mapped = ctrl.isBound(e.code);
@@ -115,7 +152,7 @@ export function installInputCapture(ctrl: CaptureController): () => void {
 			swallow(e);
 		}
 		if (e.repeat) return;
-		if (mapped) ctrl.apply(e.code, down);
+		if (down && mapped) ctrl.apply(e.code, true);
 	}
 
 	function onKeyPress(e: KeyboardEvent): void {
@@ -130,9 +167,16 @@ export function installInputCapture(ctrl: CaptureController): () => void {
 	// Keyboard guards are bound on multiple DOM levels because Space-scroll can be
 	// attached to body/document by sites. Track bound targets for clean teardown.
 	const keyboardTargets = new Set<EventTarget>();
-	const keydownHandler = (e: Event) => onKey(e as KeyboardEvent, true);
-	const keyupHandler = (e: Event) => onKey(e as KeyboardEvent, false);
-	const keypressHandler = (e: Event) => onKeyPress(e as KeyboardEvent);
+	const eventCoordinator = createInputEventCoordinator();
+	const keydownHandler = (e: Event) => {
+		eventCoordinator.handle(e, (event) => onKey(event as KeyboardEvent, true));
+	};
+	const keyupHandler = (e: Event) => {
+		eventCoordinator.handle(e, (event) => onKey(event as KeyboardEvent, false));
+	};
+	const keypressHandler = (e: Event) => {
+		eventCoordinator.handle(e, (event) => onKeyPress(event as KeyboardEvent));
+	};
 
 	function bindKeyboardGuards(target: EventTarget | null): void {
 		if (!target || keyboardTargets.has(target)) return;
@@ -169,20 +213,20 @@ export function installInputCapture(ctrl: CaptureController): () => void {
 
 	// --- Mouse buttons ---------------------------------------------------------
 	function onMouseButton(e: MouseEvent, down: boolean): void {
-		// CLICK-SAFETY: clicks on our HUD/overlay must never bind or pointer-lock.
-		// This runs FIRST so even capture-phase listeners respect the UI surfaces.
-		if (ctrl.isUiEvent(e)) return;
-
 		const id = 'Mouse' + e.button;
-		const mapped = ctrl.isBound(id);
+		// CLICK-SAFETY: UI presses never bind or pointer-lock, but a release that
+		// lands over UI must still clear a page-originated held mouse button.
+		if (ctrl.isUiEvent(e)) {
+			if (!down) ctrl.apply(id, false);
+			return;
+		}
 
-		// Only raw hardware mouse buttons should become virtual controller buttons.
-		// xCloud/browser can synthesize untrusted Mouse0 events during keyboard/gamepad
-		// activation; mapping those polluted A/select with RT and moved focus.
-		if (!e.isTrusted) return;
+		// Release must clear stale held state even if config became disabled/unbound.
+		if (!down) ctrl.apply(id, false);
 
 		const config = ctrl.getConfig();
 		if (!config.enabled) return;
+		const mapped = ctrl.isBound(id);
 
 		// Pointer lock is requested on any (non-UI) page mousedown, independent of
 		// whether the button itself is bound. Caller checks lockPointerOnClick.
@@ -191,46 +235,56 @@ export function installInputCapture(ctrl: CaptureController): () => void {
 		}
 
 		if (mapped) {
-			ctrl.apply(id, down);
+			if (down) ctrl.apply(id, true);
 			swallow(e);
 		}
 	}
 
-	const mousedownHandler = (e: Event) => onMouseButton(e as MouseEvent, true);
-	const mouseupHandler = (e: Event) => onMouseButton(e as MouseEvent, false);
+	const mousedownHandler = (e: Event) => {
+		eventCoordinator.handle(e, (event) => onMouseButton(event as MouseEvent, true));
+	};
+	const mouseupHandler = (e: Event) => {
+		eventCoordinator.handle(e, (event) => onMouseButton(event as MouseEvent, false));
+	};
 	window.addEventListener('mousedown', mousedownHandler, true);
 	window.addEventListener('mouseup', mouseupHandler, true);
 
 	// --- Mouse move (right stick; only while pointer-locked) -------------------
 	const mousemoveHandler = (e: Event): void => {
-		const config = ctrl.getConfig();
-		if (!config.enabled) return;
-		// Only steer when the pointer is locked; otherwise the OS cursor is in charge.
-		if (!pointerLocked) return;
-		const me = e as MouseEvent;
-		ctrl.addMouseDelta(me.movementX || 0, me.movementY || 0);
+		eventCoordinator.handle(e, (event) => {
+			const me = event as MouseEvent;
+			const config = ctrl.getConfig();
+			if (!config.enabled) return;
+			// Only steer when the pointer is locked; otherwise the OS cursor is in charge.
+			if (!pointerLocked) return;
+			ctrl.addMouseDelta(me.movementX || 0, me.movementY || 0);
+		});
 	};
 	window.addEventListener('mousemove', mousemoveHandler, true);
 
 	// --- Wheel (pulse a bound wheel direction) ---------------------------------
 	const wheelHandler = (e: Event): void => {
-		if (ctrl.isUiEvent(e)) return;
-		const config = ctrl.getConfig();
-		if (!config.enabled) return;
-		const we = e as WheelEvent;
-		const id = we.deltaY < 0 ? 'WheelUp' : 'WheelDown';
-		if (ctrl.isBound(id)) {
-			ctrl.apply(id, true);
-			setTimeout(() => ctrl.apply(id, false), 60); // pulse: release shortly after
-			swallow(e);
-		}
+		eventCoordinator.handle(e, (event) => {
+			if (ctrl.isUiEvent(event)) return;
+			const config = ctrl.getConfig();
+			if (!config.enabled) return;
+			const we = event as WheelEvent;
+			const id = we.deltaY < 0 ? 'WheelUp' : 'WheelDown';
+			if (ctrl.isBound(id)) {
+				ctrl.apply(id, true);
+				setTimeout(() => ctrl.apply(id, false), 60); // pulse: release shortly after
+				swallow(event);
+			}
+		});
 	};
 	window.addEventListener('wheel', wheelHandler, { capture: true, passive: false });
 
 	// --- Context menu (suppress only when actively aiming) ---------------------
 	const contextmenuHandler = (e: Event): void => {
-		const config = ctrl.getConfig();
-		if (config.enabled && pointerLocked) e.preventDefault();
+		eventCoordinator.handle(e, (event) => {
+			const config = ctrl.getConfig();
+			if (config.enabled && pointerLocked) event.preventDefault();
+		});
 	};
 	window.addEventListener('contextmenu', contextmenuHandler, true);
 

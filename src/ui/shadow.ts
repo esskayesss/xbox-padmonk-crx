@@ -34,9 +34,8 @@
 //   - Compiled Tailwind CSS is imported as a string via `?inline` and injected
 //     into a `<style>` inside the shadow root — NOT a page-level `<style>`.
 //     This isolates from the page and dodges page `style-src` CSP.
-//   - A font `@font-face` is injected from the bridge-supplied `fontUrl`
-//     (web-accessible, no CDN hotlink). Absent/failed font degrades to the
-//     fallback stack `"Bahnschrift","Segoe UI",system-ui,sans-serif`.
+//   - Bahnschrift loads directly from Xbox CDN via `@font-face`. Local sources
+//     load first; CDN failure degrades to the Segoe UI/system fallback stack.
 //
 // =====================================================================
 
@@ -58,8 +57,13 @@ export const TOAST_HOST_VALUE = 'toast';
 export const HUD_HOST_SELECTOR = `[${HOST_ATTR}="${HUD_HOST_VALUE}"]`;
 export const OVERLAY_HOST_SELECTOR = `[${HOST_ATTR}="${OVERLAY_HOST_VALUE}"]`;
 
-/** Fallback font stack when the bundled Bahnschrift is missing or fails to load. */
-const FONT_FAMILY = `"Padm0nk Bahnschrift", "Bahnschrift", "Segoe UI", system-ui, sans-serif`;
+const BAHNSCHRIFT_CDN_URL =
+	'https://assets.play.xbox.com/playxbox/static/media/Bahnschrift.30b0e116.woff';
+
+/** Readable when local and CDN font sources are unavailable. */
+const FONT_FAMILY = `"Bahnschrift", "Segoe UI", system-ui, sans-serif`;
+
+const BAHNSCHRIFT_FONT_FACE = `@font-face{font-family:"Bahnschrift";font-style:normal;font-weight:600;font-stretch:normal;font-display:swap;src:local("Bahnschrift"),local("Bahnschrift Regular"),url("${BAHNSCHRIFT_CDN_URL}") format("woff");}`;
 
 /** A live handle returned by mountHud / mountOverlay. */
 export interface MountHandle<P> {
@@ -80,6 +84,8 @@ export type HudProps = {
 	toggleCombo: Combo;
 	helpCombo: Combo;
 	enabled: boolean;
+	/** Durable intent is on, but a real native pad paused virtual output this epoch. */
+	nativeSuppressed: boolean;
 	/** True on an active game session (/play/launch/... or play.xbox.com /stream/...) — fades the HUD. */
 	inGame: boolean;
 	/** False when one or more controller actions have no input bound. */
@@ -96,14 +102,17 @@ export type OverlayProps = {
 	controllerUrl: string;
 	/** Brand icon (overlay header orb). */
 	iconUrl: string;
-	/** Mirror of config.enabled — drives the on/off subtitle + orb dim. */
+	/** Effective enabled state — drives mapper/input/HUD/overlay behavior. */
 	enabled: boolean;
+	/** True only while a native-pad epoch auto-pauses virtual output. */
+	nativeSuppressed: boolean;
+	/** Epoch-only consent action; does not mutate durable globals.enabled. */
+	onEnableAnyway: () => void;
 	/** Invoked when the user closes via the close button or backdrop click. */
 	onClose: () => void;
-	/** Open the advanced settings page (keybinds are configured there, not here). */
+	/** Opens the extension Options page through the isolated bridge. */
 	onConfigure: () => void;
-	// --- Phase 3 data threading (overlay renders the dropselect/save) -----------
-	// Required now that BindsOverlay.svelte consumes them.
+	// Profile selection and default-saving context for BindsOverlay.
 	/** All profiles as {id,name} for the overlay dropselect. */
 	profiles: { id: string; name: string }[];
 	/** The profile id this tab currently resolves to. */
@@ -116,9 +125,9 @@ export type OverlayProps = {
 	contextDefaultProfileId: string;
 	/** Whether a per-game default is in effect ('game') or the global one ('global'). */
 	contextScope: 'game' | 'global';
-	/** Session-local profile switch (no durable write). */
-	onSelectProfile: (id: string) => void;
-	/** Save the active profile as the default for the current context (durable). */
+	/** Session-local active-profile selection. */
+	onSelectProfile: (profileId: string) => void;
+	/** Makes active profile default for current game or global context. */
 	onSaveAsDefault: () => void;
 };
 
@@ -130,9 +139,9 @@ export type ToastProps = {
 	locale: Locale;
 };
 
-export type HudMountOptions = HudProps & { fontUrl?: string };
-export type OverlayMountOptions = OverlayProps & { fontUrl?: string };
-export type ToastMountOptions = ToastProps & { fontUrl?: string };
+export type HudMountOptions = HudProps;
+export type OverlayMountOptions = OverlayProps;
+export type ToastMountOptions = ToastProps;
 
 /**
  * True when an event originated inside one of our shadow hosts. P6 uses this
@@ -151,12 +160,8 @@ export function isPadm0nkUiEvent(e: Event): boolean {
 	return false;
 }
 
-/** Build the `<style>` text: compiled Tailwind + optional @font-face + base. */
-function buildStyleText(fontUrl: string | undefined): string {
-	const fontFace = fontUrl
-		? `@font-face{font-family:"Padm0nk Bahnschrift";font-style:normal;font-weight:600;` +
-			`font-stretch:normal;font-display:swap;src:url("${fontUrl}") format("woff");}`
-		: '';
+/** Build the `<style>` text: compiled Tailwind + font contract + base. */
+function buildStyleText(): string {
 	// Scoped reset + font on the root wrapper. Colors come only from theme tokens.
 	// --tw-border-style: Tailwind v4 `border` utilities resolve border-style via
 	// this var, whose default comes from an @property rule that does NOT take
@@ -164,7 +169,7 @@ function buildStyleText(fontUrl: string | undefined): string {
 	// border-style computes to `none` (visible widths, invisible borders). Seed it
 	// as a normal inherited custom property so every descendant utility works.
 	const base = `:host{all:initial}.padmonk-ui{font-family:${FONT_FAMILY};--tw-border-style:solid;}`;
-	return `${fontFace}\n${compiledCss}\n${base}`;
+	return `${BAHNSCHRIFT_FONT_FACE}\n${compiledCss}\n${base}`;
 }
 
 /**
@@ -172,10 +177,11 @@ function buildStyleText(fontUrl: string | undefined): string {
  * compiled CSS (+ font) into its open shadow root. Returns the host, root, and
  * a mount target div (class `padmonk-ui`, where the Svelte component mounts).
  */
-function createShadowHost(
-	hostValue: string,
-	fontUrl: string | undefined,
-): { host: HTMLElement; root: ShadowRoot; target: HTMLElement } {
+function createShadowHost(hostValue: string): {
+	host: HTMLElement;
+	root: ShadowRoot;
+	target: HTMLElement;
+} {
 	const host = document.createElement('div');
 	host.setAttribute(HOST_ATTR, hostValue);
 	// Click-through: the host never blocks the page; only inner panels opt in.
@@ -185,7 +191,7 @@ function createShadowHost(
 	const root = host.attachShadow({ mode: 'open' });
 
 	const style = document.createElement('style');
-	style.textContent = buildStyleText(fontUrl);
+	style.textContent = buildStyleText();
 	root.appendChild(style);
 
 	const target = document.createElement('div');
@@ -208,9 +214,8 @@ function mountInShadow<P extends Record<string, any>>(
 	ComponentCtor: Component<P>,
 	hostValue: string,
 	initialProps: P,
-	fontUrl: string | undefined,
 ): MountHandle<P> {
-	const { host, root, target } = createShadowHost(hostValue, fontUrl);
+	const { host, root, target } = createShadowHost(hostValue);
 	attachHost(host);
 
 	const box = createPropsBox<P>(initialProps);
@@ -235,18 +240,15 @@ function mountInShadow<P extends Record<string, any>>(
 
 /** Mount the passive HUD dock (bottom-left). */
 export function mountHud(opts: HudMountOptions): MountHandle<HudProps> {
-	const { fontUrl, ...props } = opts;
-	return mountInShadow<HudProps>(Hud, HUD_HOST_VALUE, props, fontUrl);
+	return mountInShadow<HudProps>(Hud, HUD_HOST_VALUE, opts);
 }
 
 /** Mount the keybind overlay (centered panel, toggled via `open`). */
 export function mountOverlay(opts: OverlayMountOptions): MountHandle<OverlayProps> {
-	const { fontUrl, ...props } = opts;
-	return mountInShadow<OverlayProps>(BindsOverlay, OVERLAY_HOST_VALUE, props, fontUrl);
+	return mountInShadow<OverlayProps>(BindsOverlay, OVERLAY_HOST_VALUE, opts);
 }
 
 /** Mount the transient auto-load toast surface (always present, like the HUD). */
 export function mountToast(opts: ToastMountOptions): MountHandle<ToastProps> {
-	const { fontUrl, ...props } = opts;
-	return mountInShadow<ToastProps>(Toast, TOAST_HOST_VALUE, props, fontUrl);
+	return mountInShadow<ToastProps>(Toast, TOAST_HOST_VALUE, opts);
 }

@@ -71,6 +71,8 @@ export interface Config {
  */
 export interface GamepadState {
 	connected: boolean;
+	/** Reserved virtual slot for current connection; null while disconnected. */
+	virtualIndex: number | null;
 	/** Analog button values 0..1, length BUTTON_COUNT. */
 	buttons: number[];
 	/** Axis values -1..1, length AXIS_COUNT. */

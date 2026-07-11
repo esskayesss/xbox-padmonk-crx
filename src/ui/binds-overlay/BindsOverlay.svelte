@@ -33,6 +33,8 @@
 		controllerUrl: string;
 		iconUrl: string;
 		enabled: boolean;
+		nativeSuppressed: boolean;
+		onEnableAnyway: () => void;
 		onClose: () => void;
 		onConfigure: () => void;
 		// --- Bind Profiles (header dropselect + save-as-default) -----------------
@@ -53,6 +55,8 @@
 		controllerUrl,
 		iconUrl,
 		enabled,
+		nativeSuppressed,
+		onEnableAnyway,
 		onClose,
 		onConfigure,
 		profiles,
@@ -228,12 +232,30 @@
 							class:text-pad-accent={enabled}
 							class:text-pad-muted={!enabled}
 						>
-							{enabled ? m.overlay_online({}, { locale }) : m.overlay_disabled({}, { locale })}
+							{nativeSuppressed
+								? m.overlay_paused_native({}, { locale })
+								: enabled
+									? m.overlay_online({}, { locale })
+									: m.overlay_disabled({}, { locale })}
 						</div>
 					</div>
 				</div>
 
 				<div class="flex items-center gap-2.5 max-binds:flex-1 max-binds:flex-wrap">
+					{#if nativeSuppressed}
+						<button
+							type="button"
+							class="bg-pad-accent text-pad-bg hover:bg-pad-key cursor-pointer rounded-sm px-3 py-2 text-sm font-semibold"
+							onpointerdown={stop}
+							onmousedown={stop}
+							onclick={(e) => {
+								e.stopPropagation();
+								if (e.isTrusted) onEnableAnyway();
+							}}
+						>
+							{m.overlay_enable_anyway({}, { locale })}
+						</button>
+					{/if}
 					<ProfileSelect {profiles} {activeProfileId} {locale} onSelect={onSelectProfile} />
 					{#if showSaveDefault}
 						<button

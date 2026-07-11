@@ -15,11 +15,21 @@
 		toggleCombo: Combo;
 		helpCombo: Combo;
 		enabled: boolean;
+		nativeSuppressed: boolean;
 		inGame: boolean;
 		/** False when one or more controller actions have no input bound. */
 		bindsComplete: boolean;
 	}
-	let { iconUrl, locale, toggleCombo, helpCombo, enabled, inGame, bindsComplete }: Props = $props();
+	let {
+		iconUrl,
+		locale,
+		toggleCombo,
+		helpCombo,
+		enabled,
+		nativeSuppressed,
+		inGame,
+		bindsComplete,
+	}: Props = $props();
 
 	// Second line of defense (see shadow.ts CLICK-SAFETY): swallow on the dock.
 	const stop = (e: Event) => e.stopPropagation();
@@ -59,7 +69,11 @@
 				class:text-pad-accent={enabled}
 				class:text-pad-muted={!enabled}
 			>
-				{enabled ? m.hud_on({}, { locale }) : m.hud_off({}, { locale })}
+				{nativeSuppressed
+					? m.hud_paused_native({}, { locale })
+					: enabled
+						? m.hud_on({}, { locale })
+						: m.hud_off({}, { locale })}
 			</div>
 		</div>
 
@@ -76,12 +90,18 @@
 					>{m.hud_binds({}, { locale })}</span
 				>
 			</div>
-			<div class="flex items-center gap-1.5">
-				<b class="text-pad-muted text-xs font-semibold">Esc</b>
-				<span class="text-pad-muted min-w-0 flex-1 truncate text-xs">
-					{enabled ? m.hud_release_lock({}, { locale }) : m.hud_click_lock({}, { locale })}
-				</span>
-			</div>
+			{#if nativeSuppressed}
+				<div class="text-pad-muted min-w-0 text-xs leading-snug">
+					{m.hud_paused_hint({ toggle: comboLabel(toggleCombo, locale) }, { locale })}
+				</div>
+			{:else}
+				<div class="flex items-center gap-1.5">
+					<b class="text-pad-muted text-xs font-semibold">Esc</b>
+					<span class="text-pad-muted min-w-0 flex-1 truncate text-xs">
+						{enabled ? m.hud_release_lock({}, { locale }) : m.hud_click_lock({}, { locale })}
+					</span>
+				</div>
+			{/if}
 		</div>
 	</div>
 

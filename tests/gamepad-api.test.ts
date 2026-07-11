@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createGetGamepadsOverride } from '../src/core/gamepad-api';
+import { createGetGamepadsOverride, findFreeGamepadIndex } from '../src/core/gamepad-api';
 import { createGamepadState, snapshot } from '../src/core/gamepad-state';
 import { GAMEPAD_ID } from '../src/core/constants';
 
@@ -7,96 +7,97 @@ function fakeReal(slots: (Gamepad | null)[]): () => (Gamepad | null)[] {
 	return () => slots.slice();
 }
 
+function connectedState(index: number) {
+	const state = createGamepadState();
+	state.connected = true;
+	state.virtualIndex = index;
+	return state;
+}
+
+describe('findFreeGamepadIndex', () => {
+	it('is pure and selects first null slot or append position', () => {
+		const real = [{ id: 'native' } as Gamepad, null, null];
+		expect(findFreeGamepadIndex(real)).toBe(1);
+		expect(real).toEqual([{ id: 'native' }, null, null]);
+		expect(findFreeGamepadIndex([{} as Gamepad])).toBe(1);
+	});
+});
+
 describe('createGetGamepadsOverride', () => {
-	it('returns native list untouched when disabled', () => {
+	it('returns native list untouched when virtual pad is disconnected', () => {
+		const state = connectedState(1);
+		const real: (Gamepad | null)[] = [null, null];
+		state.connected = false;
+		const disconnected = createGetGamepadsOverride({ native: fakeReal(real), state });
+		expect(disconnected()).toEqual(real);
+	});
+
+	it('consumes existing reservation without creating one', () => {
 		const state = createGamepadState();
 		state.connected = true;
 		const real: (Gamepad | null)[] = [null, null];
-		const fn = createGetGamepadsOverride({
-			native: fakeReal(real),
-			state,
-			isEnabled: () => false,
-		});
+		const fn = createGetGamepadsOverride({ native: fakeReal(real), state });
+		expect(fn()).toEqual(real);
+		expect(state.virtualIndex).toBeNull();
+	});
+
+	it('places snapshot at pre-reserved index and preserves native pads', () => {
+		const state = connectedState(1);
+		const native0 = { id: 'native-0', index: 0 } as unknown as Gamepad;
+		const fn = createGetGamepadsOverride({ native: fakeReal([native0, null, null]), state });
+
 		const out = fn();
-		expect(out).toEqual(real);
-		expect(out.some((g) => g != null)).toBe(false);
+		expect(out[0]).toBe(native0);
+		expect(out[1]).toMatchObject({ id: GAMEPAD_ID, index: 1 });
+		expect(state.virtualIndex).toBe(1);
 	});
 
-	it('returns native list untouched when not connected', () => {
-		const state = createGamepadState();
-		state.connected = false;
-		const fn = createGetGamepadsOverride({
-			native: fakeReal([null, null]),
-			state,
-			isEnabled: () => true,
-		});
-		expect(fn().some((g) => g != null)).toBe(false);
+	it('keeps reserved index stable across polling even if earlier slot opens', () => {
+		const state = connectedState(1);
+		const native0 = { id: 'native-0', index: 0 } as unknown as Gamepad;
+		const native2 = { id: 'native-2', index: 2 } as unknown as Gamepad;
+		let slots: (Gamepad | null)[] = [native0, null, native2];
+		const fn = createGetGamepadsOverride({ native: () => slots.slice(), state });
+
+		expect(fn()[1]).toMatchObject({ id: GAMEPAD_ID, index: 1 });
+		slots = [null, null, native2];
+		expect(fn()[1]).toMatchObject({ id: GAMEPAD_ID, index: 1 });
 	});
 
-	it('places snapshot in the first null slot, reporting that index', () => {
-		const state = createGamepadState();
-		state.connected = true;
-		const realPad = { id: 'real', index: 0 } as unknown as Gamepad;
-		const fn = createGetGamepadsOverride({
-			native: fakeReal([realPad, null, null]),
-			state,
-			isEnabled: () => true,
-		});
-		const out = fn();
-		// real pad at 0 not clobbered; ours lands in slot 1
-		expect(out[0]).toBe(realPad);
-		expect(out[1]).not.toBeNull();
-		expect(out[1]!.id).toBe(GAMEPAD_ID);
-		expect(out[1]!.index).toBe(1);
-		expect(out[2]).toBeNull();
+	it('returns occupied native slot without virtual pad or getter side effects', () => {
+		const state = connectedState(1);
+		state.timestamp = 42;
+		const native0 = { id: 'native-0', index: 0 } as unknown as Gamepad;
+		const native1 = { id: 'native-1', index: 1 } as unknown as Gamepad;
+		const fn = createGetGamepadsOverride({ native: fakeReal([native0, native1]), state });
+		const before = {
+			connected: state.connected,
+			index: state.virtualIndex,
+			timestamp: state.timestamp,
+		};
+
+		expect(fn()).toEqual([native0, native1]);
+		expect({
+			connected: state.connected,
+			index: state.virtualIndex,
+			timestamp: state.timestamp,
+		}).toEqual(before);
 	});
 
-	it('appends when there is no null slot, reporting the appended index', () => {
-		const state = createGamepadState();
-		state.connected = true;
-		const p0 = { id: 'real0' } as unknown as Gamepad;
-		const p1 = { id: 'real1' } as unknown as Gamepad;
-		const fn = createGetGamepadsOverride({
-			native: fakeReal([p0, p1]),
-			state,
-			isEnabled: () => true,
-		});
-		const out = fn();
-		expect(out).toHaveLength(3);
-		expect(out[2]!.id).toBe(GAMEPAD_ID);
-		expect(out[2]!.index).toBe(2);
+	it('handles null native getGamepads at a pre-reserved index', () => {
+		const state = connectedState(0);
+		const fn = createGetGamepadsOverride({ native: null, state });
+		expect(fn()[0]).toMatchObject({ id: GAMEPAD_ID, index: 0 });
 	});
 
-	it('handles a null native getGamepads (empty list)', () => {
-		const state = createGamepadState();
-		state.connected = true;
-		const fn = createGetGamepadsOverride({
-			native: null,
-			state,
-			isEnabled: () => true,
-		});
-		const out = fn();
-		expect(out).toHaveLength(1);
-		expect(out[0]!.id).toBe(GAMEPAD_ID);
-		expect(out[0]!.index).toBe(0);
-	});
-
-	it('snapshot in the override reflects live state', () => {
-		const state = createGamepadState();
-		state.connected = true;
+	it('snapshot in override reflects live state', () => {
+		const state = connectedState(0);
 		state.buttons[0] = 1;
-		const fn = createGetGamepadsOverride({
-			native: fakeReal([null]),
-			state,
-			isEnabled: () => true,
-		});
+		const fn = createGetGamepadsOverride({ native: fakeReal([null]), state });
 		const out = fn();
-		// fresh snapshot per call (not the same instance), but reflects live state
 		const ref = snapshot(state, 0);
 		expect(out[0]).not.toBe(ref);
-		expect(out[0]!.id).toBe(ref.id);
-		expect(out[0]!.index).toBe(0);
-		expect(out[0]!.connected).toBe(true);
+		expect(out[0]).toMatchObject({ id: ref.id, index: 0, connected: true });
 		expect(out[0]!.buttons[0].pressed).toBe(true);
 	});
 });
