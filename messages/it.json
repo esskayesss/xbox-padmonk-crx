@@ -83,7 +83,7 @@
 	"opt_saved": "salvato ✓",
 	"opt_intro_before_add": "Rimappa ogni comando. Clicca su",
 	"opt_intro_between": "una riga, poi premi il tasto o il pulsante del mouse da assegnare. Clicca sull’icona",
-	"opt_intro_after_unbind": "di un chip per annullare l’assegnazione. Le modifiche si applicano in tempo reale — basta ricaricare la scheda di xCloud.",
+	"opt_intro_after_unbind": "di un chip per annullare l’assegnazione. Le modifiche restano bozze finché non salvi il profilo o le impostazioni globali. I salvataggi riusciti si applicano in tempo reale.",
 	"opt_unmapped_warning": "Alcuni comandi non sono assegnati — assegna ogni azione qui sotto per una copertura completa.",
 	"opt_control_fallback": "un altro comando",
 	"opt_add": "＋ Aggiungi",
@@ -213,5 +213,18 @@
 	"whatsnew_rate_blurb": "Ti piace padmonk? Una recensione onesta aiuta tantissimo.",
 	"whatsnew_sponsor": "Sostieni",
 	"whatsnew_coffee": "Offrimi un caffè",
-	"whatsnew_dismiss": "Ho capito"
+	"whatsnew_dismiss": "Ho capito",
+	"hud_paused_native": "padmonk è in pausa mentre il controller nativo è attivo",
+	"hud_paused_hint": "Premi {toggle} per riprendere padmonk",
+	"overlay_paused_native": "padmonk è in pausa mentre il controller nativo è attivo",
+	"overlay_enable_anyway": "Attiva comunque",
+	"opt_importexport_textarea_aria": "Testo di importazione/esportazione del profilo",
+	"opt_bundle_write_failed": "Impossibile salvare i profili importati.",
+	"opt_bundle_saved_refresh_failed": "I profili sono stati salvati, ma l’aggiornamento non è riuscito. Ricarica questa pagina.",
+	"opt_bundle_newer": "Questo pacchetto di profili è stato creato da una versione più recente di padmonk.",
+	"opt_bundle_invalid_document": "Documento del pacchetto di profili non valido.",
+	"opt_settings_pages_aria": "Pagine delle impostazioni",
+	"popup_preference_enabled": "Attivato",
+	"popup_preference_disabled": "Disattivato",
+	"popup_global_preference": "Preferenza globale"
 }

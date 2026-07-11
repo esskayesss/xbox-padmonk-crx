@@ -83,7 +83,7 @@
 	"opt_saved": "gespeichert ✓",
 	"opt_intro_before_add": "Jede Steuerung neu belegen. Klicke auf",
 	"opt_intro_between": "eine Zeile und drücke dann die Taste oder Maustaste, die du belegen willst. Klicke das Symbol",
-	"opt_intro_after_unbind": "eines Chips zum Aufheben. Änderungen gelten sofort — lade einfach den xCloud-Tab neu.",
+	"opt_intro_after_unbind": "eines Chips zum Aufheben. Änderungen bleiben Entwürfe, bis du Profil speichern oder Global speichern wählst. Erfolgreiche Speicherungen werden live übernommen.",
 	"opt_unmapped_warning": "Einige Steuerungen sind nicht belegt — belege jede Aktion unten für volle Abdeckung.",
 	"opt_control_fallback": "eine andere Steuerung",
 	"opt_add": "＋ Hinzufügen",
@@ -213,5 +213,18 @@
 	"whatsnew_rate_blurb": "Gefällt dir padmonk? Eine ehrliche Bewertung hilft enorm.",
 	"whatsnew_sponsor": "Sponsern",
 	"whatsnew_coffee": "Spendier mir einen Kaffee",
-	"whatsnew_dismiss": "Verstanden"
+	"whatsnew_dismiss": "Verstanden",
+	"hud_paused_native": "padmonk pausiert, während nativer Controller aktiv ist",
+	"hud_paused_hint": "Drücke {toggle}, um padmonk fortzusetzen",
+	"overlay_paused_native": "padmonk pausiert, während nativer Controller aktiv ist",
+	"overlay_enable_anyway": "Trotzdem aktivieren",
+	"opt_importexport_textarea_aria": "Profil-Import-/Exporttext",
+	"opt_bundle_write_failed": "Importierte Profile konnten nicht gespeichert werden.",
+	"opt_bundle_saved_refresh_failed": "Profile wurden gespeichert, aber Aktualisierung ist fehlgeschlagen. Lade diese Seite neu.",
+	"opt_bundle_newer": "Dieses Profilpaket wurde mit einer neueren Version von padmonk erstellt.",
+	"opt_bundle_invalid_document": "Ungültiges Profilpaket-Dokument.",
+	"opt_settings_pages_aria": "Einstellungsseiten",
+	"popup_preference_enabled": "Aktiviert",
+	"popup_preference_disabled": "Deaktiviert",
+	"popup_global_preference": "Globale Einstellung"
 }

@@ -83,7 +83,7 @@
 	"opt_saved": "sparat ✓",
 	"opt_intro_before_add": "Mappa om varje kontroll. Klicka",
 	"opt_intro_between": "på en rad och tryck sedan på tangenten eller musknappen du vill binda. Klicka på ett chip",
-	"opt_intro_after_unbind": "för att avbinda. Ändringar gäller direkt — ladda bara om xCloud-fliken.",
+	"opt_intro_after_unbind": "för att avbinda. Ändringar förblir utkast tills du sparar profilen eller globala inställningar. Lyckade sparningar tillämpas direkt.",
 	"opt_unmapped_warning": "Vissa kontroller är omappade — binda varje åtgärd nedan för full täckning.",
 	"opt_control_fallback": "en annan kontroll",
 	"opt_add": "＋ Lägg till",
@@ -213,5 +213,18 @@
 	"whatsnew_rate_blurb": "Gillar du padmonk? En ärlig recension hjälper enormt.",
 	"whatsnew_sponsor": "Sponsra",
 	"whatsnew_coffee": "Bjud mig på en kaffe",
-	"whatsnew_dismiss": "Uppfattat"
+	"whatsnew_dismiss": "Uppfattat",
+	"hud_paused_native": "padmonk är pausat medan den inbyggda handkontrollen är aktiv",
+	"hud_paused_hint": "Tryck på {toggle} för att återuppta padmonk",
+	"overlay_paused_native": "padmonk är pausat medan den inbyggda handkontrollen är aktiv",
+	"overlay_enable_anyway": "Aktivera ändå",
+	"opt_importexport_textarea_aria": "Text för profilimport/-export",
+	"opt_bundle_write_failed": "Det gick inte att spara importerade profiler.",
+	"opt_bundle_saved_refresh_failed": "Profilerna sparades, men uppdateringen misslyckades. Ladda om sidan.",
+	"opt_bundle_newer": "Det här profilpaketet skapades av en nyare version av padmonk.",
+	"opt_bundle_invalid_document": "Ogiltigt profilpaketdokument.",
+	"opt_settings_pages_aria": "Inställningssidor",
+	"popup_preference_enabled": "Aktiverad",
+	"popup_preference_disabled": "Inaktiverad",
+	"popup_global_preference": "Global inställning"
 }

@@ -8,7 +8,9 @@
 	// header now lives inside SettingsPage's Global Settings card.
 	import { onMount } from 'svelte';
 	import { baseLocale, m } from '../core/i18n';
-	import { onProfilesChanged, readProfilesState } from '../shared/profiles-storage';
+	import type { ProfilesState } from '../core/profiles';
+	import { readProfilesAuthority } from '../shared/profiles-mutation-client';
+	import { onProfilesChanged } from '../shared/profiles-storage';
 	import SettingsPage from './SettingsPage.svelte';
 	import MappingPage from './MappingPage.svelte';
 	import type { Locale } from '../core/i18n';
@@ -33,19 +35,39 @@
 
 	let page = $state<Page>('settings');
 	let locale = $state<Locale>(baseLocale);
+	let importPending = $state(false);
+	let savePending = $state(false);
+	let structuralPending = $state(false);
+	let observedAuthority = $state<ProfilesState | null>(null);
+	const authorityActionPending = $derived(importPending || savePending || structuralPending);
 
 	function go(next: Page): void {
+		if (authorityActionPending) return;
 		location.hash = `#/${next}`;
+	}
+
+	function adoptAuthority(state: ProfilesState): void {
+		if (observedAuthority && state.revision < observedAuthority.revision) return;
+		observedAuthority = state;
+		locale = state.globals.locale;
 	}
 
 	onMount(() => {
 		page = pageFromHash();
 		const onHash = (): void => {
+			if (authorityActionPending) {
+				location.hash = `#/${page}`;
+				return;
+			}
 			page = pageFromHash();
 		};
 		window.addEventListener('hashchange', onHash);
-		void readProfilesState().then((s) => (locale = s.globals.locale));
-		const unsub = onProfilesChanged((s) => (locale = s.globals.locale));
+		void readProfilesAuthority()
+			.then(adoptAuthority)
+			.catch((error: unknown) =>
+				console.error('padmonk: options locale initialization failed:', error),
+			);
+		const unsub = onProfilesChanged(adoptAuthority);
 		return () => {
 			window.removeEventListener('hashchange', onHash);
 			unsub();
@@ -95,11 +117,15 @@
 	</section>
 
 	<!-- Top-level page tabs (hash-routed). -->
-	<nav class="border-pad-border mb-6 flex gap-2 border-b pb-3" aria-label="Settings pages">
+	<nav
+		class="border-pad-border mb-6 flex gap-2 border-b pb-3"
+		aria-label={m.opt_settings_pages_aria({}, { locale })}
+	>
 		<button
 			type="button"
 			class={tabClass(page === 'settings')}
 			aria-current={page === 'settings' ? 'page' : undefined}
+			disabled={authorityActionPending}
 			onclick={() => go('settings')}
 		>
 			{m.opt_tab_settings({}, { locale })}
@@ -108,6 +134,7 @@
 			type="button"
 			class={tabClass(page === 'mapping')}
 			aria-current={page === 'mapping' ? 'page' : undefined}
+			disabled={authorityActionPending}
 			onclick={() => go('mapping')}
 		>
 			{m.opt_tab_mapping({}, { locale })}
@@ -118,10 +145,15 @@
 	     SettingsPage's unsaved draft across tab switches (unmounting would silently
 	     discard it — the beforeunload guard only fires on real unload). -->
 	<div class:hidden={page !== 'settings'}>
-		<SettingsPage />
+		<SettingsPage
+			active={page === 'settings'}
+			onImportPendingChange={(pending) => (importPending = pending)}
+			onSavePendingChange={(pending) => (savePending = pending)}
+			onStructuralPendingChange={(pending) => (structuralPending = pending)}
+		/>
 	</div>
 	<div class:hidden={page !== 'mapping'}>
-		<MappingPage />
+		<MappingPage disabled={authorityActionPending} {importPending} />
 	</div>
 
 	<footer

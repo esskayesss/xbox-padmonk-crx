@@ -83,7 +83,7 @@
 	"opt_saved": "已保存 ✓",
 	"opt_intro_before_add": "重新映射每个控制项。点击",
 	"opt_intro_between": "在某一行上，然后按你想绑定的按键 / 鼠标按钮。点击按键标签的",
-	"opt_intro_after_unbind": "以解除绑定。更改实时生效——只需重新加载 xCloud 标签页。",
+	"opt_intro_after_unbind": "以解除绑定。更改会保留为草稿，直到你保存配置文件或保存全局设置。成功保存后会实时生效。",
 	"opt_unmapped_warning": "部分控制项尚未映射——请绑定下方每个操作以实现完整覆盖。",
 	"opt_control_fallback": "另一个控制项",
 	"opt_add": "＋ 添加",
@@ -213,5 +213,18 @@
 	"whatsnew_rate_blurb": "喜欢 padmonk 吗？真诚的评价帮助很大。",
 	"whatsnew_sponsor": "赞助",
 	"whatsnew_coffee": "请我喝杯咖啡",
-	"whatsnew_dismiss": "知道了"
+	"whatsnew_dismiss": "知道了",
+	"hud_paused_native": "原生控制器启用时，padmonk 已暂停",
+	"hud_paused_hint": "按 {toggle} 恢复 padmonk",
+	"overlay_paused_native": "原生控制器启用时，padmonk 已暂停",
+	"overlay_enable_anyway": "仍要启用",
+	"opt_importexport_textarea_aria": "配置文件导入/导出文本",
+	"opt_bundle_write_failed": "无法保存导入的配置文件。",
+	"opt_bundle_saved_refresh_failed": "配置文件已保存，但刷新失败。请重新加载此页面。",
+	"opt_bundle_newer": "此配置文件包由较新版本的 padmonk 创建。",
+	"opt_bundle_invalid_document": "无效的配置文件包文档。",
+	"opt_settings_pages_aria": "设置页面",
+	"popup_preference_enabled": "已启用",
+	"popup_preference_disabled": "已禁用",
+	"popup_global_preference": "全局偏好设置"
 }

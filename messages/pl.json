@@ -83,7 +83,7 @@
 	"opt_saved": "zapisano ✓",
 	"opt_intro_before_add": "Zmień przypisanie każdej kontrolki. Kliknij",
 	"opt_intro_between": "wiersz, a następnie naciśnij klawisz lub przycisk myszy do przypisania. Kliknij na chipie",
-	"opt_intro_after_unbind": "aby usunąć przypisanie. Zmiany działają na żywo — wystarczy odświeżyć kartę xCloud.",
+	"opt_intro_after_unbind": "aby usunąć przypisanie. Zmiany pozostają wersjami roboczymi, dopóki nie zapiszesz profilu lub ustawień globalnych. Udane zapisy są stosowane na żywo.",
 	"opt_unmapped_warning": "Niektóre kontrolki nie są przypisane — przypisz każdą akcję poniżej dla pełnego pokrycia.",
 	"opt_control_fallback": "inna kontrolka",
 	"opt_add": "＋ Dodaj",
@@ -213,5 +213,18 @@
 	"whatsnew_rate_blurb": "Podoba ci się padmonk? Szczera recenzja bardzo pomaga.",
 	"whatsnew_sponsor": "Sponsoruj",
 	"whatsnew_coffee": "Postaw mi kawę",
-	"whatsnew_dismiss": "Rozumiem"
+	"whatsnew_dismiss": "Rozumiem",
+	"hud_paused_native": "padmonk wstrzymany, gdy aktywny jest natywny kontroler",
+	"hud_paused_hint": "Naciśnij {toggle}, aby wznowić padmonk",
+	"overlay_paused_native": "padmonk wstrzymany, gdy aktywny jest natywny kontroler",
+	"overlay_enable_anyway": "Włącz mimo to",
+	"opt_importexport_textarea_aria": "Tekst importu/eksportu profilu",
+	"opt_bundle_write_failed": "Nie udało się zapisać zaimportowanych profili.",
+	"opt_bundle_saved_refresh_failed": "Profile zapisano, ale odświeżanie się nie powiodło. Odśwież tę stronę.",
+	"opt_bundle_newer": "Ten pakiet profili utworzono w nowszej wersji padmonk.",
+	"opt_bundle_invalid_document": "Nieprawidłowy dokument pakietu profili.",
+	"opt_settings_pages_aria": "Strony ustawień",
+	"popup_preference_enabled": "Włączone",
+	"popup_preference_disabled": "Wyłączone",
+	"popup_global_preference": "Preferencja globalna"
 }

@@ -83,7 +83,7 @@
 	"opt_saved": "uloženo ✓",
 	"opt_intro_before_add": "Přemapujte každý ovládací prvek. Klikněte na",
 	"opt_intro_between": "v řádku, poté stiskněte klávesu / tlačítko myši, které chcete přiřadit. Klikněte na",
-	"opt_intro_after_unbind": "na čipu pro zrušení přiřazení. Změny se projeví okamžitě — stačí znovu načíst kartu xCloud.",
+	"opt_intro_after_unbind": "na čipu pro zrušení přiřazení. Změny zůstávají koncepty, dokud neuložíte profil nebo globální nastavení. Úspěšná uložení se projeví živě.",
 	"opt_unmapped_warning": "Některé ovládací prvky nejsou přiřazeny — přiřaďte každou akci níže pro plné pokrytí.",
 	"opt_control_fallback": "jiný ovládací prvek",
 	"opt_add": "＋ Přidat",
@@ -213,5 +213,18 @@
 	"whatsnew_rate_blurb": "Líbí se vám padmonk? Upřímná recenze moc pomůže.",
 	"whatsnew_sponsor": "Sponzorovat",
 	"whatsnew_coffee": "Kupte mi kávu",
-	"whatsnew_dismiss": "Rozumím"
+	"whatsnew_dismiss": "Rozumím",
+	"hud_paused_native": "padmonk je pozastavený, když je aktivní nativní ovladač",
+	"hud_paused_hint": "Stisknutím {toggle} obnovíte padmonk",
+	"overlay_paused_native": "padmonk je pozastavený, když je aktivní nativní ovladač",
+	"overlay_enable_anyway": "Přesto povolit",
+	"opt_importexport_textarea_aria": "Text importu/exportu profilu",
+	"opt_bundle_write_failed": "Importované profily se nepodařilo uložit.",
+	"opt_bundle_saved_refresh_failed": "Profily byly uloženy, ale obnovení selhalo. Znovu načtěte tuto stránku.",
+	"opt_bundle_newer": "Tento balíček profilů byl vytvořen novější verzí padmonk.",
+	"opt_bundle_invalid_document": "Neplatný dokument balíčku profilů.",
+	"opt_settings_pages_aria": "Stránky nastavení",
+	"popup_preference_enabled": "Povoleno",
+	"popup_preference_disabled": "Zakázáno",
+	"popup_global_preference": "Globální předvolba"
 }

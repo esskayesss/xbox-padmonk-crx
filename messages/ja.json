@@ -83,7 +83,7 @@
 	"opt_saved": "保存しました ✓",
 	"opt_intro_before_add": "すべての操作を再マッピングします。クリック",
 	"opt_intro_between": "行の上で押し、割り当てたいキー／マウスボタンを押します。チップの",
-	"opt_intro_after_unbind": "をクリックで割り当て解除。変更は即時反映されます——xCloud のタブを再読み込みするだけです。",
+	"opt_intro_after_unbind": "をクリックで割り当て解除。変更は「プロフィールを保存」または「グローバルを保存」するまで下書きのままです。保存に成功するとライブで反映されます。",
 	"opt_unmapped_warning": "一部の操作が未割り当てです——完全にカバーするには下の各アクションを割り当ててください。",
 	"opt_control_fallback": "別の操作",
 	"opt_add": "＋ 追加",
@@ -213,5 +213,18 @@
 	"whatsnew_rate_blurb": "padmonk は気に入りましたか？率直なレビューがとても助かります。",
 	"whatsnew_sponsor": "スポンサー",
 	"whatsnew_coffee": "コーヒーをおごる",
-	"whatsnew_dismiss": "了解"
+	"whatsnew_dismiss": "了解",
+	"hud_paused_native": "ネイティブコントローラーが有効な間、padmonk は一時停止中です",
+	"hud_paused_hint": "{toggle} を押して padmonk を再開",
+	"overlay_paused_native": "ネイティブコントローラーが有効な間、padmonk は一時停止中です",
+	"overlay_enable_anyway": "それでも有効にする",
+	"opt_importexport_textarea_aria": "プロファイルのインポート/エクスポート用テキスト",
+	"opt_bundle_write_failed": "インポートしたプロファイルを保存できませんでした。",
+	"opt_bundle_saved_refresh_failed": "プロファイルは保存されましたが、更新に失敗しました。このページを再読み込みしてください。",
+	"opt_bundle_newer": "このプロファイルバンドルは、より新しいバージョンの padmonk で作成されました。",
+	"opt_bundle_invalid_document": "無効なプロファイルバンドル文書です。",
+	"opt_settings_pages_aria": "設定ページ",
+	"popup_preference_enabled": "有効",
+	"popup_preference_disabled": "無効",
+	"popup_global_preference": "グローバル設定"
 }

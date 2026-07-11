@@ -83,7 +83,7 @@
 	"opt_saved": "सहेजा गया ✓",
 	"opt_intro_before_add": "हर कंट्रोल रीमैप करें।",
 	"opt_intro_between": "किसी पंक्ति पर क्लिक करें, फिर बाइंड करने के लिए कुंजी या माउस बटन दबाएँ। किसी चिप के",
-	"opt_intro_after_unbind": "चिह्न पर क्लिक कर अनबाइंड करें। बदलाव लाइव लागू होते हैं — बस xCloud टैब रीलोड करें।",
+	"opt_intro_after_unbind": "चिह्न पर क्लिक कर अनबाइंड करें। बदलाव ड्राफ़्ट रहते हैं, जब तक आप प्रोफ़ाइल सहेजें या ग्लोबल सहेजें नहीं चुनते। सफल सहेज लाइव लागू होते हैं।",
 	"opt_unmapped_warning": "कुछ कंट्रोल अनमैप्ड हैं — पूरी कवरेज के लिए नीचे हर ऐक्शन बाइंड करें।",
 	"opt_control_fallback": "अन्य कंट्रोल",
 	"opt_add": "＋ जोड़ें",
@@ -213,5 +213,18 @@
 	"whatsnew_rate_blurb": "padmonk पसंद आ रहा है? एक ईमानदार समीक्षा बहुत मदद करती है।",
 	"whatsnew_sponsor": "स्पॉन्सर",
 	"whatsnew_coffee": "मुझे एक कॉफ़ी पिलाएँ",
-	"whatsnew_dismiss": "ठीक है"
+	"whatsnew_dismiss": "ठीक है",
+	"hud_paused_native": "नेटिव कंट्रोलर सक्रिय होने पर padmonk रुका हुआ है",
+	"hud_paused_hint": "padmonk फिर शुरू करने के लिए {toggle} दबाएँ",
+	"overlay_paused_native": "नेटिव कंट्रोलर सक्रिय होने पर padmonk रुका हुआ है",
+	"overlay_enable_anyway": "फिर भी सक्षम करें",
+	"opt_importexport_textarea_aria": "प्रोफ़ाइल आयात/निर्यात टेक्स्ट",
+	"opt_bundle_write_failed": "आयात की गई प्रोफ़ाइलें सहेजी नहीं जा सकीं।",
+	"opt_bundle_saved_refresh_failed": "प्रोफ़ाइलें सहेजी गईं, लेकिन रीफ़्रेश नहीं हो सका। इस पेज को फिर लोड करें।",
+	"opt_bundle_newer": "यह प्रोफ़ाइल बंडल padmonk के नए संस्करण से बनाया गया था।",
+	"opt_bundle_invalid_document": "अमान्य प्रोफ़ाइल बंडल दस्तावेज़।",
+	"opt_settings_pages_aria": "सेटिंग पेज",
+	"popup_preference_enabled": "सक्षम",
+	"popup_preference_disabled": "अक्षम",
+	"popup_global_preference": "वैश्विक प्राथमिकता"
 }

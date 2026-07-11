@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_CONFIG, normalizeConfig } from '../src/core/config';
+import { DEFAULT_CONFIG } from '../src/core/config';
 import { configToProfile, PROFILE_VERSION, profileToConfig } from '../src/core/profile';
 
 describe('configToProfile', () => {
@@ -52,46 +52,34 @@ describe('profileToConfig round-trip', () => {
 });
 
 describe('profileToConfig legacy / unmarked imports', () => {
-	it('unmarked profile imports identically to normalizeConfig', () => {
-		const raw = { sensitivity: 0.03, smoothing: 0.12 };
-		expect(profileToConfig(raw)).toEqual(normalizeConfig(raw));
+	it('accepts structurally valid unversioned config with meaningful data', () => {
+		expect(profileToConfig({ sensitivity: 0.03 })).toMatchObject({ sensitivity: 0.03 });
 	});
 
-	it('version < 2 takes the legacy path', () => {
-		const raw = { version: 1, sensitivity: 0.03 };
-		expect(profileToConfig(raw)).toEqual(normalizeConfig(raw));
-	});
-
-	it('garbage inputs go legacy and never throw', () => {
-		expect(profileToConfig(null)).toEqual(normalizeConfig(null));
-		expect(profileToConfig('nope')).toEqual(normalizeConfig('nope'));
-		expect(profileToConfig(undefined)).toEqual(normalizeConfig(undefined));
+	it('rejects versioned legacy and garbage documents', () => {
+		for (const raw of [{ version: 1, sensitivity: 0.03 }, null, 'nope', undefined]) {
+			expect(() => profileToConfig(raw)).toThrow();
+		}
 	});
 });
 
 describe('profileToConfig v2 display decoding', () => {
 	it('clamps out-of-range display values via normalizeConfig', () => {
-		const c = profileToConfig({ version: 2, sensitivity: 999 });
+		const c = profileToConfig({ ...configToProfile(DEFAULT_CONFIG), sensitivity: 999 });
 		// 999% display -> raw clamps to AIM_LIMITS.sensitivity.max
 		expect(c.sensitivity).toBe(0.05);
 	});
 
-	it('fills missing aim fields from defaults', () => {
-		const c = profileToConfig({ version: 2, sensitivity: 80 });
-		expect(c.sensitivity).toBeCloseTo(0.0144, 10);
-		expect(c.smoothing).toBe(DEFAULT_CONFIG.smoothing);
-		expect(c.aimMin).toBe(DEFAULT_CONFIG.aimMin);
-		expect(c.aimCurve).toBe(DEFAULT_CONFIG.aimCurve);
-	});
-
-	it('omits NaN aim fields so defaults apply (never feeds NaN to toConfig)', () => {
-		const c = profileToConfig({ version: 2, sensitivity: NaN });
-		expect(c.sensitivity).toBe(DEFAULT_CONFIG.sensitivity);
+	it('rejects incomplete or non-finite marked profile instead of defaulting fields', () => {
+		expect(() => profileToConfig({ version: 2, sensitivity: 80 })).toThrow();
+		expect(() =>
+			profileToConfig({ ...configToProfile(DEFAULT_CONFIG), sensitivity: NaN }),
+		).toThrow();
 	});
 
 	it('decodes a full v2 profile back to raw config', () => {
 		const c = profileToConfig({
-			version: 2,
+			...configToProfile(DEFAULT_CONFIG),
 			sensitivity: 80,
 			smoothing: 12,
 			aimMin: 12,

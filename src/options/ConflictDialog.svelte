@@ -5,6 +5,7 @@
 	// already bound to a DIFFERENT action in the SAME profile. It asks the user
 	// to confirm unbinding the current control before reusing the input. No
 	// business logic — the parent owns `open` and the confirm/cancel actions.
+	import { actionKey, groupsForOptions } from '../core/controller-actions';
 	import { m, type Locale } from '../core/i18n';
 	import ModalBackdrop from './ModalBackdrop.svelte';
 
@@ -12,29 +13,31 @@
 		open: boolean;
 		locale: Locale;
 		inputLabel: string; // e.g. "W" (already prettified)
-		currentControlLabel: string; // e.g. "Left stick · Up"
-		newControlLabel: string; // e.g. "D-pad · Up"
+		currentActionKey: string;
+		newActionKey: string;
 		onConfirm: () => void;
 		onCancel: () => void;
 	}
 
-	let {
-		open,
-		locale,
-		inputLabel,
-		currentControlLabel,
-		newControlLabel,
-		onConfirm,
-		onCancel,
-	}: Props = $props();
+	let { open, locale, inputLabel, currentActionKey, newActionKey, onConfirm, onCancel }: Props =
+		$props();
+
+	function controlLabelFor(key: string): string {
+		for (const group of groupsForOptions(locale)) {
+			for (const item of group.items) {
+				if (actionKey(item.action) === key) return `${group.title} · ${item.label}`;
+			}
+		}
+		return m.opt_control_fallback({}, { locale });
+	}
 
 	const title = $derived(m.opt_conflict_title({}, { locale }));
 	const body = $derived(
 		m.opt_conflict_body(
 			{
 				input: inputLabel,
-				current: currentControlLabel,
-				next: newControlLabel,
+				current: controlLabelFor(currentActionKey),
+				next: controlLabelFor(newActionKey),
 			},
 			{ locale },
 		),

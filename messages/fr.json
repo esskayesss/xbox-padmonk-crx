@@ -83,7 +83,7 @@
 	"opt_saved": "enregistré ✓",
 	"opt_intro_before_add": "Réassignez chaque commande. Cliquez sur",
 	"opt_intro_between": "une ligne, puis appuyez sur la touche ou le bouton de souris à associer. Cliquez sur l’icône",
-	"opt_intro_after_unbind": "d’une puce pour dissocier. Les changements s’appliquent en direct — rechargez simplement l’onglet xCloud.",
+	"opt_intro_after_unbind": "d’une puce pour dissocier. Les modifications restent des brouillons jusqu’à l’enregistrement du profil ou des réglages globaux. Les enregistrements réussis s’appliquent en direct.",
 	"opt_unmapped_warning": "Certaines commandes ne sont pas assignées — associez chaque action ci-dessous pour une couverture complète.",
 	"opt_control_fallback": "une autre commande",
 	"opt_add": "＋ Ajouter",
@@ -213,5 +213,18 @@
 	"whatsnew_rate_blurb": "padmonk vous plaît ? Un avis honnête aide énormément.",
 	"whatsnew_sponsor": "Sponsoriser",
 	"whatsnew_coffee": "Offrez-moi un café",
-	"whatsnew_dismiss": "Compris"
+	"whatsnew_dismiss": "Compris",
+	"hud_paused_native": "padmonk est en pause tant que la manette native est active",
+	"hud_paused_hint": "Appuyez sur {toggle} pour reprendre padmonk",
+	"overlay_paused_native": "padmonk est en pause tant que la manette native est active",
+	"overlay_enable_anyway": "Activer quand même",
+	"opt_importexport_textarea_aria": "Texte d’importation/exportation du profil",
+	"opt_bundle_write_failed": "Impossible d’enregistrer les profils importés.",
+	"opt_bundle_saved_refresh_failed": "Les profils ont été enregistrés, mais l’actualisation a échoué. Rechargez cette page.",
+	"opt_bundle_newer": "Ce lot de profils a été créé par une version plus récente de padmonk.",
+	"opt_bundle_invalid_document": "Document de lot de profils non valide.",
+	"opt_settings_pages_aria": "Pages de paramètres",
+	"popup_preference_enabled": "Activé",
+	"popup_preference_disabled": "Désactivé",
+	"popup_global_preference": "Préférence globale"
 }

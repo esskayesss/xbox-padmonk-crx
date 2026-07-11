@@ -7,6 +7,7 @@ import {
 } from '../src/core/profile';
 import { DEFAULT_CONFIG } from '../src/core/config';
 import { normalizeProfilesState, type ProfilesState } from '../src/core/profiles';
+import legacyV1Collisions from './fixtures/bundle-v1-global-shortcut-collisions.json';
 
 /** Build a realistic multi-profile state with custom aim, defaults, registries. */
 function buildState(): ProfilesState {
@@ -119,9 +120,12 @@ describe('bundle round-trip — no loss', () => {
 });
 
 describe('bundleFromImport — marker gating', () => {
-	it('throws on a single-profile export', () => {
+	it('migrates a legacy single-profile export into Default', () => {
 		const single = configToProfile(DEFAULT_CONFIG);
-		expect(() => bundleFromImport(single)).toThrow();
+		const state = bundleFromImport(single);
+		expect(state.profiles).toHaveLength(1);
+		expect(state.profiles[0].name).toBe('Default');
+		expect(state.globalDefaultProfileId).toBe(state.profiles[0].id);
 	});
 
 	it('throws on {} and null', () => {
@@ -134,65 +138,27 @@ describe('bundleFromImport — marker gating', () => {
 	});
 });
 
-describe('bundleFromImport — global-shortcut collision stripping', () => {
-	it('strips bindings on the toggle/help combo code, keeps the rest', () => {
-		const state = bundleFromImport({
-			kind: 'padmonk-bundle',
-			version: 1,
-			profiles: [
-				{
-					id: 'pa',
-					name: 'FPS',
-					bindings: {
-						F7: { t: 'b', i: 0 }, // collides with toggle code -> stripped
-						F10: { t: 'b', i: 1 }, // collides with help code -> stripped
-						KeyW: { t: 'a', a: 1, v: -1 }, // unrelated -> survives
-					},
-					sensitivity: 80,
-					smoothing: 12,
-					aimMin: 12,
-					aimCurve: 25,
-					invertY: false,
-					lockPointerOnClick: false,
-				},
-			],
-			globalDefaultProfileId: 'pa',
-			gameDefaults: {},
-			seenGames: {},
-			globals: {
-				enabled: true,
-				locale: 'en',
-				toggleCombo: { code: 'F7', ctrl: false, alt: false, shift: false, meta: false },
-				helpCombo: { code: 'F10', ctrl: false, alt: false, shift: false, meta: false },
-			},
-		});
-		const p = state.profiles[0];
-		expect(p.bindings.F7).toBeUndefined();
-		expect(p.bindings.F10).toBeUndefined();
-		expect(p.bindings.KeyW).toEqual({ t: 'a', a: 1, v: -1 });
+describe('bundleFromImport — v1 global-shortcut collision migration', () => {
+	it('sanitizes frozen v1 collisions without rejecting historical bundle', () => {
+		const imported = bundleFromImport(legacyV1Collisions);
+		expect(imported.profiles[0].bindings).toEqual({ KeyW: { t: 'a', a: 1, v: -1 } });
 	});
 });
 
-describe('bundleFromImport — garbage safety', () => {
-	it('a marked-but-partial bundle yields a valid normalized state without throwing', () => {
-		const state = bundleFromImport({ kind: 'padmonk-bundle', version: 1 });
-		// normalize synthesizes a Default when no profiles are present.
-		expect(state.profiles.length).toBeGreaterThanOrEqual(1);
-		expect(state.profiles.some((p) => p.id === state.globalDefaultProfileId)).toBe(true);
-		expect(state.version).toBe(1);
+describe('bundleFromImport — destructive import validation', () => {
+	it('rejects a marked-but-partial bundle before normalization can synthesize state', () => {
+		expect(() => bundleFromImport({ kind: 'padmonk-bundle', version: 1 })).toThrow();
 	});
 
-	it('a marked bundle with junk profiles still normalizes (no corruption)', () => {
-		const state = bundleFromImport({
-			kind: 'padmonk-bundle',
-			version: 1,
-			profiles: [{ name: '   ', sensitivity: 'nope' }, 42, null],
-			globalDefaultProfileId: 'does-not-exist',
-			gameDefaults: { GAME: 'dangling' },
-		});
-		expect(state.profiles.length).toBeGreaterThanOrEqual(1);
-		// dangling default pruned, fallback reconciled to a live profile
-		expect(state.profiles.some((p) => p.id === state.globalDefaultProfileId)).toBe(true);
-		expect(state.gameDefaults).toEqual({});
+	it('rejects junk profile records before they can replace storage', () => {
+		expect(() =>
+			bundleFromImport({
+				kind: 'padmonk-bundle',
+				version: 1,
+				profiles: [{ name: '   ', sensitivity: 'nope' }, 42, null],
+				globalDefaultProfileId: 'does-not-exist',
+				gameDefaults: { GAME: 'dangling' },
+			}),
+		).toThrow();
 	});
 });

@@ -5,7 +5,7 @@
 	// when storage is unavailable (e.g. opened directly outside the extension).
 	import { onMount } from 'svelte';
 	import { m, baseLocale, type Locale } from '../core/i18n';
-	import { readProfilesState } from '../shared/profiles-storage';
+	import { readProfilesAuthority } from '../shared/profiles-mutation-client';
 
 	const RATE_URL =
 		'https://redirects.esskayesss.dev/padmonk-ext?utm_source=padmonk-ext&utm_medium=whatsnew&utm_campaign=rate';
@@ -38,7 +38,7 @@
 		}
 		void (async () => {
 			try {
-				const state = await readProfilesState();
+				const state = await readProfilesAuthority();
 				if (state?.globals?.locale) locale = state.globals.locale;
 			} catch {
 				/* storage unavailable — keep baseLocale */

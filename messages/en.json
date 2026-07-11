@@ -83,7 +83,7 @@
 	"opt_saved": "saved ✓",
 	"opt_intro_before_add": "Remap every control. Click",
 	"opt_intro_between": "on a row, then press the key / mouse button you want to bind. Click a chip's",
-	"opt_intro_after_unbind": "to unbind. Changes apply live — just reload the xCloud tab.",
+	"opt_intro_after_unbind": "to unbind. Changes stay as drafts until you Save Profile or Save Global. Successful saves apply live.",
 	"opt_unmapped_warning": "Some controls are unmapped — bind every action below for full coverage.",
 	"opt_control_fallback": "another control",
 	"opt_add": "＋ Add",
@@ -213,5 +213,18 @@
 	"whatsnew_rate_blurb": "Enjoying padmonk? An honest review helps a ton.",
 	"whatsnew_sponsor": "Sponsor",
 	"whatsnew_coffee": "Buy me a coffee",
-	"whatsnew_dismiss": "Got it"
+	"whatsnew_dismiss": "Got it",
+	"hud_paused_native": "padmonk paused while native controller is active",
+	"hud_paused_hint": "Press {toggle} to resume padmonk",
+	"overlay_paused_native": "padmonk paused while native controller is active",
+	"overlay_enable_anyway": "Enable anyway",
+	"opt_importexport_textarea_aria": "Profile import/export text",
+	"opt_bundle_write_failed": "Could not save imported profiles.",
+	"opt_bundle_saved_refresh_failed": "Profiles were saved, but refresh failed. Reload this page.",
+	"opt_bundle_newer": "This profile bundle was created by a newer version of padmonk.",
+	"opt_bundle_invalid_document": "Invalid profile bundle document.",
+	"opt_settings_pages_aria": "Settings pages",
+	"popup_preference_enabled": "Enabled",
+	"popup_preference_disabled": "Disabled",
+	"popup_global_preference": "Global preference"
 }

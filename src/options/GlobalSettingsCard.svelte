@@ -1,0 +1,157 @@
+<script lang="ts">
+	import { comboLabel } from '../core/combos';
+	import { locales, localeName, m } from '../core/i18n';
+	import type { Locale } from '../core/i18n';
+	import type { Globals } from '../core/profiles';
+
+	type ComboCapture = 'toggle' | 'help' | null;
+
+	interface Props {
+		globals: Globals;
+		locale: Locale;
+		dirty: boolean;
+		error: string | null;
+		/** Blocks draft fields/capture. */
+		disabled: boolean;
+		/** Blocks save authority action while retaining editable draft fields. */
+		saveDisabled?: boolean;
+		capturing: ComboCapture;
+		onEnabledChange: (value: boolean) => void;
+		onLocaleChange: (value: Locale) => void;
+		onToggleCapture: (kind: Exclude<ComboCapture, null>) => void;
+		onSave: () => void | Promise<void>;
+	}
+
+	let {
+		globals,
+		locale,
+		dirty,
+		error,
+		disabled,
+		saveDisabled = false,
+		capturing,
+		onEnabledChange,
+		onLocaleChange,
+		onToggleCapture,
+		onSave,
+	}: Props = $props();
+
+	const toggleLabel = $derived(comboLabel(globals.toggleCombo, locale));
+	const helpLabel = $derived(comboLabel(globals.helpCombo, locale));
+
+	function captureLabel(kind: Exclude<ComboCapture, null>, label: string): string {
+		return capturing === kind ? m.opt_capture_combo({}, { locale }) : label;
+	}
+</script>
+
+<section class="pad-panel-bg border-pad-border mb-6 rounded-md border p-4">
+	<div class="mb-3 flex items-center justify-between gap-3">
+		<h2 class="text-pad-muted text-sm font-normal tracking-widest uppercase">
+			{m.opt_global_section({}, { locale })}
+		</h2>
+		<div class="flex items-center gap-2">
+			{#if dirty}
+				<span class="text-pad-capture text-2xs tracking-wide uppercase"
+					>{m.opt_unsaved({}, { locale })}</span
+				>
+			{/if}
+			<button
+				type="button"
+				class="bg-pad-green text-pad-white cursor-pointer rounded-md px-3.5 py-1.5 text-sm font-semibold hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50"
+				disabled={saveDisabled || !dirty}
+				onclick={onSave}
+			>
+				{m.opt_save_global({}, { locale })}
+			</button>
+		</div>
+	</div>
+
+	{#if error}
+		<div
+			role="alert"
+			class="border-pad-danger-border text-pad-danger mb-3 rounded-md border bg-transparent px-3 py-2 text-sm"
+		>
+			⚠ {error}
+		</div>
+	{/if}
+
+	<div class="grid grid-cols-aim-field items-center gap-x-6 gap-y-3">
+		<div>
+			<label for="settings-enabled" class="text-pad-text/85 block font-semibold"
+				>{m.opt_master_enable({}, { locale })}</label
+			>
+		</div>
+		<div>
+			<input
+				id="settings-enabled"
+				type="checkbox"
+				class="accent-pad-accent"
+				checked={globals.enabled}
+				{disabled}
+				onchange={(event) => onEnabledChange(event.currentTarget.checked)}
+			/>
+		</div>
+
+		<div>
+			<label
+				id="settings-language-label"
+				for="settings-language"
+				class="text-pad-text/85 block font-semibold">{m.opt_language_label({}, { locale })}</label
+			>
+		</div>
+		<div>
+			<select
+				id="settings-language"
+				aria-labelledby="settings-language-label"
+				class="pad-number rounded-sm px-2 py-1 text-sm"
+				value={globals.locale}
+				{disabled}
+				onchange={(event) => onLocaleChange(event.currentTarget.value as Locale)}
+			>
+				{#each locales as code (code)}
+					<option value={code}>{localeName(code)}</option>
+				{/each}
+			</select>
+		</div>
+
+		<div>
+			<div class="text-pad-text/85 font-semibold">{m.opt_toggle_label({}, { locale })}</div>
+			<p class="text-pad-muted mt-1 text-xs leading-snug">
+				{m.opt_behavior_toggle_desc({}, { locale })}
+			</p>
+		</div>
+		<div>
+			<button
+				type="button"
+				class="cursor-pointer rounded-md border border-dashed px-2.5 py-0.5 text-sm {capturing ===
+				'toggle'
+					? 'border-pad-capture bg-pad-capture-bg text-pad-capture animate-pulse'
+					: 'border-pad-accent/40 bg-pad-green/10 text-pad-accent'}"
+				{disabled}
+				onclick={() => onToggleCapture('toggle')}
+			>
+				{captureLabel('toggle', toggleLabel)}
+			</button>
+		</div>
+
+		<div>
+			<div class="text-pad-text/85 font-semibold">{m.opt_help_label({}, { locale })}</div>
+			<p class="text-pad-muted mt-1 text-xs leading-snug">
+				{m.opt_behavior_help_desc({}, { locale })}
+			</p>
+		</div>
+		<div>
+			<button
+				type="button"
+				class="cursor-pointer rounded-md border border-dashed px-2.5 py-0.5 text-sm {capturing ===
+				'help'
+					? 'border-pad-capture bg-pad-capture-bg text-pad-capture animate-pulse'
+					: 'border-pad-accent/40 bg-pad-green/10 text-pad-accent'}"
+				{disabled}
+				onclick={() => onToggleCapture('help')}
+			>
+				{captureLabel('help', helpLabel)}
+			</button>
+		</div>
+	</div>
+</section>

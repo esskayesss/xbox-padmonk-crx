@@ -1,0 +1,30 @@
+{
+	"kind": "padmonk-bundle",
+	"version": 1,
+	"profiles": [
+		{
+			"id": "legacy",
+			"name": "Legacy",
+			"bindings": {
+				"F7": { "t": "b", "i": 0 },
+				"F10": { "t": "b", "i": 1 },
+				"KeyW": { "t": "a", "a": 1, "v": -1 }
+			},
+			"sensitivity": 80,
+			"smoothing": 12,
+			"aimMin": 12,
+			"aimCurve": 25,
+			"invertY": false,
+			"lockPointerOnClick": false
+		}
+	],
+	"globalDefaultProfileId": "legacy",
+	"gameDefaults": {},
+	"seenGames": {},
+	"globals": {
+		"enabled": true,
+		"locale": "en",
+		"toggleCombo": { "code": "F7", "ctrl": false, "alt": false, "shift": false, "meta": false },
+		"helpCombo": { "code": "F10", "ctrl": false, "alt": false, "shift": false, "meta": false }
+	}
+}

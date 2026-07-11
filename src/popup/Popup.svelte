@@ -1,9 +1,7 @@
 <script lang="ts">
 	// Popup command deck: quick power state + aim tuning. Persists through the
 	// profiles store; external edits live-refresh through onProfilesChanged. The
-	// display Config is PROJECTED from the active profile so every existing
-	// `config.xxx` binding renders unchanged. Tab-awareness is wired but degrades
-	// to the global default until Phase 2 populates storage.session.
+	// display Config is projected from active profile plus global settings.
 	import { onMount } from 'svelte';
 	import {
 		AIM_CONTROLS,
@@ -18,15 +16,27 @@
 		normalizeProfilesState,
 		projectProfileConfig,
 		resolveProfileId,
+		updateGlobals,
 		updateProfile,
+		type Globals,
+		type ProfilePatch,
 		type ProfilesState,
+		type TabProfile,
 	} from '../core/profiles';
+	import { mutateProfiles, readProfilesAuthority } from '../shared/profiles-mutation-client';
+	import { CoalescedMutationDispatcher } from './coalesced-mutation-dispatch';
+	import { registerPopupFlushLifecycle } from './flush-on-lifecycle';
+	import { dispatchImmediately } from './immediate-mutation-dispatch';
 	import {
 		onProfilesChanged,
-		readProfilesState,
+		onTabProfileChanged,
 		readTabProfile,
-		writeProfilesState,
 	} from '../shared/profiles-storage';
+	import {
+		reapplyLiveProfilePatches,
+		resolveLiveProfileId,
+		type QueuedProfilePatch,
+	} from './pending-patches';
 
 	const TOGGLES = [
 		{ key: 'invertY', label: 'popup_toggle_invert_label', hint: 'popup_toggle_invert_hint' },
@@ -42,10 +52,32 @@
 
 	let pstate = $state<ProfilesState>(normalizeProfilesState(undefined));
 	let activeProfileId = $state<string>('');
-	let saveTimer: ReturnType<typeof setTimeout> | null = null;
+	let ready = $state(false);
+	let activeTabId = $state<number | null>(null);
+	type PersistenceQueue = 'profile' | 'globals';
+	let persistenceErrors = $state({
+		profile: null as string | null,
+		globals: null as string | null,
+	});
+	const persistenceError = $derived(persistenceErrors.profile ?? persistenceErrors.globals);
+	function recordPersistenceError(queue: PersistenceQueue, error: string | null): void {
+		persistenceErrors =
+			queue === 'profile'
+				? { profile: error, globals: persistenceErrors.globals }
+				: { profile: persistenceErrors.profile, globals: error };
+	}
+	// Every emitted mutation starts immediately. Slider values may wait briefly in
+	// this bounded coalescer; worker remains sole serialization owner.
+	let inFlightProfilePatches: QueuedProfilePatch[] = [];
+	let inFlightGlobalsPatches: Partial<Globals>[] = [];
+	const pendingSliderPatches = new Map<string, QueuedProfilePatch>();
+	const sliderDispatcher = new CoalescedMutationDispatcher<string, QueuedProfilePatch>(
+		(key, entry) => {
+			if (pendingSliderPatches.get(key) === entry) pendingSliderPatches.delete(key);
+			startProfilePatch(entry);
+		},
+	);
 
-	// The display Config, projected from the active profile + globals. Every
-	// existing `config.xxx` template binding reads from this unchanged.
 	const config = $derived(
 		projectProfileConfig(pstate, activeProfileId || resolveProfileId(pstate, null, null)),
 	);
@@ -54,81 +86,180 @@
 	);
 	const toggleLabel = $derived(comboLabel(config.toggleCombo, config.locale));
 	const helpLabel = $derived(comboLabel(config.helpCombo, config.locale));
+	// Popup only owns shared durable preference; runtime suppression remains
+	// document-local, so never present this as current tab effective status.
 	const stateLabel = $derived(
 		config.enabled
-			? m.popup_state_armed({}, { locale: config.locale })
-			: m.popup_state_offline({}, { locale: config.locale }),
+			? m.popup_preference_enabled({}, { locale: config.locale })
+			: m.popup_preference_disabled({}, { locale: config.locale }),
 	);
 
 	onMount(() => {
+		// Register before any async setup: popup teardown does not guarantee Svelte cleanup.
+		const removeLifecycleFlush = registerPopupFlushLifecycle(() => sliderDispatcher.flushAll());
 		void (async () => {
-			const state = await readProfilesState();
-			pstate = state;
-			// Seed the active profile SYNCHRONOUSLY (global default) before any await so
-			// early slider/toggle edits target a real profile, not ''. The tab-aware
-			// block below refines it if this tab has a TabProfile override.
-			activeProfileId = resolveProfileId(state, null, null);
-			let id = activeProfileId;
 			try {
-				const tabs = await chrome.tabs?.query?.({ active: true, currentWindow: true });
-				const tabId = tabs?.[0]?.id;
-				if (tabId != null) {
-					const tab = await readTabProfile(tabId);
-					if (tab?.profileId) id = tab.profileId;
+				const state = await readProfilesAuthority();
+				adoptAuthority(state);
+				let sessionProfileId: string | null = null;
+				try {
+					const tabs = await chrome.tabs?.query?.({ active: true, currentWindow: true });
+					activeTabId = tabs?.[0]?.id ?? null;
+					if (activeTabId != null) {
+						sessionProfileId = (await readTabProfile(activeTabId, 0))?.profileId ?? null;
+					}
+				} catch (error) {
+					console.error('padmonk: popup tab resolution failed:', error);
 				}
-			} catch {
-				/* chrome.tabs unavailable — keep the global default */
+				activeProfileId = resolveProfileId(state, null, sessionProfileId);
+				ready = true; // no control can queue before target identity is final.
+			} catch (error) {
+				recordPersistenceError('globals', error instanceof Error ? error.message : String(error));
+				console.error('padmonk: popup initialization failed:', error);
 			}
-			activeProfileId = id;
 		})();
-		const unsub = onProfilesChanged((s) => (pstate = s));
+		const unsub = onProfilesChanged(adoptAuthority);
+		const unsubTab = onTabProfileChanged((tabId, frameId, tab) => {
+			if (tabId !== activeTabId || frameId !== 0) return;
+			applyTopFrameProfile(tab);
+		});
 		return () => {
+			removeLifecycleFlush();
 			unsub();
-			if (saveTimer) clearTimeout(saveTimer);
+			unsubTab();
+			// Cleanup supports tests and non-browser teardown; lifecycle handlers are production path.
+			sliderDispatcher.flushAll();
 		};
 	});
 
-	/** Persist the whole state immediately. */
-	function persist(): void {
-		void writeProfilesState($state.snapshot(pstate));
+	function adoptAuthority(state: ProfilesState): void {
+		if (state.revision < pstate.revision) return;
+		pstate = applyPendingPatches(state);
 	}
 
-	/** Patch the active profile's per-profile fields (bumps updatedAt). */
-	function patchActiveProfile(patch: Partial<ProfilesState['profiles'][number]>): void {
-		pstate = updateProfile(pstate, activeProfileId, patch);
-	}
-
-	function queueSave(): void {
-		if (saveTimer) clearTimeout(saveTimer);
-		saveTimer = setTimeout(persist, 80);
-	}
-
-	// Aim sliders are PER-PROFILE; keep the 80ms debounce idiom.
-	function setNumber(key: (typeof AIM_CONTROLS)[number]['key'], raw: string): void {
-		patchActiveProfile({ [key]: aimConfigValue(key, raw) });
-		queueSave();
-	}
-
-	// `enabled` is GLOBAL; invertY/lockPointerOnClick are PER-PROFILE. Both save
-	// immediately (clamped/boolean — always safe).
-	function setBool(key: 'enabled' | 'invertY' | 'lockPointerOnClick', value: boolean): void {
-		if (key === 'enabled') {
-			pstate = { ...pstate, globals: { ...pstate.globals, enabled: value } };
-		} else {
-			patchActiveProfile({ [key]: value });
+	function applyPendingPatches(state: ProfilesState): ProfilesState {
+		activeProfileId = resolveLiveProfileId(state, activeProfileId);
+		const profiles = reapplyLiveProfilePatches(state, inFlightProfilePatches);
+		inFlightProfilePatches = profiles.patches;
+		if (profiles.dropped.length > 0) {
+			recordPersistenceError(
+				'profile',
+				`Profile ${profiles.dropped[0].profileId} was deleted; its pending change was dropped.`,
+			);
 		}
-		persist();
+		const withGlobals = inFlightGlobalsPatches.reduce(updateGlobals, profiles.state);
+		return [...pendingSliderPatches.values()].reduce(
+			(state, entry) => updateProfile(state, entry.profileId, entry.patch),
+			withGlobals,
+		);
+	}
+
+	function applyTopFrameProfile(tab: TabProfile | null): void {
+		activeProfileId = resolveProfileId(pstate, null, tab?.profileId ?? null);
+		// Reapply handed-off patches against live profiles; deleted targets drop.
+		pstate = applyPendingPatches(pstate);
+	}
+
+	async function reloadAuthority(): Promise<void> {
+		try {
+			adoptAuthority(await readProfilesAuthority());
+		} catch (error) {
+			console.error('padmonk: popup profiles reload failed:', error);
+		}
+	}
+
+	/** Start one profile mutation without waiting for other requests. */
+	function startProfilePatch(entry: QueuedProfilePatch): void {
+		inFlightProfilePatches = [...inFlightProfilePatches, entry];
+		dispatchImmediately(
+			mutateProfiles,
+			{ type: 'update-profile', id: entry.profileId, patch: entry.patch },
+			(response) => void settleProfilePatch(entry, response),
+		);
+	}
+
+	/** Optimistically patch resolved profile and synchronously hand mutation to worker. */
+	function queueProfilePatch(patch: ProfilePatch): void {
+		if (!ready) return;
+		activeProfileId = resolveLiveProfileId(pstate, activeProfileId);
+		const entry = { profileId: activeProfileId, patch };
+		pstate = updateProfile(pstate, entry.profileId, patch);
+		startProfilePatch(entry);
+	}
+
+	async function settleProfilePatch(
+		entry: QueuedProfilePatch,
+		response: Awaited<ReturnType<typeof mutateProfiles>>,
+	): Promise<void> {
+		inFlightProfilePatches = inFlightProfilePatches.filter((pending) => pending !== entry);
+		if (!response.ok) {
+			recordPersistenceError('profile', response.error);
+			await reloadAuthority();
+			return;
+		}
+		recordPersistenceError('profile', null);
+	}
+
+	function queueGlobalsPatch(patch: Partial<Globals>): void {
+		if (!ready) return;
+		pstate = updateGlobals(pstate, patch);
+		inFlightGlobalsPatches = [...inFlightGlobalsPatches, patch];
+		dispatchImmediately(
+			mutateProfiles,
+			{ type: 'update-globals', patch },
+			(response) => void settleGlobalsPatch(patch, response),
+		);
+	}
+
+	async function settleGlobalsPatch(
+		patch: Partial<Globals>,
+		response: Awaited<ReturnType<typeof mutateProfiles>>,
+	): Promise<void> {
+		inFlightGlobalsPatches = inFlightGlobalsPatches.filter((pending) => pending !== patch);
+		if (!response.ok) {
+			recordPersistenceError('globals', response.error);
+			await reloadAuthority();
+			return;
+		}
+		recordPersistenceError('globals', null);
+	}
+
+	function setNumber(key: (typeof AIM_CONTROLS)[number]['key'], raw: string): void {
+		queueProfilePatch({ [key]: aimConfigValue(key, raw) });
+	}
+
+	/** Keep slider UI live on input, emit at most one trailing patch every 80ms. */
+	function setSliderNumber(
+		key: (typeof AIM_CONTROLS)[number]['key'],
+		raw: string,
+		terminal = false,
+	): void {
+		if (!ready) return;
+		const value = aimConfigValue(key, raw);
+		activeProfileId = resolveLiveProfileId(pstate, activeProfileId);
+		const group = `${activeProfileId}:${key}`;
+		if (config[key] !== value) {
+			const entry = { profileId: activeProfileId, patch: { [key]: value } };
+			pstate = updateProfile(pstate, entry.profileId, entry.patch);
+			pendingSliderPatches.set(group, entry);
+			sliderDispatcher.schedule(group, entry);
+		}
+		if (terminal) sliderDispatcher.flush(group);
+	}
+
+	function setBool(key: 'enabled' | 'invertY' | 'lockPointerOnClick', value: boolean): void {
+		if (key === 'enabled') queueGlobalsPatch({ enabled: value });
+		else queueProfilePatch({ [key]: value });
 	}
 
 	function resetSliders(): void {
 		if (!window.confirm(m.popup_reset_confirm({}, { locale: config.locale }))) return;
-		patchActiveProfile({
+		queueProfilePatch({
 			sensitivity: DEFAULT_CONFIG.sensitivity,
 			smoothing: DEFAULT_CONFIG.smoothing,
 			aimMin: DEFAULT_CONFIG.aimMin,
 			aimCurve: DEFAULT_CONFIG.aimCurve,
 		});
-		persist();
 	}
 
 	function openOptions(): void {
@@ -143,6 +274,9 @@
 <main
 	class="bg-pad-bg text-pad-text w-70 select-none overflow-hidden p-2 font-sans text-sm leading-tight"
 >
+	{#if persistenceError}
+		<p role="alert" class="text-pad-danger mb-2 text-xs">⚠ {persistenceError}</p>
+	{/if}
 	<section class="pad-panel-bg border-pad-accent/40 rounded-md border p-3">
 		<header class="flex items-center justify-between gap-2">
 			<div>
@@ -173,6 +307,7 @@
 					type="checkbox"
 					class="accent-pad-accent"
 					checked={config.enabled}
+					disabled={!ready}
 					onchange={(e) => setBool('enabled', e.currentTarget.checked)}
 				/>
 			</label>
@@ -187,6 +322,7 @@
 						type="checkbox"
 						class="accent-pad-accent"
 						checked={config[t.key]}
+						disabled={!ready}
 						onchange={(e) => setBool(t.key, e.currentTarget.checked)}
 					/>
 				</label>
@@ -203,6 +339,7 @@
 				<button
 					type="button"
 					class="text-pad-muted hover:text-pad-accent cursor-pointer text-2xs uppercase tracking-widest"
+					disabled={!ready}
 					onclick={resetSliders}
 				>
 					{m.popup_reset({}, { locale: config.locale })}
@@ -234,6 +371,7 @@
 							max={s.max}
 							step={s.step}
 							value={aimDisplayValue(config, s.key).toFixed(s.dp)}
+							disabled={!ready}
 							onchange={(e) => setNumber(s.key, e.currentTarget.value)}
 						/>
 					</div>
@@ -247,8 +385,10 @@
 						max={s.max}
 						step={s.step}
 						value={aimDisplayValue(config, s.key)}
-						oninput={(e) => setNumber(s.key, e.currentTarget.value)}
-						onchange={persist}
+						disabled={!ready}
+						oninput={(e) => setSliderNumber(s.key, e.currentTarget.value)}
+						onchange={(e) => setSliderNumber(s.key, e.currentTarget.value, true)}
+						onpointerup={(e) => setSliderNumber(s.key, e.currentTarget.value, true)}
 					/>
 				</div>
 			{/each}

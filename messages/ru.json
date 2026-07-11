@@ -83,7 +83,7 @@
 	"opt_saved": "сохранено ✓",
 	"opt_intro_before_add": "Переназначьте каждый элемент управления. Нажмите",
 	"opt_intro_between": "в строке, затем нажмите клавишу / кнопку мыши для привязки. Нажмите на чипе",
-	"opt_intro_after_unbind": "чтобы отвязать. Изменения применяются мгновенно — просто перезагрузите вкладку xCloud.",
+	"opt_intro_after_unbind": "чтобы отвязать. Изменения остаются черновиками, пока вы не сохраните профиль или глобальные настройки. Успешные сохранения применяются сразу.",
 	"opt_unmapped_warning": "Некоторые элементы управления не назначены — привяжите каждое действие ниже для полного покрытия.",
 	"opt_control_fallback": "другой элемент управления",
 	"opt_add": "＋ Добавить",
@@ -213,5 +213,18 @@
 	"whatsnew_rate_blurb": "Нравится padmonk? Честный отзыв очень помогает.",
 	"whatsnew_sponsor": "Спонсировать",
 	"whatsnew_coffee": "Купить мне кофе",
-	"whatsnew_dismiss": "Понятно"
+	"whatsnew_dismiss": "Понятно",
+	"hud_paused_native": "padmonk приостановлен, пока активен нативный контроллер",
+	"hud_paused_hint": "Нажмите {toggle}, чтобы возобновить padmonk",
+	"overlay_paused_native": "padmonk приостановлен, пока активен нативный контроллер",
+	"overlay_enable_anyway": "Включить всё равно",
+	"opt_importexport_textarea_aria": "Текст импорта/экспорта профиля",
+	"opt_bundle_write_failed": "Не удалось сохранить импортированные профили.",
+	"opt_bundle_saved_refresh_failed": "Профили сохранены, но обновление не удалось. Перезагрузите эту страницу.",
+	"opt_bundle_newer": "Этот пакет профилей создан более новой версией padmonk.",
+	"opt_bundle_invalid_document": "Недопустимый документ пакета профилей.",
+	"opt_settings_pages_aria": "Страницы настроек",
+	"popup_preference_enabled": "Включено",
+	"popup_preference_disabled": "Выключено",
+	"popup_global_preference": "Глобальная настройка"
 }

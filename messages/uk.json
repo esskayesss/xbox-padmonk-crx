@@ -83,7 +83,7 @@
 	"opt_saved": "збережено ✓",
 	"opt_intro_before_add": "Призначайте кожен елемент керування. Натисніть",
 	"opt_intro_between": "на рядку, а потім клавішу / кнопку миші, яку хочете прив’язати. Натисніть значок",
-	"opt_intro_after_unbind": "щоб відв’язати. Зміни застосовуються одразу — просто перезавантажте вкладку xCloud.",
+	"opt_intro_after_unbind": "щоб відв’язати. Зміни лишаються чернетками, доки ви не збережете профіль або глобальні налаштування. Успішні збереження застосовуються одразу.",
 	"opt_unmapped_warning": "Деякі елементи керування не призначені — прив’яжіть кожну дію нижче для повного покриття.",
 	"opt_control_fallback": "іншого елементу керування",
 	"opt_add": "＋ Додати",
@@ -213,5 +213,18 @@
 	"whatsnew_rate_blurb": "Подобається padmonk? Чесний відгук дуже допомагає.",
 	"whatsnew_sponsor": "Підтримати",
 	"whatsnew_coffee": "Купити мені каву",
-	"whatsnew_dismiss": "Зрозуміло"
+	"whatsnew_dismiss": "Зрозуміло",
+	"hud_paused_native": "padmonk призупинено, поки активний рідний контролер",
+	"hud_paused_hint": "Натисніть {toggle}, щоб відновити padmonk",
+	"overlay_paused_native": "padmonk призупинено, поки активний рідний контролер",
+	"overlay_enable_anyway": "Увімкнути все одно",
+	"opt_importexport_textarea_aria": "Текст імпорту/експорту профілю",
+	"opt_bundle_write_failed": "Не вдалося зберегти імпортовані профілі.",
+	"opt_bundle_saved_refresh_failed": "Профілі збережено, але не вдалося оновити дані. Перезавантажте цю сторінку.",
+	"opt_bundle_newer": "Цей пакет профілів створено новішою версією padmonk.",
+	"opt_bundle_invalid_document": "Недійсний документ пакета профілів.",
+	"opt_settings_pages_aria": "Сторінки налаштувань",
+	"popup_preference_enabled": "Увімкнено",
+	"popup_preference_disabled": "Вимкнено",
+	"popup_global_preference": "Глобальне налаштування"
 }

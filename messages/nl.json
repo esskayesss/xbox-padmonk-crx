@@ -83,7 +83,7 @@
 	"opt_saved": "opgeslagen ✓",
 	"opt_intro_before_add": "Wijs elke besturing opnieuw toe. Klik",
 	"opt_intro_between": "op een rij en druk dan op de toets / muisknop die je wilt koppelen. Klik op het pictogram",
-	"opt_intro_after_unbind": "van een chip om te ontkoppelen. Wijzigingen gelden meteen — herlaad gewoon het xCloud-tabblad.",
+	"opt_intro_after_unbind": "van een chip om te ontkoppelen. Wijzigingen blijven concepten tot je Profiel opslaan of Globaal opslaan kiest. Geslaagde opslag wordt live toegepast.",
 	"opt_unmapped_warning": "Sommige besturingen zijn niet toegewezen — koppel elke actie hieronder voor volledige dekking.",
 	"opt_control_fallback": "een andere besturing",
 	"opt_add": "＋ Toevoegen",
@@ -213,5 +213,18 @@
 	"whatsnew_rate_blurb": "Vind je padmonk leuk? Een eerlijke beoordeling helpt enorm.",
 	"whatsnew_sponsor": "Sponsoren",
 	"whatsnew_coffee": "Trakteer me op een koffie",
-	"whatsnew_dismiss": "Begrepen"
+	"whatsnew_dismiss": "Begrepen",
+	"hud_paused_native": "padmonk is gepauzeerd terwijl de native controller actief is",
+	"hud_paused_hint": "Druk op {toggle} om padmonk te hervatten",
+	"overlay_paused_native": "padmonk is gepauzeerd terwijl de native controller actief is",
+	"overlay_enable_anyway": "Toch inschakelen",
+	"opt_importexport_textarea_aria": "Tekst voor profielimport/-export",
+	"opt_bundle_write_failed": "Geïmporteerde profielen konden niet worden opgeslagen.",
+	"opt_bundle_saved_refresh_failed": "Profielen zijn opgeslagen, maar vernieuwen is mislukt. Laad deze pagina opnieuw.",
+	"opt_bundle_newer": "Deze profielbundel is gemaakt met een nieuwere versie van padmonk.",
+	"opt_bundle_invalid_document": "Ongeldig profielbundeldocument.",
+	"opt_settings_pages_aria": "Instellingenpagina's",
+	"popup_preference_enabled": "Ingeschakeld",
+	"popup_preference_disabled": "Uitgeschakeld",
+	"popup_global_preference": "Globale voorkeur"
 }

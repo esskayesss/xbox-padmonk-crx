@@ -2,7 +2,7 @@
 	// Page 2 — Game → Profile mapping (plan §7.2).
 	//
 	// Self-contained like SettingsPage: loads its own ProfilesState, subscribes to
-	// `onProfilesChanged`, and writes durable changes through `writeProfilesState`.
+	// `onProfilesChanged`, and commits durable changes through worker mutations.
 	// One row per entry in `seenGames` (sorted by lastSeen desc), each pairing the
 	// captured game name with a native <select> that sets/clears that game's
 	// per-game default (`gameDefaults[productId]`). A reset glyph reverts a row to
@@ -10,23 +10,19 @@
 	import { onMount } from 'svelte';
 	import { m } from '../core/i18n';
 	import { prettifySlug } from '../core/labels';
-	import {
-		clearGameDefault,
-		normalizeProfilesState,
-		setGameDefault,
-		setGlobalDefault,
-		type ProfilesState,
-	} from '../core/profiles';
-	import {
-		onProfilesChanged,
-		readProfilesState,
-		writeProfilesState,
-	} from '../shared/profiles-storage';
+	import { normalizeProfilesState, type ProfilesState } from '../core/profiles';
+	import { mutateProfiles, readProfilesAuthority } from '../shared/profiles-mutation-client';
+	import { onProfilesChanged } from '../shared/profiles-storage';
+
+	let { disabled = false, importPending = false }: { disabled?: boolean; importPending?: boolean } =
+		$props();
 
 	// Sentinel <select> value meaning "no per-game override → fall to global default".
 	const GLOBAL_SENTINEL = '';
 
 	let pstate = $state<ProfilesState>(normalizeProfilesState(undefined));
+	let mutationError = $state<string | null>(null);
+	let ready = $state(false);
 
 	// Display locale tracks the stored globals so copy matches the rest of Options.
 	const locale = $derived(pstate.globals.locale);
@@ -53,38 +49,81 @@
 			.sort((a, b) => b.lastSeen - a.lastSeen),
 	);
 
-	/** Apply a <select> change: a profile id sets the default; the sentinel clears it. */
-	function onChange(productId: string, value: string): void {
-		const next =
+	function adoptAuthority(state: ProfilesState): void {
+		if (state.revision >= pstate.revision) pstate = state;
+	}
+
+	async function reconcileMutation(
+		command:
+			| { type: 'set-game-default'; productId: string; profileId: string }
+			| { type: 'clear-game-default'; productId: string }
+			| { type: 'set-global-default'; profileId: string },
+	): Promise<void> {
+		// UI-disabled is insufficient: mounted hidden page handlers can be invoked.
+		if (!ready || disabled || importPending) return;
+		const response = await mutateProfiles(command);
+		if (response.ok) {
+			mutationError = null;
+			try {
+				adoptAuthority(await readProfilesAuthority());
+			} catch (error) {
+				mutationError = error instanceof Error ? error.message : String(error);
+				console.error('padmonk: mapping profiles refresh failed:', error);
+			}
+			return;
+		}
+		mutationError = response.error;
+		console.error('padmonk: mapping profiles mutation failed:', response.error);
+		try {
+			adoptAuthority(await readProfilesAuthority());
+		} catch (error) {
+			console.error('padmonk: mapping profiles reload failed:', error);
+		}
+	}
+
+	/** Apply a <select> change: a profile id sets the default; sentinel clears it. */
+	async function onChange(productId: string, value: string): Promise<void> {
+		await reconcileMutation(
 			value === GLOBAL_SENTINEL
-				? clearGameDefault(pstate, productId)
-				: setGameDefault(pstate, productId, value);
-		pstate = next;
-		void writeProfilesState(next);
+				? { type: 'clear-game-default', productId }
+				: { type: 'set-game-default', productId, profileId: value },
+		);
 	}
 
 	/** Reset a row to the global default (drop its per-game override). */
-	function onReset(productId: string): void {
-		const next = clearGameDefault(pstate, productId);
-		pstate = next;
-		void writeProfilesState(next);
+	async function onReset(productId: string): Promise<void> {
+		await reconcileMutation({ type: 'clear-game-default', productId });
 	}
 
-	/** Set the GLOBAL default profile — the fallback every unmapped game uses. */
-	function onChangeGlobal(value: string): void {
-		const next = setGlobalDefault(pstate, value);
-		pstate = next;
-		void writeProfilesState(next);
+	/** Set global default profile — fallback every unmapped game uses. */
+	async function onChangeGlobal(value: string): Promise<void> {
+		await reconcileMutation({ type: 'set-global-default', profileId: value });
 	}
 
 	onMount(() => {
-		void readProfilesState().then((s) => (pstate = s));
-		return onProfilesChanged((s) => (pstate = s));
+		void (async () => {
+			try {
+				adoptAuthority(await readProfilesAuthority());
+				ready = true;
+			} catch (error) {
+				mutationError = error instanceof Error ? error.message : String(error);
+				console.error('padmonk: mapping initialization failed:', error);
+			}
+		})();
+		return onProfilesChanged(adoptAuthority);
 	});
 </script>
 
 <h1 class="text-pad-accent m-0 text-xl">{m.opt_mapping_title({}, { locale })}</h1>
 <p class="text-pad-muted mt-1 mb-4">{m.opt_mapping_intro({}, { locale })}</p>
+{#if mutationError}
+	<div
+		role="alert"
+		class="border-pad-danger-border text-pad-danger mb-4 rounded-md border bg-transparent px-3 py-2 text-sm"
+	>
+		⚠ {mutationError}
+	</div>
+{/if}
 
 {#if rows.length === 0}
 	<p class="text-pad-muted mb-4 text-sm">{m.opt_mapping_empty({}, { locale })}</p>
@@ -117,6 +156,7 @@
 						class="pad-number rounded-sm px-2 py-1 text-sm"
 						aria-label={m.opt_mapping_global_select_aria({}, { locale })}
 						value={pstate.globalDefaultProfileId}
+						disabled={!ready || disabled || importPending}
 						onchange={(e) => onChangeGlobal(e.currentTarget.value)}
 					>
 						{#each profiles as p (p.id)}
@@ -146,6 +186,7 @@
 							class="pad-number rounded-sm px-2 py-1 text-sm"
 							aria-label={m.opt_mapping_select_aria({ game: row.name }, { locale })}
 							value={row.profileId}
+							disabled={!ready || disabled || importPending}
 							onchange={(e) => onChange(row.productId, e.currentTarget.value)}
 						>
 							<option value={GLOBAL_SENTINEL}
@@ -163,6 +204,7 @@
 								class="text-pad-muted hover:text-pad-accent cursor-pointer text-base leading-none"
 								aria-label={m.opt_mapping_reset_aria({ game: row.name }, { locale })}
 								title={m.opt_mapping_col_reset({}, { locale })}
+								disabled={!ready || disabled || importPending}
 								onclick={() => onReset(row.productId)}>↺</button
 							>
 						{/if}

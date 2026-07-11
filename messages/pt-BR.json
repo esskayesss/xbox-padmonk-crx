@@ -83,7 +83,7 @@
 	"opt_saved": "salvo ✓",
 	"opt_intro_before_add": "Remapeie cada controle. Clique em",
 	"opt_intro_between": "em uma linha e pressione a tecla / botão do mouse que deseja vincular. Clique no",
-	"opt_intro_after_unbind": "de um chip para desvincular. As alterações são aplicadas ao vivo — basta recarregar a aba do xCloud.",
+	"opt_intro_after_unbind": "de um chip para desvincular. As alterações permanecem como rascunhos até você Salvar perfil ou Salvar global. Salvamentos bem-sucedidos são aplicados ao vivo.",
 	"opt_unmapped_warning": "Alguns controles não estão mapeados — vincule cada ação abaixo para cobertura completa.",
 	"opt_control_fallback": "outro controle",
 	"opt_add": "＋ Adicionar",
@@ -213,5 +213,18 @@
 	"whatsnew_rate_blurb": "Curtindo o padmonk? Uma avaliação honesta ajuda muito.",
 	"whatsnew_sponsor": "Patrocinar",
 	"whatsnew_coffee": "Pague um café",
-	"whatsnew_dismiss": "Entendi"
+	"whatsnew_dismiss": "Entendi",
+	"hud_paused_native": "padmonk está pausado enquanto o controle nativo está ativo",
+	"hud_paused_hint": "Pressione {toggle} para retomar o padmonk",
+	"overlay_paused_native": "padmonk está pausado enquanto o controle nativo está ativo",
+	"overlay_enable_anyway": "Ativar mesmo assim",
+	"opt_importexport_textarea_aria": "Texto de importação/exportação de perfil",
+	"opt_bundle_write_failed": "Não foi possível salvar os perfis importados.",
+	"opt_bundle_saved_refresh_failed": "Os perfis foram salvos, mas a atualização falhou. Recarregue esta página.",
+	"opt_bundle_newer": "Este pacote de perfis foi criado por uma versão mais recente do padmonk.",
+	"opt_bundle_invalid_document": "Documento de pacote de perfis inválido.",
+	"opt_settings_pages_aria": "Páginas de configurações",
+	"popup_preference_enabled": "Ativado",
+	"popup_preference_disabled": "Desativado",
+	"popup_global_preference": "Preferência global"
 }
