@@ -12,11 +12,10 @@ jobs:
   release:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
-          cache: npm
 
       - name: Derive release version from tag
         run: |
@@ -36,6 +35,15 @@ jobs:
       - name: Build tagged release
         run: npm run build
 
+      - name: Verify built extension artifact
+        run: npm run verify:dist
+
+      - name: Install Chromium
+        run: node ./node_modules/playwright/cli.js install --with-deps chromium
+
+      - name: Unpacked Chromium extension smoke
+        run: xvfb-run --auto-servernum npm run smoke:extension -- --skip-build
+
       - name: Verify manifest version
         run: |
           node - <<'NODE'
@@ -54,13 +62,13 @@ jobs:
       - name: Package extension
         run: node scripts/zip.mjs
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ${{ env.ZIP_NAME }}
           path: ${{ env.ZIP_NAME }}
 
       - name: Create GitHub release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           files: ${{ env.ZIP_NAME }}
           generate_release_notes: true

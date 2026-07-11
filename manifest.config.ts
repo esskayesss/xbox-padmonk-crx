@@ -1,26 +1,9 @@
 import { defineManifest } from '@crxjs/vite-plugin';
 import { VERSION, VERSION_NAME } from './build-stamp';
-
-// Match patterns mirrored from the legacy manifest.json content_scripts.
-// play.xbox.com is the new Xbox Cloud Gaming experience; match the whole host
-// so the extension is already injected before the SPA routes into /stream/...
-const MATCHES = [
-	'https://www.xbox.com/*/play*',
-	'https://www.xbox.com/play*',
-	'https://play.xbox.com/*',
-	'https://www.gamepad-tester.com/*',
-	'https://gamepad-tester.com/*',
-	'https://hardwaretester.com/gamepad*',
-];
-
-// Host patterns for web-accessible resources (mirrors legacy WAR matches).
-const WAR_MATCHES = [
-	'https://www.xbox.com/*',
-	'https://play.xbox.com/*',
-	'https://www.gamepad-tester.com/*',
-	'https://gamepad-tester.com/*',
-	'https://hardwaretester.com/*',
-];
+import {
+	CONTENT_SCRIPT_MATCHES,
+	WEB_ACCESSIBLE_RESOURCE_MATCHES,
+} from './src/shared/surface-authorization';
 
 export default defineManifest({
 	manifest_version: 3,
@@ -65,22 +48,21 @@ export default defineManifest({
 			resources: [
 				'assets/xbox-controller.svg',
 				'assets/bind-icons/*.svg',
-				'assets/fonts/*.woff',
 				'icons/padmonk.png',
 				'icons/icon-disabled-*.png',
 			],
-			matches: WAR_MATCHES,
+			matches: WEB_ACCESSIBLE_RESOURCE_MATCHES,
 		},
 	],
 	content_scripts: [
 		{
-			matches: MATCHES,
+			matches: CONTENT_SCRIPT_MATCHES,
 			js: ['src/content/bridge.ts'],
 			run_at: 'document_start',
 			all_frames: true,
 		},
 		{
-			matches: MATCHES,
+			matches: CONTENT_SCRIPT_MATCHES,
 			js: ['src/content/inject.ts'],
 			run_at: 'document_start',
 			world: 'MAIN',
