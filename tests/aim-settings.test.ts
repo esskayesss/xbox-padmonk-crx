@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
 	AIM_CONTROLS,
@@ -19,6 +20,12 @@ describe('aim-settings display mapping', () => {
 		expect(shownLabel('smoothing')).toBe('12%');
 		expect(shownLabel('aimMin')).toBe('12%');
 		expect(shownLabel('aimCurve')).toBe('25%');
+	});
+
+	it('keeps README defaults aligned with canonical display conversion', () => {
+		const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
+		expect(readme).toContain(`| **Look speed** | \`${shownLabel('sensitivity')}\` |`);
+		expect(readme).toContain(`| **Smoothing** | \`${shownLabel('smoothing')}\` |`);
 	});
 
 	it('computes slider fill from display ranges', () => {
