@@ -226,5 +226,13 @@
 	"opt_settings_pages_aria": "Páginas de configuración",
 	"popup_preference_enabled": "Activado",
 	"popup_preference_disabled": "Desactivado",
-	"popup_global_preference": "Preferencia global"
+	"popup_global_preference": "Preferencia global",
+	"opt_mouse_lstick_label": "Ratón al stick izquierdo",
+	"opt_mouse_lstick_desc": "Tecla o botón del ratón opcional que dirige temporalmente el ratón al stick izquierdo para un movimiento más preciso que WASD. Requiere bloqueo del puntero.",
+	"opt_mouse_lstick_mode_label": "Modo de ratón del stick izquierdo",
+	"opt_mouse_lstick_mode_desc": "Mantener: solo mientras se pulsa. Alternar: cambia en cada pulsación nueva.",
+	"opt_mouse_lstick_mode_hold": "Mantener",
+	"opt_mouse_lstick_mode_toggle": "Alternar",
+	"hud_mouse_lstick_on": "Ratón LStick ON",
+	"hud_mouse_lstick_off": "Ratón LStick"
 }

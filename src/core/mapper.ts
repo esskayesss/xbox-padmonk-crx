@@ -28,11 +28,19 @@ export function aimResponse(
 	return Math.sign(value) * clamp(min + (1 - min) * shaped, 0, 1);
 }
 
+/** True when hold/toggle activation is latched for mouse→LStick routing. */
+export function isMouseLStickActive(config: Config, state: GamepadState): boolean {
+	if (!config.mouseLStickInput) return false;
+	return config.mouseLStickMode === 'toggle'
+		? state.mouseLStickToggleOn
+		: state.mouseLStickHoldDown;
+}
+
 /**
  * Advance the virtual pad by one frame. Mutates `state` in place:
  *   - buttons: 0/1 from held button bindings
- *   - axes[0,1] (left stick): summed held axis bindings, radial-clamped
- *   - axes[2,3] (right stick): mouse velocity → framerate-normalized → aimResponse
+ *   - axes[0,1] (left stick): held axis bindings, or mouse while LStick mode active
+ *   - axes[2,3] (right stick): mouse velocity unless LStick mode routes mouse away
  *   - mouseDX/mouseDY: consumed (zeroed); velX/velY/lastAimT: aim integrator state
  *   - timestamp: set to `now` only when visible button/axis output changes
  */
@@ -46,12 +54,15 @@ export function step(config: Config, state: GamepadState, now: number): void {
 	buttons.fill(0);
 	let acc0 = 0;
 	let acc1 = 0;
+	let hasKeyboardLStick = false;
 	for (const id of state.held) {
 		const b = config.bindings[id];
 		if (!b) continue;
 		if (b.t === 'b') {
 			buttons[b.i] = 1;
 		} else if (b.t === 'a') {
+			// Any held LStick bind (even opposing cancel) owns the whole stick.
+			hasKeyboardLStick = true;
 			if (b.a === AXIS.LX) acc0 += b.v;
 			else acc1 += b.v;
 		}
@@ -132,8 +143,24 @@ export function step(config: Config, state: GamepadState, now: number): void {
 			state.velY = 0;
 		}
 	}
-	axes[AXIS.RX] = nx;
-	axes[AXIS.RY] = ny;
+
+	// Temporary mouse→LStick: same velocity/tuning path, destination swaps.
+	// Keyboard LStick bindings own the whole stick (no per-axis mix). While mode
+	// is active, mouse never drives RStick — RX/RY stay centered.
+	const mouseToLStick = isMouseLStickActive(config, state) && !hasKeyboardLStick;
+	if (mouseToLStick) {
+		axes[AXIS.LX] = nx;
+		axes[AXIS.LY] = ny;
+		axes[AXIS.RX] = 0;
+		axes[AXIS.RY] = 0;
+	} else if (isMouseLStickActive(config, state)) {
+		// Mode active but keyboard LStick held: keep keyboard LX/LY, center RStick.
+		axes[AXIS.RX] = 0;
+		axes[AXIS.RY] = 0;
+	} else {
+		axes[AXIS.RX] = nx;
+		axes[AXIS.RY] = ny;
+	}
 
 	let changed = false;
 	for (let i = 0; i < buttons.length; i++) {

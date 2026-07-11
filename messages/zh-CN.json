@@ -226,5 +226,13 @@
 	"opt_settings_pages_aria": "设置页面",
 	"popup_preference_enabled": "已启用",
 	"popup_preference_disabled": "已禁用",
-	"popup_global_preference": "全局偏好设置"
+	"popup_global_preference": "全局偏好设置",
+	"opt_mouse_lstick_label": "鼠标到左摇杆",
+	"opt_mouse_lstick_desc": "可选按键或鼠标按钮，临时将鼠标瞄准路由到左摇杆，比 WASD 更精细。需要指针锁定。",
+	"opt_mouse_lstick_mode_label": "左摇杆鼠标模式",
+	"opt_mouse_lstick_mode_desc": "按住：仅在按下时生效。切换：每次新按下切换状态。",
+	"opt_mouse_lstick_mode_hold": "按住",
+	"opt_mouse_lstick_mode_toggle": "切换",
+	"hud_mouse_lstick_on": "LStick 鼠标 开",
+	"hud_mouse_lstick_off": "LStick 鼠标"
 }

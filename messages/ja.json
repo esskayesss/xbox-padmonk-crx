@@ -226,5 +226,13 @@
 	"opt_settings_pages_aria": "設定ページ",
 	"popup_preference_enabled": "有効",
 	"popup_preference_disabled": "無効",
-	"popup_global_preference": "グローバル設定"
+	"popup_global_preference": "グローバル設定",
+	"opt_mouse_lstick_label": "マウスを左スティックへ",
+	"opt_mouse_lstick_desc": "マウス操作を一時的に左スティックへ送る任意のキー／マウスボタン。WASDより細かく移動できます。ポインターロックが必要です。",
+	"opt_mouse_lstick_mode_label": "左スティックのマウスモード",
+	"opt_mouse_lstick_mode_desc": "ホールド：押している間のみ。トグル：押すたびに切り替わります。",
+	"opt_mouse_lstick_mode_hold": "ホールド",
+	"opt_mouse_lstick_mode_toggle": "トグル",
+	"hud_mouse_lstick_on": "LStickマウス ON",
+	"hud_mouse_lstick_off": "LStickマウス"
 }

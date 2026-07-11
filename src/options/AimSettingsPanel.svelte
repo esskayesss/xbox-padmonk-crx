@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { AIM_CONTROLS, aimDisplayFill, aimDisplayValue } from '../core/aim-settings';
 	import { m, t as translate } from '../core/i18n';
+	import { prettyInput } from '../core/labels';
 	import type { AimSettingKey } from '../core/aim-settings';
 	import type { Locale } from '../core/i18n';
 	import type { Profile } from '../core/profiles';
@@ -18,11 +19,26 @@
 		profile: Profile;
 		locale: Locale;
 		disabled: boolean;
+		capturingActivation: boolean;
 		onNumberChange: (key: AimSettingKey, raw: string) => void;
 		onBooleanChange: (key: 'invertY' | 'lockPointerOnClick', value: boolean) => void;
+		onToggleActivationCapture: () => void;
+		onUnbindActivation: () => void;
+		onModeChange: (mode: 'hold' | 'toggle') => void;
 	}
 
-	let { config, profile, locale, disabled, onNumberChange, onBooleanChange }: Props = $props();
+	let {
+		config,
+		profile,
+		locale,
+		disabled,
+		capturingActivation,
+		onNumberChange,
+		onBooleanChange,
+		onToggleActivationCapture,
+		onUnbindActivation,
+		onModeChange,
+	}: Props = $props();
 </script>
 
 <h3
@@ -118,5 +134,77 @@
 			{disabled}
 			onchange={(event) => onBooleanChange('lockPointerOnClick', event.currentTarget.checked)}
 		/>
+	</div>
+
+	<div>
+		<div id="settings-mouseLStick-label" class="text-pad-text/85 block font-semibold">
+			{m.opt_mouse_lstick_label({}, { locale })}
+		</div>
+		<p class="text-pad-muted mt-1 text-xs leading-snug">
+			{m.opt_mouse_lstick_desc({}, { locale })}
+		</p>
+	</div>
+	<div
+		class="flex flex-wrap items-center gap-1.5"
+		role="group"
+		aria-labelledby="settings-mouseLStick-label"
+	>
+		{#if profile.mouseLStickInput}
+			<span
+				class="bg-pad-chip border-pad-border inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-sm"
+			>
+				<b class="text-pad-key font-semibold">{prettyInput(profile.mouseLStickInput, locale)}</b>
+				<button
+					type="button"
+					class="chip-x text-pad-danger cursor-pointer font-bold"
+					title={m.opt_unbind({}, { locale })}
+					aria-label={m.opt_unbind_aria(
+						{ input: prettyInput(profile.mouseLStickInput, locale) },
+						{ locale },
+					)}
+					{disabled}
+					onclick={onUnbindActivation}>×</button
+				>
+			</span>
+		{/if}
+		<button
+			type="button"
+			class="cursor-pointer rounded-md border border-dashed px-2.5 py-0.5 text-sm {capturingActivation
+				? 'border-pad-capture bg-pad-capture-bg text-pad-capture animate-pulse'
+				: 'border-pad-accent/40 bg-pad-green/10 text-pad-accent'}"
+			{disabled}
+			onclick={onToggleActivationCapture}
+		>
+			{capturingActivation
+				? m.opt_capture_input({}, { locale })
+				: profile.mouseLStickInput
+					? m.opt_add({}, { locale })
+					: m.opt_add({}, { locale })}
+		</button>
+	</div>
+
+	<div>
+		<label
+			id="settings-mouseLStickMode-label"
+			for="settings-mouseLStickMode"
+			class="text-pad-text/85 block font-semibold"
+			>{m.opt_mouse_lstick_mode_label({}, { locale })}</label
+		>
+		<p class="text-pad-muted mt-1 text-xs leading-snug">
+			{m.opt_mouse_lstick_mode_desc({}, { locale })}
+		</p>
+	</div>
+	<div>
+		<select
+			id="settings-mouseLStickMode"
+			class="pad-number rounded-sm px-2 py-1 text-sm"
+			aria-labelledby="settings-mouseLStickMode-label"
+			value={profile.mouseLStickMode}
+			{disabled}
+			onchange={(event) => onModeChange(event.currentTarget.value === 'toggle' ? 'toggle' : 'hold')}
+		>
+			<option value="hold">{m.opt_mouse_lstick_mode_hold({}, { locale })}</option>
+			<option value="toggle">{m.opt_mouse_lstick_mode_toggle({}, { locale })}</option>
+		</select>
 	</div>
 </div>

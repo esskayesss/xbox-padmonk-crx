@@ -1,11 +1,38 @@
 import { describe, it, expect, vi } from 'vitest';
 import {
 	NAV_SENTINEL_KEY,
+	hasNavMouseInput,
+	isNavMouseInputActive,
 	isNavSentinel,
 	shouldArmNavGuard,
 	installNavGuard,
 	type NavGuardEnv,
 } from '../src/content/nav-guard';
+
+describe('nav mouse input relevance (controller + activation)', () => {
+	it('treats controller-bound Mouse3/4 as relevant', () => {
+		expect(isNavMouseInputActive('Mouse3', { Mouse3: { t: 'b', i: 0 } }, null)).toBe(true);
+		expect(isNavMouseInputActive('Mouse4', { Mouse4: { t: 'b', i: 1 } }, null)).toBe(true);
+	});
+
+	it('treats activation-only Mouse3/4 as relevant without controller bind', () => {
+		expect(isNavMouseInputActive('Mouse3', {}, 'Mouse3')).toBe(true);
+		expect(isNavMouseInputActive('Mouse4', {}, 'Mouse4')).toBe(true);
+		expect(isNavMouseInputActive('Mouse3', {}, 'KeyV')).toBe(false);
+	});
+
+	it('hasNavMouseInput arms when either path is present', () => {
+		expect(hasNavMouseInput({}, null)).toBe(false);
+		expect(hasNavMouseInput({ Mouse3: { t: 'b', i: 0 } }, null)).toBe(true);
+		expect(hasNavMouseInput({}, 'Mouse4')).toBe(true);
+		expect(hasNavMouseInput({ KeyW: { t: 'a', a: 1, v: -1 } }, 'KeyV')).toBe(false);
+	});
+
+	it('activation-only still satisfies shouldArmNavGuard when locked+enabled', () => {
+		const navButtonBound = hasNavMouseInput({}, 'Mouse3');
+		expect(shouldArmNavGuard({ enabled: true, navButtonBound, pointerLocked: true })).toBe(true);
+	});
+});
 
 describe('shouldArmNavGuard', () => {
 	const cases: Array<[boolean, boolean, boolean, boolean]> = [

@@ -36,6 +36,8 @@ const PROFILE_PATCH_KEYS = [
 	'aimCurve',
 	'invertY',
 	'lockPointerOnClick',
+	'mouseLStickInput',
+	'mouseLStickMode',
 ] as const;
 const GLOBAL_PATCH_KEYS = ['enabled', 'locale', 'toggleCombo', 'helpCombo'] as const;
 const PROFILE_KEYS = [
@@ -48,9 +50,21 @@ const PROFILE_KEYS = [
 	'aimCurve',
 	'invertY',
 	'lockPointerOnClick',
+	'mouseLStickInput',
+	'mouseLStickMode',
 	'createdAt',
 	'updatedAt',
 ] as const;
+
+function isMouseLStickInputValue(value: unknown): boolean {
+	return (
+		value === null ||
+		(typeof value === 'string' &&
+			value.length > 0 &&
+			!value.startsWith('Wheel') &&
+			!(value.startsWith('Mouse') && !/^Mouse[0-4]$/.test(value)))
+	);
+}
 const SEEN_GAME_OBSERVATION_KEYS = ['name', 'slug', 'imageUrl', 'touchLastSeen'] as const;
 
 function errorMessage(error: unknown): string {
@@ -77,7 +91,11 @@ function isProfilePatch(value: unknown, allowEmpty = false): value is ProfilePat
 		(!('aimMin' in value) || isFiniteNumber(value.aimMin)) &&
 		(!('aimCurve' in value) || isFiniteNumber(value.aimCurve)) &&
 		(!('invertY' in value) || typeof value.invertY === 'boolean') &&
-		(!('lockPointerOnClick' in value) || typeof value.lockPointerOnClick === 'boolean')
+		(!('lockPointerOnClick' in value) || typeof value.lockPointerOnClick === 'boolean') &&
+		(!('mouseLStickInput' in value) || isMouseLStickInputValue(value.mouseLStickInput)) &&
+		(!('mouseLStickMode' in value) ||
+			value.mouseLStickMode === 'hold' ||
+			value.mouseLStickMode === 'toggle')
 	);
 }
 
@@ -120,6 +138,8 @@ function isProfile(value: unknown): value is Profile {
 		isFiniteNumber(value.aimCurve) &&
 		typeof value.invertY === 'boolean' &&
 		typeof value.lockPointerOnClick === 'boolean' &&
+		isMouseLStickInputValue(value.mouseLStickInput) &&
+		(value.mouseLStickMode === 'hold' || value.mouseLStickMode === 'toggle') &&
 		isFiniteNumber(value.createdAt) &&
 		isFiniteNumber(value.updatedAt)
 	);

@@ -226,5 +226,13 @@
 	"opt_settings_pages_aria": "Pages de paramètres",
 	"popup_preference_enabled": "Activé",
 	"popup_preference_disabled": "Désactivé",
-	"popup_global_preference": "Préférence globale"
+	"popup_global_preference": "Préférence globale",
+	"opt_mouse_lstick_label": "Souris vers stick gauche",
+	"opt_mouse_lstick_desc": "Touche ou bouton de souris optionnel qui route temporairement la souris vers le stick gauche pour un mouvement plus précis que WASD. Nécessite le verrouillage du pointeur.",
+	"opt_mouse_lstick_mode_label": "Mode souris stick gauche",
+	"opt_mouse_lstick_mode_desc": "Maintenir : uniquement tant que l’entrée est enfoncée. Basculer : alterne à chaque nouvel appui.",
+	"opt_mouse_lstick_mode_hold": "Maintenir",
+	"opt_mouse_lstick_mode_toggle": "Basculer",
+	"hud_mouse_lstick_on": "Souris LStick ON",
+	"hud_mouse_lstick_off": "Souris LStick"
 }

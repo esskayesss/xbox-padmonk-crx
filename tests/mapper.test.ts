@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_CONFIG } from '../src/core/config';
 import { createGamepadState } from '../src/core/gamepad-state';
-import { aimResponse, step } from '../src/core/mapper';
+import { aimResponse, isMouseLStickActive, step } from '../src/core/mapper';
 import type { Config } from '../src/core/types';
 
 function cfg(overrides: Partial<Config> = {}): Config {
@@ -206,6 +206,112 @@ describe('mapper.step — right stick (mouse)', () => {
 		s.held.delete('Space');
 		step(cfg(), s, 1300);
 		expect(s.timestamp).toBe(1300);
+	});
+});
+
+describe('mapper.step — mouse to left stick', () => {
+	const activeCfg = (overrides: Partial<Config> = {}): Config =>
+		cfg({
+			mouseLStickInput: 'KeyV',
+			mouseLStickMode: 'hold',
+			smoothing: 0,
+			...overrides,
+		});
+
+	it('inactive mouse path still drives only RX/RY', () => {
+		const s = createGamepadState();
+		s.mouseDX = 100;
+		step(activeCfg(), s, 16);
+		expect(s.axes[0]).toBe(0);
+		expect(s.axes[1]).toBe(0);
+		expect(s.axes[2]).toBeGreaterThan(0);
+		expect(s.axes[3]).toBe(0);
+	});
+
+	it('routes mouse to LX/LY and centers RX/RY while active', () => {
+		const s = createGamepadState();
+		s.mouseLStickHoldDown = true;
+		s.mouseDX = 100;
+		s.mouseDY = 50;
+		step(activeCfg({ invertY: false }), s, 16);
+		expect(s.axes[0]).toBeGreaterThan(0);
+		expect(s.axes[1]).toBeGreaterThan(0);
+		expect(s.axes[2]).toBe(0);
+		expect(s.axes[3]).toBe(0);
+	});
+
+	it('applies invertY to mouse-driven LStick', () => {
+		const a = createGamepadState();
+		a.mouseLStickHoldDown = true;
+		a.mouseDY = 100;
+		step(activeCfg({ invertY: false }), a, 16);
+		const normal = a.axes[1];
+
+		const b = createGamepadState();
+		b.mouseLStickHoldDown = true;
+		b.mouseDY = 100;
+		step(activeCfg({ invertY: true }), b, 16);
+		expect(b.axes[1]).toBeCloseTo(-normal, 6);
+	});
+
+	it('keyboard LStick wholly overrides mouse LStick while any bind is held', () => {
+		const s = createGamepadState();
+		s.mouseLStickHoldDown = true;
+		s.held.add('KeyW'); // LY -1
+		s.mouseDX = 100;
+		s.mouseDY = 100;
+		step(activeCfg(), s, 16);
+		expect(s.axes[0]).toBe(0);
+		expect(s.axes[1]).toBeCloseTo(-1, 6);
+		expect(s.axes[2]).toBe(0);
+		expect(s.axes[3]).toBe(0);
+	});
+
+	it('resumes mouse LStick after keyboard LStick binds release', () => {
+		const s = createGamepadState();
+		s.mouseLStickHoldDown = true;
+		s.held.add('KeyW');
+		s.mouseDX = 100;
+		step(activeCfg(), s, 16);
+		expect(s.axes[1]).toBeCloseTo(-1, 6);
+
+		s.held.delete('KeyW');
+		s.mouseDX = 100;
+		step(activeCfg(), s, 32);
+		expect(s.axes[0]).toBeGreaterThan(0);
+		expect(s.axes[1]).not.toBeCloseTo(-1, 6);
+		expect(s.axes[2]).toBe(0);
+	});
+
+	it('toggle latch drives active state without hold down', () => {
+		const s = createGamepadState();
+		s.mouseLStickToggleOn = true;
+		expect(isMouseLStickActive(activeCfg({ mouseLStickMode: 'toggle' }), s)).toBe(true);
+		s.mouseDX = 80;
+		step(activeCfg({ mouseLStickMode: 'toggle' }), s, 16);
+		expect(s.axes[0]).toBeGreaterThan(0);
+		expect(s.axes[2]).toBe(0);
+	});
+
+	it('after aim clear, active toggle produces zero mouse-derived axes', () => {
+		// Mirrors pointer-lock loss: integrator dropped, latch kept, next step zeros sticks.
+		const s = createGamepadState();
+		s.mouseLStickToggleOn = true;
+		s.velX = 500;
+		s.velY = 500;
+		s.mouseDX = 0;
+		s.mouseDY = 0;
+		s.lastAimT = 0;
+		s.lastMoveT = 0;
+		// Explicit zero residual as clearMouseAim would leave it.
+		s.velX = 0;
+		s.velY = 0;
+		step(activeCfg({ mouseLStickMode: 'toggle' }), s, 16);
+		expect(s.axes[0]).toBe(0);
+		expect(s.axes[1]).toBe(0);
+		expect(s.axes[2]).toBe(0);
+		expect(s.axes[3]).toBe(0);
+		expect(s.mouseLStickToggleOn).toBe(true);
 	});
 });
 

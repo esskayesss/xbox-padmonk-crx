@@ -6,6 +6,8 @@ import { baseLocale, coerceLocale } from './i18n';
 import { clamp } from './math';
 import type { Action, Bindings, Combo, Config } from './types';
 
+export type MouseLStickMode = 'hold' | 'toggle';
+
 /** Built once; bindings derived from the controller-actions registry. */
 export const DEFAULT_CONFIG: Config = {
 	enabled: true,
@@ -16,10 +18,32 @@ export const DEFAULT_CONFIG: Config = {
 	aimCurve: 0.75,
 	invertY: false,
 	lockPointerOnClick: true,
+	mouseLStickInput: null,
+	mouseLStickMode: 'hold',
 	toggleCombo: { code: 'F8', ctrl: false, alt: false, shift: false, meta: false },
 	helpCombo: { code: 'F9', ctrl: false, alt: false, shift: false, meta: false },
 	bindings: buildDefaultBindings(),
 };
+
+/**
+ * Activation accepts keyboard codes or Mouse0..Mouse4 only.
+ * Rejects wheel directions and malformed ids.
+ */
+export function isValidMouseLStickInput(id: string): boolean {
+	if (/^Mouse[0-4]$/.test(id)) return true;
+	if (id.startsWith('Wheel') || id.startsWith('Mouse')) return false;
+	// KeyboardEvent.code: non-empty, no whitespace, capped length.
+	return id.length > 0 && id.length <= 40 && !/\s/.test(id);
+}
+
+function normalizeMouseLStickInput(raw: unknown): string | null {
+	if (typeof raw !== 'string') return null;
+	return isValidMouseLStickInput(raw) ? raw : null;
+}
+
+function normalizeMouseLStickMode(raw: unknown): MouseLStickMode {
+	return raw === 'toggle' ? 'toggle' : 'hold';
+}
 
 function isRecord(v: unknown): v is Record<string, unknown> {
 	return typeof v === 'object' && v !== null;
@@ -123,6 +147,8 @@ export function normalizeConfig(raw: unknown): Config {
 		),
 		invertY: bool(src.invertY, DEFAULT_CONFIG.invertY),
 		lockPointerOnClick: bool(src.lockPointerOnClick, DEFAULT_CONFIG.lockPointerOnClick),
+		mouseLStickInput: normalizeMouseLStickInput(src.mouseLStickInput),
+		mouseLStickMode: normalizeMouseLStickMode(src.mouseLStickMode),
 		toggleCombo,
 		helpCombo: normalizeCombo(src.helpCombo, DEFAULT_CONFIG.helpCombo),
 		bindings,

@@ -23,6 +23,7 @@
 		$props();
 
 	function controlLabelFor(key: string): string {
+		if (key === 'mouseLStick') return m.opt_mouse_lstick_label({}, { locale });
 		for (const group of groupsForOptions(locale)) {
 			for (const item of group.items) {
 				if (actionKey(item.action) === key) return `${group.title} · ${item.label}`;

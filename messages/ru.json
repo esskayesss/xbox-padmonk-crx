@@ -226,5 +226,13 @@
 	"opt_settings_pages_aria": "Страницы настроек",
 	"popup_preference_enabled": "Включено",
 	"popup_preference_disabled": "Выключено",
-	"popup_global_preference": "Глобальная настройка"
+	"popup_global_preference": "Глобальная настройка",
+	"opt_mouse_lstick_label": "Мышь на левый стик",
+	"opt_mouse_lstick_desc": "Опциональная клавиша или кнопка мыши, временно направляющая мышь на левый стик — точнее, чем WASD. Требуется захват указателя.",
+	"opt_mouse_lstick_mode_label": "Режим мыши левого стика",
+	"opt_mouse_lstick_mode_desc": "Удерживать: только пока нажато. Переключать: меняется при каждом новом нажатии.",
+	"opt_mouse_lstick_mode_hold": "Удерживать",
+	"opt_mouse_lstick_mode_toggle": "Переключать",
+	"hud_mouse_lstick_on": "Мышь LStick ВКЛ",
+	"hud_mouse_lstick_off": "Мышь LStick"
 }

@@ -97,6 +97,8 @@ describe('bundle round-trip — no loss', () => {
 			expect(a.bindings).toEqual(b.bindings);
 			expect(a.invertY).toBe(b.invertY);
 			expect(a.lockPointerOnClick).toBe(b.lockPointerOnClick);
+			expect(a.mouseLStickInput).toBe(b.mouseLStickInput);
+			expect(a.mouseLStickMode).toBe(b.mouseLStickMode);
 			// aim numerics survive display rounding within tolerance
 			expect(a.sensitivity).toBeCloseTo(b.sensitivity, 3);
 			expect(a.smoothing).toBeCloseTo(b.smoothing, 3);

@@ -53,6 +53,13 @@ export interface Config {
 	aimCurve: number;
 	invertY: boolean;
 	lockPointerOnClick: boolean;
+	/**
+	 * Optional per-profile activation input for temporary mouse→left-stick mode.
+	 * KeyboardEvent.code or Mouse0..Mouse4; null when unbound. Never wheel.
+	 */
+	mouseLStickInput: string | null;
+	/** Hold while pressed, or toggle latch on fresh non-repeat press. */
+	mouseLStickMode: 'hold' | 'toggle';
 	toggleCombo: Combo;
 	helpCombo: Combo;
 	bindings: Bindings;
@@ -92,6 +99,16 @@ export interface GamepadState {
 	lastAimT: number;
 	/** Aim integrator: timestamp of the last frame that carried real mouse input (ms). */
 	lastMoveT: number;
+	/**
+	 * Hold-mode physical down for mouse→LStick activation. Cleared on blur/disable.
+	 * Separate from `held` so activation is not a controller Action/Bindings entry.
+	 */
+	mouseLStickHoldDown: boolean;
+	/**
+	 * Toggle-mode latch for mouse→LStick. Survives blur, pointer-lock loss, and
+	 * disable/re-enable. Reset on profile switch, reload, bind removal, next press.
+	 */
+	mouseLStickToggleOn: boolean;
 }
 
 /** A single remappable control in the controller-actions registry. */

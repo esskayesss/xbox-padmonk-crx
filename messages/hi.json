@@ -226,5 +226,13 @@
 	"opt_settings_pages_aria": "सेटिंग पेज",
 	"popup_preference_enabled": "सक्षम",
 	"popup_preference_disabled": "अक्षम",
-	"popup_global_preference": "वैश्विक प्राथमिकता"
+	"popup_global_preference": "वैश्विक प्राथमिकता",
+	"opt_mouse_lstick_label": "माउस से बायाँ स्टिक",
+	"opt_mouse_lstick_desc": "वैकल्पिक कुंजी या माउस बटन जो अस्थायी रूप से माउस को बाएँ स्टिक पर भेजता है — WASD से ज़्यादा सटीक। पॉइंटर लॉक ज़रूरी।",
+	"opt_mouse_lstick_mode_label": "बायाँ-स्टिक माउस मोड",
+	"opt_mouse_lstick_mode_desc": "होल्ड: केवल दबाए रखने पर। टॉगल: हर नए प्रेस पर बदलता है।",
+	"opt_mouse_lstick_mode_hold": "होल्ड",
+	"opt_mouse_lstick_mode_toggle": "टॉगल",
+	"hud_mouse_lstick_on": "LStick माउस चालू",
+	"hud_mouse_lstick_off": "LStick माउस"
 }

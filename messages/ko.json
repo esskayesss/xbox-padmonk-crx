@@ -226,5 +226,13 @@
 	"opt_settings_pages_aria": "설정 페이지",
 	"popup_preference_enabled": "활성화됨",
 	"popup_preference_disabled": "비활성화됨",
-	"popup_global_preference": "전역 설정"
+	"popup_global_preference": "전역 설정",
+	"opt_mouse_lstick_label": "마우스를 왼쪽 스틱으로",
+	"opt_mouse_lstick_desc": "마우스를 일시적으로 왼쪽 스틱으로 보내는 선택 키/마우스 버튼. WASD보다 세밀한 이동. 포인터 잠금 필요.",
+	"opt_mouse_lstick_mode_label": "왼쪽 스틱 마우스 모드",
+	"opt_mouse_lstick_mode_desc": "홀드: 누르는 동안만. 토글: 새로 누를 때마다 전환.",
+	"opt_mouse_lstick_mode_hold": "홀드",
+	"opt_mouse_lstick_mode_toggle": "토글",
+	"hud_mouse_lstick_on": "LStick 마우스 ON",
+	"hud_mouse_lstick_off": "LStick 마우스"
 }

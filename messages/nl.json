@@ -226,5 +226,13 @@
 	"opt_settings_pages_aria": "Instellingenpagina's",
 	"popup_preference_enabled": "Ingeschakeld",
 	"popup_preference_disabled": "Uitgeschakeld",
-	"popup_global_preference": "Globale voorkeur"
+	"popup_global_preference": "Globale voorkeur",
+	"opt_mouse_lstick_label": "Muis naar linkerstick",
+	"opt_mouse_lstick_desc": "Optionele toets of muisknop die de muis tijdelijk naar de linkerstick stuurt voor fijnere beweging dan WASD. Vereist pointer lock.",
+	"opt_mouse_lstick_mode_label": "Muismodus linkerstick",
+	"opt_mouse_lstick_mode_desc": "Vasthouden: alleen terwijl ingedrukt. Schakelen: wisselt bij elke nieuwe druk.",
+	"opt_mouse_lstick_mode_hold": "Vasthouden",
+	"opt_mouse_lstick_mode_toggle": "Schakelen",
+	"hud_mouse_lstick_on": "LStick-muis AAN",
+	"hud_mouse_lstick_off": "LStick-muis"
 }

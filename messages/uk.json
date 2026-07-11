@@ -226,5 +226,13 @@
 	"opt_settings_pages_aria": "Сторінки налаштувань",
 	"popup_preference_enabled": "Увімкнено",
 	"popup_preference_disabled": "Вимкнено",
-	"popup_global_preference": "Глобальне налаштування"
+	"popup_global_preference": "Глобальне налаштування",
+	"opt_mouse_lstick_label": "Миша на лівий стік",
+	"opt_mouse_lstick_desc": "Необов’язкова клавіша або кнопка миші, що тимчасово спрямовує мишу на лівий стік — точніше за WASD. Потрібне блокування вказівника.",
+	"opt_mouse_lstick_mode_label": "Режим миші лівого стіка",
+	"opt_mouse_lstick_mode_desc": "Утримувати: лише поки натиснуто. Перемикати: змінюється на кожне нове натискання.",
+	"opt_mouse_lstick_mode_hold": "Утримувати",
+	"opt_mouse_lstick_mode_toggle": "Перемикати",
+	"hud_mouse_lstick_on": "Миша LStick УВІМК",
+	"hud_mouse_lstick_off": "Миша LStick"
 }

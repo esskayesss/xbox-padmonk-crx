@@ -4,6 +4,7 @@
 	// events from reaching the page (legacy parity; P6 also checks composedPath).
 	//
 	// Colors come ONLY from theme tokens (text-pad-*, bg-pad-*) — no inline hex.
+	// Optional bottom-right pill reports temporary mouse→LStick activation state.
 	import { comboLabel } from '../../core/combos';
 	import { m } from '../../core/i18n';
 	import type { Combo } from '../../core/types';
@@ -19,6 +20,9 @@
 		inGame: boolean;
 		/** False when one or more controller actions have no input bound. */
 		bindsComplete: boolean;
+		mouseLStickConfigured: boolean;
+		mouseLStickActive: boolean;
+		mouseLStickIconUrl: string;
 	}
 	let {
 		iconUrl,
@@ -29,6 +33,9 @@
 		nativeSuppressed,
 		inGame,
 		bindsComplete,
+		mouseLStickConfigured,
+		mouseLStickActive,
+		mouseLStickIconUrl,
 	}: Props = $props();
 
 	// Second line of defense (see shadow.ts CLICK-SAFETY): swallow on the dock.
@@ -114,3 +121,41 @@
 		</div>
 	{/if}
 </div>
+
+{#if mouseLStickConfigured}
+	<div
+		class="pointer-events-auto fixed bottom-3 right-3 flex select-none items-center gap-1.5 rounded-sm border px-2 py-1.5 backdrop-blur-md transition-colors duration-150"
+		class:border-pad-accent={mouseLStickActive}
+		class:bg-pad-green={mouseLStickActive}
+		class:text-pad-bg={mouseLStickActive}
+		class:border-pad-border={!mouseLStickActive}
+		class:pad-hud-bg={!mouseLStickActive}
+		class:text-pad-muted={!mouseLStickActive}
+		class:opacity-20={inGame && !mouseLStickActive}
+		class:opacity-90={inGame && mouseLStickActive}
+		onpointerdowncapture={stop}
+		onmousedowncapture={stop}
+		onmouseupcapture={stop}
+		onclickcapture={stop}
+		role="status"
+		aria-label={mouseLStickActive
+			? m.hud_mouse_lstick_on({}, { locale })
+			: m.hud_mouse_lstick_off({}, { locale })}
+		data-padmonk-mouse-lstick={mouseLStickActive ? 'active' : 'inactive'}
+	>
+		{#if mouseLStickIconUrl}
+			<img
+				src={mouseLStickIconUrl}
+				alt=""
+				aria-hidden="true"
+				class="size-4 object-contain"
+				class:pad-icon-glow={mouseLStickActive}
+			/>
+		{/if}
+		<span class="text-2xs font-semibold tracking-wide uppercase">
+			{mouseLStickActive
+				? m.hud_mouse_lstick_on({}, { locale })
+				: m.hud_mouse_lstick_off({}, { locale })}
+		</span>
+	</div>
+{/if}

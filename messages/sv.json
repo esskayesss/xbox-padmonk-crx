@@ -226,5 +226,13 @@
 	"opt_settings_pages_aria": "Inställningssidor",
 	"popup_preference_enabled": "Aktiverad",
 	"popup_preference_disabled": "Inaktiverad",
-	"popup_global_preference": "Global inställning"
+	"popup_global_preference": "Global inställning",
+	"opt_mouse_lstick_label": "Mus till vänster stick",
+	"opt_mouse_lstick_desc": "Valfri tangent eller musknapp som tillfälligt skickar musen till vänster stick för finare rörelse än WASD. Kräver pekarlås.",
+	"opt_mouse_lstick_mode_label": "Musläge för vänster stick",
+	"opt_mouse_lstick_mode_desc": "Håll: bara medan inmatningen hålls. Växla: byter vid varje nytt tryck.",
+	"opt_mouse_lstick_mode_hold": "Håll",
+	"opt_mouse_lstick_mode_toggle": "Växla",
+	"hud_mouse_lstick_on": "LStick-mus PÅ",
+	"hud_mouse_lstick_off": "LStick-mus"
 }

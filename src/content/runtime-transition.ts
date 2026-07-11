@@ -26,8 +26,10 @@ export interface RuntimeTransitionControllerOptions {
 export interface RuntimeTransitionController {
 	/** Apply every complete config replacement, regardless of origin. */
 	transition(next: Config): void;
-	/** Apply one physical input edge. Releases always clear stale held state. */
+	/** Apply one physical controller-binding edge. Releases always clear stale held state. */
 	applyInput(id: string, down: boolean): void;
+	/** Connect/step for a trusted mode-activation edge that has no controller binding. */
+	applyActivationInput(): void;
 	/** Deliberately cycle lifecycle when a reserved slot becomes natively occupied. */
 	reconnect(): void;
 	/** Sample native occupancy from the controller-owned RAF loop. */
@@ -134,6 +136,13 @@ export function createRuntimeTransitionController(
 		connect();
 	}
 
+	function applyActivationInput(): void {
+		const config = opts.getConfig();
+		if (!config.enabled) return;
+		step(config, state, opts.now());
+		connect();
+	}
+
 	function reconnect(): void {
 		if (!state.connected || !opts.getConfig().enabled) return;
 		disconnect();
@@ -186,5 +195,12 @@ export function createRuntimeTransitionController(
 		}
 	}
 
-	return { transition, applyInput, reconnect, monitorNativeGamepads, handleNativeGamepadConnected };
+	return {
+		transition,
+		applyInput,
+		applyActivationInput,
+		reconnect,
+		monitorNativeGamepads,
+		handleNativeGamepadConnected,
+	};
 }

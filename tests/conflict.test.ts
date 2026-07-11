@@ -73,6 +73,52 @@ describe('inProfileConflict', () => {
 	});
 });
 
+describe('mouse→LStick activation conflict surfaces', () => {
+	it('controller reuse of activation input is detectable as a named conflict key', () => {
+		// Settings UI uses the synthetic key `mouseLStick` for ConflictDialog labels.
+		// Both directions reuse the same confirmation flow; assert the key contract.
+		const activationKey = 'mouseLStick';
+		const controllerKey = actionKey({ t: 'b', i: 0 });
+		expect(activationKey).not.toBe(controllerKey);
+		expect(inProfileConflict({ KeyV: { t: 'b', i: 0 } }, 'KeyV', activationKey)).toEqual({
+			currentActionKey: 'b:0',
+		});
+	});
+
+	it('global shortcuts still block activation inputs', () => {
+		const s = baseState();
+		// F8 is toggle — blocked whether assigned as controller bind or activation.
+		const issues = validateBindPlan(s.globals, draftFrom(s, { F8: { t: 'b', i: 0 } }));
+		expect(issues).toContainEqual({
+			kind: 'global-collision',
+			inputId: 'F8',
+			comboKind: 'toggle',
+		});
+	});
+
+	it('validateBindPlan flags mouseLStickInput colliding with global toggle', () => {
+		const s = baseState();
+		const draft: Profile = { ...s.profiles[0], mouseLStickInput: 'F8' };
+		const issues = validateBindPlan(s.globals, draft);
+		expect(issues).toContainEqual({
+			kind: 'global-collision',
+			inputId: 'F8',
+			comboKind: 'toggle',
+		});
+	});
+
+	it('validateBindPlan flags mouseLStickInput colliding with global help', () => {
+		const s = baseState();
+		const draft: Profile = { ...s.profiles[0], mouseLStickInput: 'F9' };
+		const issues = validateBindPlan(s.globals, draft);
+		expect(issues).toContainEqual({
+			kind: 'global-collision',
+			inputId: 'F9',
+			comboKind: 'help',
+		});
+	});
+});
+
 // Sanity: registry has the actions referenced above.
 describe('registry sanity for conflict tests', () => {
 	it('btn.a maps to b:0', () => {

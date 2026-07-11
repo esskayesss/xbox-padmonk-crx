@@ -315,6 +315,186 @@ try {
 	);
 	await tester.keyboard.up('Space');
 	await sleep(settleMs);
+
+	// Temporary mouse→LStick: configure activation via durable store, verify HUD pill
+	// and trusted hold/toggle latching. Pointer-lock mouse routing + lock-loss zeroing
+	// are unit-tested (Playwright pointer-lock deltas are flaky); smoke covers reliable
+	// keyboard activation, whole-stick keyboard override, RStick centering while active,
+	// and profile-switch latch reset.
+	const altProfileId = await worker.evaluate(async () => {
+		const stored = await chrome.storage.local.get('profiles');
+		const profiles = stored.profiles;
+		if (!profiles?.profiles?.[0]) throw new Error('no profile for mouse LStick smoke');
+		const base = profiles.profiles[0];
+		base.mouseLStickInput = 'KeyV';
+		base.mouseLStickMode = 'hold';
+		const altId = 'smoke-alt-profile';
+		profiles.profiles = [
+			base,
+			{
+				...structuredClone(base),
+				id: altId,
+				name: 'Smoke Alt',
+				mouseLStickInput: 'KeyB',
+				mouseLStickMode: 'toggle',
+			},
+		];
+		profiles.revision = (profiles.revision ?? 0) + 1;
+		await chrome.storage.local.set({ profiles });
+		return altId;
+	});
+	await tester.reload({ waitUntil: 'domcontentloaded' });
+	await tester.locator('[data-padmonk="hud"]').waitFor({ state: 'attached', timeout });
+	await waitFor(
+		() =>
+			tester.evaluate(() => {
+				const host = document.querySelector('[data-padmonk="hud"]');
+				const pill = host?.shadowRoot?.querySelector('[data-padmonk-mouse-lstick]');
+				return pill?.getAttribute('data-padmonk-mouse-lstick') === 'inactive';
+			}),
+		'mouse LStick pill did not appear inactive after bind configure',
+	);
+	// Connect pad + hold-activate + keyboard LStick override (no pointer lock needed).
+	await tester.keyboard.down('Space');
+	await waitFor(
+		() =>
+			tester.evaluate(() =>
+				Array.from(navigator.getGamepads()).some((gamepad) =>
+					gamepad?.id.startsWith('padmonk Virtual Xbox 360 Controller'),
+				),
+			),
+		'mouse LStick smoke did not reconnect virtual pad',
+	);
+	await tester.keyboard.up('Space');
+	await tester.keyboard.down('KeyV');
+	await waitFor(
+		() =>
+			tester.evaluate(() => {
+				const host = document.querySelector('[data-padmonk="hud"]');
+				const pill = host?.shadowRoot?.querySelector('[data-padmonk-mouse-lstick]');
+				return pill?.getAttribute('data-padmonk-mouse-lstick') === 'active';
+			}),
+		'hold activation did not mark mouse LStick pill active',
+	);
+	// While active, RStick stays centered (no mouse) and keyboard LStick wholly owns axes.
+	await tester.keyboard.down('KeyW');
+	await waitFor(
+		() =>
+			tester.evaluate(() => {
+				const pad = Array.from(navigator.getGamepads()).find((gamepad) =>
+					gamepad?.id.startsWith('padmonk Virtual Xbox 360 Controller'),
+				);
+				if (!pad) return false;
+				const [lx, ly, rx, ry] = pad.axes;
+				return Math.abs(lx) < 0.05 && ly < -0.9 && Math.abs(rx) < 0.05 && Math.abs(ry) < 0.05;
+			}),
+		'keyboard LStick override while hold-active did not center RStick / own LY',
+	);
+	await tester.keyboard.up('KeyW');
+	await tester.keyboard.up('KeyV');
+	await waitFor(
+		() =>
+			tester.evaluate(() => {
+				const host = document.querySelector('[data-padmonk="hud"]');
+				const pill = host?.shadowRoot?.querySelector('[data-padmonk-mouse-lstick]');
+				return pill?.getAttribute('data-padmonk-mouse-lstick') === 'inactive';
+			}),
+		'hold release did not mark mouse LStick pill inactive',
+	);
+
+	await worker.evaluate(async () => {
+		const stored = await chrome.storage.local.get('profiles');
+		const profiles = stored.profiles;
+		profiles.profiles[0].mouseLStickMode = 'toggle';
+		profiles.revision = (profiles.revision ?? 0) + 1;
+		await chrome.storage.local.set({ profiles });
+	});
+	await tester.reload({ waitUntil: 'domcontentloaded' });
+	await tester.locator('[data-padmonk="hud"]').waitFor({ state: 'attached', timeout });
+	await waitFor(
+		() =>
+			tester.evaluate(() => {
+				const host = document.querySelector('[data-padmonk="hud"]');
+				return (
+					host?.shadowRoot
+						?.querySelector('[data-padmonk-mouse-lstick]')
+						?.getAttribute('data-padmonk-mouse-lstick') === 'inactive'
+				);
+			}),
+		'toggle mode reload did not reset mouse LStick pill',
+	);
+	await tester.keyboard.press('KeyV');
+	await waitFor(
+		() =>
+			tester.evaluate(() => {
+				const host = document.querySelector('[data-padmonk="hud"]');
+				return (
+					host?.shadowRoot
+						?.querySelector('[data-padmonk-mouse-lstick]')
+						?.getAttribute('data-padmonk-mouse-lstick') === 'active'
+				);
+			}),
+		'toggle press did not latch mouse LStick pill active',
+	);
+	// Profile switch must clear Toggle latch even when both profiles have activation.
+	// Alt uses KeyB; primary KeyV must not re-activate after switch (proves latch reset
+	// and active profile change, not merely a HUD flicker).
+	await tester.evaluate((profileId) => {
+		window.postMessage({ __padmonk: 'set-active-profile', profileId }, '*');
+	}, altProfileId);
+	await waitFor(
+		() =>
+			tester.evaluate(() => {
+				const host = document.querySelector('[data-padmonk="hud"]');
+				return (
+					host?.shadowRoot
+						?.querySelector('[data-padmonk-mouse-lstick]')
+						?.getAttribute('data-padmonk-mouse-lstick') === 'inactive'
+				);
+			}),
+		'profile switch did not clear mouse LStick toggle latch',
+	);
+	await sleep(settleMs);
+	await tester.keyboard.press('KeyV');
+	await sleep(settleMs);
+	assert(
+		(await tester.evaluate(() => {
+			const host = document.querySelector('[data-padmonk="hud"]');
+			return (
+				host?.shadowRoot
+					?.querySelector('[data-padmonk-mouse-lstick]')
+					?.getAttribute('data-padmonk-mouse-lstick') === 'inactive'
+			);
+		})) === true,
+		'primary KeyV still activated mouse LStick after switch to alt profile',
+	);
+	// Alt profile activation (KeyB) still toggles on the new profile.
+	await tester.keyboard.press('KeyB');
+	await waitFor(
+		() =>
+			tester.evaluate(() => {
+				const host = document.querySelector('[data-padmonk="hud"]');
+				return (
+					host?.shadowRoot
+						?.querySelector('[data-padmonk-mouse-lstick]')
+						?.getAttribute('data-padmonk-mouse-lstick') === 'active'
+				);
+			}),
+		'alt profile KeyB did not latch mouse LStick pill after profile switch',
+	);
+	await tester.keyboard.press('KeyB');
+	await waitFor(
+		() =>
+			tester.evaluate(() => {
+				const host = document.querySelector('[data-padmonk="hud"]');
+				return (
+					host?.shadowRoot
+						?.querySelector('[data-padmonk-mouse-lstick]')
+						?.getAttribute('data-padmonk-mouse-lstick') === 'inactive'
+				);
+			}),
+		'second alt toggle press did not clear mouse LStick pill',
+	);
 } catch (error) {
 	primaryError = error;
 }

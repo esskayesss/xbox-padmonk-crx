@@ -29,7 +29,8 @@ export const PROFILE_VERSION = 2;
 export const BUNDLE_VERSION = 1;
 
 const AIM_KEYS: readonly AimSettingKey[] = AIM_CONTROLS.map((control) => control.key);
-const CONFIG_KEYS = [
+/** Keys always required on marked single-profile exports. */
+const REQUIRED_CONFIG_KEYS = [
 	'enabled',
 	'locale',
 	'sensitivity',
@@ -42,8 +43,25 @@ const CONFIG_KEYS = [
 	'helpCombo',
 	'bindings',
 ] as const;
+/** Optional keys accepted on historical + current single-profile documents. */
+const OPTIONAL_CONFIG_KEYS = ['mouseLStickInput', 'mouseLStickMode'] as const;
+const CONFIG_KEYS = [...REQUIRED_CONFIG_KEYS, ...OPTIONAL_CONFIG_KEYS] as const;
 const LEGACY_CONFIG_KEYS = [...CONFIG_KEYS, 'toggleKey'] as const;
 const HISTORICAL_PROFILE_V2_KEYS = [...CONFIG_KEYS, 'version', 'toggleKey'] as const;
+
+function isMouseLStickInputValue(value: unknown): boolean {
+	return (
+		value === null ||
+		(typeof value === 'string' &&
+			value.length > 0 &&
+			!value.startsWith('Wheel') &&
+			!(value.startsWith('Mouse') && !/^Mouse[0-4]$/.test(value)))
+	);
+}
+
+function isMouseLStickModeValue(value: unknown): boolean {
+	return value === 'hold' || value === 'toggle';
+}
 
 export type ProfileExport = Omit<Config, 'sensitivity' | 'smoothing' | 'aimMin' | 'aimCurve'> & {
 	version: number;
@@ -63,6 +81,8 @@ export interface BundleProfile {
 	aimCurve: number;
 	invertY: boolean;
 	lockPointerOnClick: boolean;
+	mouseLStickInput: string | null;
+	mouseLStickMode: 'hold' | 'toggle';
 }
 
 export interface ProfileBundle {
@@ -118,7 +138,7 @@ export function configToProfile(config: Config): ProfileExport {
 
 function isFlatConfigFields(value: Record<string, unknown>, requireAll: boolean): boolean {
 	if (
-		(requireAll && !CONFIG_KEYS.every((key) => key in value)) ||
+		(requireAll && !REQUIRED_CONFIG_KEYS.every((key) => key in value)) ||
 		!hasOnlyKeys(value, CONFIG_KEYS)
 	) {
 		return false;
@@ -132,6 +152,8 @@ function isFlatConfigFields(value: Record<string, unknown>, requireAll: boolean)
 		(!('aimCurve' in value) || isFiniteNumber(value.aimCurve)) &&
 		(!('invertY' in value) || typeof value.invertY === 'boolean') &&
 		(!('lockPointerOnClick' in value) || typeof value.lockPointerOnClick === 'boolean') &&
+		(!('mouseLStickInput' in value) || isMouseLStickInputValue(value.mouseLStickInput)) &&
+		(!('mouseLStickMode' in value) || isMouseLStickModeValue(value.mouseLStickMode)) &&
 		(!('toggleCombo' in value) || isCombo(value.toggleCombo)) &&
 		(!('helpCombo' in value) || isCombo(value.helpCombo)) &&
 		(!('bindings' in value) || isBindings(value.bindings))
@@ -143,7 +165,11 @@ function isMarkedProfileShape(value: unknown): value is Record<string, unknown> 
 		isRecord(value) &&
 		hasOnlyKeys(value, HISTORICAL_PROFILE_V2_KEYS) &&
 		(!('toggleKey' in value) || isNonEmptyString(value.toggleKey)) &&
-		isFlatConfigFields(Object.fromEntries(CONFIG_KEYS.map((key) => [key, value[key]])), true)
+		// Only project keys actually present so optional mouse→LStick fields stay optional.
+		isFlatConfigFields(
+			Object.fromEntries(CONFIG_KEYS.filter((key) => key in value).map((key) => [key, value[key]])),
+			true,
+		)
 	);
 }
 
@@ -219,6 +245,8 @@ export function profilesToBundle(state: ProfilesState): ProfileBundle {
 			aimCurve: encodeAim('aimCurve', profile.aimCurve),
 			invertY: profile.invertY,
 			lockPointerOnClick: profile.lockPointerOnClick,
+			mouseLStickInput: profile.mouseLStickInput,
+			mouseLStickMode: profile.mouseLStickMode,
 		})),
 		globals: state.globals,
 		globalDefaultProfileId: state.globalDefaultProfileId,
@@ -240,6 +268,8 @@ function isBundleProfile(value: unknown): value is Record<string, unknown> {
 			'aimCurve',
 			'invertY',
 			'lockPointerOnClick',
+			'mouseLStickInput',
+			'mouseLStickMode',
 		]) &&
 		isNonEmptyString(value.id) &&
 		isNonEmptyString(value.name) &&
@@ -249,7 +279,9 @@ function isBundleProfile(value: unknown): value is Record<string, unknown> {
 		isFiniteNumber(value.aimMin) &&
 		isFiniteNumber(value.aimCurve) &&
 		typeof value.invertY === 'boolean' &&
-		typeof value.lockPointerOnClick === 'boolean'
+		typeof value.lockPointerOnClick === 'boolean' &&
+		(!('mouseLStickInput' in value) || isMouseLStickInputValue(value.mouseLStickInput)) &&
+		(!('mouseLStickMode' in value) || isMouseLStickModeValue(value.mouseLStickMode))
 	);
 }
 
@@ -329,6 +361,8 @@ export function migrateV0ToV1(raw: Record<string, unknown>): ImportWireEnvelope 
 					aimCurve: encodeAim('aimCurve', config.aimCurve),
 					invertY: config.invertY,
 					lockPointerOnClick: config.lockPointerOnClick,
+					mouseLStickInput: config.mouseLStickInput,
+					mouseLStickMode: config.mouseLStickMode,
 				},
 			],
 			globals: {
@@ -380,11 +414,18 @@ function decodeV1Bundle(raw: Record<string, unknown>): ProfilesState {
 		const decoded = { ...profile };
 		// v1 historically stripped bindings colliding with global shortcuts. Keep
 		// that migration behavior; rejecting old exports would redefine v1.
+		// Same safe policy for mouse→LStick activation (not a Bindings entry).
 		decoded.bindings = Object.fromEntries(
 			Object.entries(decoded.bindings as Record<string, unknown>).filter(
 				([inputId]) => !globalCollision(globals, inputId),
 			),
 		);
+		if (
+			typeof decoded.mouseLStickInput === 'string' &&
+			globalCollision(globals, decoded.mouseLStickInput)
+		) {
+			decoded.mouseLStickInput = null;
+		}
 		decodeAimFields(decoded);
 		return decoded;
 	});

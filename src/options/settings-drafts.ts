@@ -9,6 +9,8 @@ const PROFILE_KEYS = [
 	'aimCurve',
 	'invertY',
 	'lockPointerOnClick',
+	'mouseLStickInput',
+	'mouseLStickMode',
 ] as const;
 
 function same(left: unknown, right: unknown): boolean {

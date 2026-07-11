@@ -33,7 +33,7 @@
 // through `normalizeConfig`, and read the cleaned fields back out. Same for the
 // global combos. This is the single defensive discipline for the whole feature.
 
-import { DEFAULT_CONFIG, normalizeConfig } from './config';
+import { DEFAULT_CONFIG, isValidMouseLStickInput, normalizeConfig } from './config';
 import {
 	hasOnlyKeys,
 	isBindings,
@@ -72,6 +72,10 @@ export interface Profile {
 	aimCurve: number;
 	invertY: boolean;
 	lockPointerOnClick: boolean;
+	/** Optional activation input for temporary mouse→left-stick mode. */
+	mouseLStickInput: string | null;
+	/** Hold while pressed, or toggle latch on fresh non-repeat press. */
+	mouseLStickMode: 'hold' | 'toggle';
 	/** Creation timestamp (ms epoch); finite. */
 	createdAt: number;
 	/** Last-mutation timestamp (ms epoch); finite. */
@@ -102,6 +106,8 @@ export type ProfilePatch = Partial<
 		| 'aimCurve'
 		| 'invertY'
 		| 'lockPointerOnClick'
+		| 'mouseLStickInput'
+		| 'mouseLStickMode'
 	>
 >;
 
@@ -156,6 +162,8 @@ const PROFILE_KEYS = [
 	'aimCurve',
 	'invertY',
 	'lockPointerOnClick',
+	'mouseLStickInput',
+	'mouseLStickMode',
 	'createdAt',
 	'updatedAt',
 ] as const;
@@ -204,6 +212,11 @@ export function isCanonicalProfilesState(raw: unknown): raw is ProfilesState {
 				isFiniteNumber(profile.aimCurve) &&
 				typeof profile.invertY === 'boolean' &&
 				typeof profile.lockPointerOnClick === 'boolean' &&
+				(profile.mouseLStickInput === null ||
+					(typeof profile.mouseLStickInput === 'string' &&
+						isValidMouseLStickInput(profile.mouseLStickInput) &&
+						!profile.bindings[profile.mouseLStickInput])) &&
+				(profile.mouseLStickMode === 'hold' || profile.mouseLStickMode === 'toggle') &&
 				isFiniteNumber(profile.createdAt) &&
 				isFiniteNumber(profile.updatedAt),
 		) ||
@@ -343,6 +356,8 @@ function normalizeProfileFields(
 	| 'aimCurve'
 	| 'invertY'
 	| 'lockPointerOnClick'
+	| 'mouseLStickInput'
+	| 'mouseLStickMode'
 > {
 	const cfg = normalizeConfig({
 		bindings: src.bindings,
@@ -352,6 +367,8 @@ function normalizeProfileFields(
 		aimCurve: src.aimCurve,
 		invertY: src.invertY,
 		lockPointerOnClick: src.lockPointerOnClick,
+		mouseLStickInput: src.mouseLStickInput,
+		mouseLStickMode: src.mouseLStickMode,
 	});
 	return {
 		bindings: cfg.bindings,
@@ -361,6 +378,11 @@ function normalizeProfileFields(
 		aimCurve: cfg.aimCurve,
 		invertY: cfg.invertY,
 		lockPointerOnClick: cfg.lockPointerOnClick,
+		// One physical input cannot both activate the mode and drive a controller
+		// action. Preserve the controller binding when normalizing untrusted data.
+		mouseLStickInput:
+			cfg.mouseLStickInput && cfg.bindings[cfg.mouseLStickInput] ? null : cfg.mouseLStickInput,
+		mouseLStickMode: cfg.mouseLStickMode,
 	};
 }
 
@@ -394,6 +416,8 @@ function defaultProfile(now: number): Profile {
 		aimCurve: DEFAULT_CONFIG.aimCurve,
 		invertY: DEFAULT_CONFIG.invertY,
 		lockPointerOnClick: DEFAULT_CONFIG.lockPointerOnClick,
+		mouseLStickInput: DEFAULT_CONFIG.mouseLStickInput,
+		mouseLStickMode: DEFAULT_CONFIG.mouseLStickMode,
 		createdAt: now,
 		updatedAt: now,
 	};
@@ -510,6 +534,8 @@ export function projectProfileConfig(state: ProfilesState, profileId: string): C
 		aimCurve: profile.aimCurve,
 		invertY: profile.invertY,
 		lockPointerOnClick: profile.lockPointerOnClick,
+		mouseLStickInput: profile.mouseLStickInput,
+		mouseLStickMode: profile.mouseLStickMode,
 		toggleCombo: state.globals.toggleCombo,
 		helpCombo: state.globals.helpCombo,
 		bindings: profile.bindings,
@@ -559,6 +585,8 @@ export function createProfile(name: string, base?: Partial<Profile>): Profile {
 			aimCurve: base?.aimCurve,
 			invertY: base?.invertY,
 			lockPointerOnClick: base?.lockPointerOnClick,
+			mouseLStickInput: base?.mouseLStickInput,
+			mouseLStickMode: base?.mouseLStickMode,
 		}),
 		createdAt: finiteNum(base?.createdAt, now),
 		updatedAt: now,
@@ -818,6 +846,8 @@ export function migrateLegacyConfig(rawConfig: unknown): ProfilesState {
 		aimCurve: cfg.aimCurve,
 		invertY: cfg.invertY,
 		lockPointerOnClick: cfg.lockPointerOnClick,
+		mouseLStickInput: cfg.mouseLStickInput,
+		mouseLStickMode: cfg.mouseLStickMode,
 		createdAt: now,
 		updatedAt: now,
 	};
@@ -860,9 +890,20 @@ export function validateBindPlan(draftGlobals: Globals, draftProfile: Profile): 
 	const issues: BindIssue[] = [];
 
 	// Global-shortcut collisions (blocking). Single source of truth: globalCollision.
+	// Controller bindings and mouse→LStick activation share the same bare-code rule.
 	for (const inputId of Object.keys(draftProfile.bindings)) {
 		const comboKind = globalCollision(draftGlobals, inputId);
 		if (comboKind) issues.push({ kind: 'global-collision', inputId, comboKind });
+	}
+	if (draftProfile.mouseLStickInput) {
+		const comboKind = globalCollision(draftGlobals, draftProfile.mouseLStickInput);
+		if (comboKind) {
+			issues.push({
+				kind: 'global-collision',
+				inputId: draftProfile.mouseLStickInput,
+				comboKind,
+			});
+		}
 	}
 
 	// Unmapped registry actions (blocking coverage requirement).

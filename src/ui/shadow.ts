@@ -90,6 +90,12 @@ export type HudProps = {
 	inGame: boolean;
 	/** False when one or more controller actions have no input bound. */
 	bindsComplete: boolean;
+	/** True when the active profile has a mouse→LStick activation bind. */
+	mouseLStickConfigured: boolean;
+	/** Hold/Toggle activation latch (pointer-lock still gates stick output). */
+	mouseLStickActive: boolean;
+	/** Resolved URL for the left-stick bind icon. */
+	mouseLStickIconUrl: string;
 };
 
 export type OverlayProps = {

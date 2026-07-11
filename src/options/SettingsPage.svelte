@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { aimConfigValue, type AimSettingKey } from '../core/aim-settings';
+	import { isValidMouseLStickInput } from '../core/config';
 	import { actionKey, allBindsConfigured } from '../core/controller-actions';
 	import { bundleFromImport, profileToConfig, profilesToBundle } from '../core/profile';
 	import {
@@ -92,6 +93,7 @@
 
 	type Capturing =
 		| { kind: 'binding'; action: Action; id: string }
+		| { kind: 'activation' }
 		| { kind: 'toggle' | 'help' }
 		| null;
 	let capturing = $state<Capturing>(null);
@@ -107,7 +109,8 @@
 		currentActionKey: string;
 		newActionKey: string;
 	}>({ open: false, inputLabel: '', currentActionKey: '', newActionKey: '' });
-	let pendingBind: { inputId: string; action: Action } | null = null;
+	let pendingBind: { inputId: string; action: Action; clearActivation?: boolean } | null = null;
+	let pendingActivation: { inputId: string; clearBinding?: boolean } | null = null;
 
 	let saved = $state(false);
 	let globalError = $state<string | null>(null);
@@ -171,6 +174,7 @@
 			singleProfileImportGeneration++;
 			capturing = null;
 			pendingBind = null;
+			pendingActivation = null;
 			conflict = { ...conflict, open: false };
 			globalModal = { ...globalModal, open: false };
 		},
@@ -338,6 +342,18 @@
 			return;
 		}
 
+		// Controller bind reclaiming the activation input needs confirmation, then clears it.
+		if (draftProfile.mouseLStickInput === inputId) {
+			pendingBind = { inputId, action, clearActivation: true };
+			conflict = {
+				open: true,
+				inputLabel: prettyInput(inputId, locale),
+				currentActionKey: 'mouseLStick',
+				newActionKey: actionKey(action),
+			};
+			return;
+		}
+
 		const reuse = inProfileConflict(
 			$state.snapshot(draftProfile.bindings),
 			inputId,
@@ -357,16 +373,71 @@
 		setBind(inputId, action);
 	}
 
+	function commitActivation(inputId: string): void {
+		if (editLocked || capturing?.kind !== 'activation') return;
+		capturing = null;
+		if (!isValidMouseLStickInput(inputId)) return;
+
+		const comboKind =
+			globalCollision(committedGlobals, inputId) ?? globalCollision(draftGlobals, inputId);
+		if (comboKind) {
+			globalModal = { open: true, inputLabel: prettyInput(inputId, locale), comboKind };
+			return;
+		}
+
+		const existing = draftProfile.bindings[inputId];
+		if (existing) {
+			pendingActivation = { inputId, clearBinding: true };
+			conflict = {
+				open: true,
+				inputLabel: prettyInput(inputId, locale),
+				currentActionKey: actionKey(existing),
+				newActionKey: 'mouseLStick',
+			};
+			return;
+		}
+
+		setActivation(inputId);
+	}
+
+	function setActivation(inputId: string | null): void {
+		if (editLocked) return;
+		draftProfile.mouseLStickInput = inputId;
+		profileGeneration++;
+		syncProfileDirty();
+	}
+
+	function setMouseLStickMode(mode: 'hold' | 'toggle'): void {
+		if (editLocked) return;
+		draftProfile.mouseLStickMode = mode;
+		profileGeneration++;
+		syncProfileDirty();
+	}
+
 	function confirmConflict(): void {
 		if (editLocked) return;
 		conflict = { ...conflict, open: false };
-		if (pendingBind) setBind(pendingBind.inputId, pendingBind.action);
-		pendingBind = null;
+		if (pendingActivation) {
+			if (pendingActivation.clearBinding) {
+				const next = { ...$state.snapshot(draftProfile.bindings) };
+				delete next[pendingActivation.inputId];
+				draftProfile.bindings = next;
+			}
+			setActivation(pendingActivation.inputId);
+			pendingActivation = null;
+			return;
+		}
+		if (pendingBind) {
+			setBind(pendingBind.inputId, pendingBind.action);
+			if (pendingBind.clearActivation) setActivation(null);
+			pendingBind = null;
+		}
 	}
 	function cancelConflict(): void {
 		if (editLocked) return;
 		conflict = { ...conflict, open: false };
 		pendingBind = null;
+		pendingActivation = null;
 	}
 	function closeGlobalModal(): void {
 		if (editLocked) return;
@@ -698,10 +769,22 @@
 		else startCapture({ kind: 'binding', action, id });
 	}
 
+	function toggleActivationCapture(): void {
+		if (editLocked) return;
+		if (capturing?.kind === 'activation') cancelCapture();
+		else startCapture({ kind: 'activation' });
+	}
+
+	function unbindActivation(): void {
+		if (editLocked) return;
+		setActivation(null);
+	}
+
 	$effect(() => {
 		if (active) return;
 		capturing = null;
 		pendingBind = null;
+		pendingActivation = null;
 		// Mutate only the open flags. Replacing either object here would make this
 		// effect depend on the object it writes and loop while Settings is hidden.
 		conflict.open = false;
@@ -728,16 +811,30 @@
 			if (e.code === 'Escape') return cancelCapture();
 			if (currentCapture?.kind === 'toggle' || currentCapture?.kind === 'help')
 				return commitCombo(e);
+			if (currentCapture?.kind === 'activation') return commitActivation(e.code);
 			commitBinding(e.code);
 		};
 		const onMouse = (e: MouseEvent): void => {
-			if (!active || editLocked || capturing?.kind !== 'binding') return;
+			if (!active || editLocked) return;
+			if (capturing?.kind === 'activation') {
+				if ((e.target as Element)?.closest('button, .chip-x')) return;
+				e.preventDefault();
+				commitActivation('Mouse' + e.button);
+				return;
+			}
+			if (capturing?.kind !== 'binding') return;
 			if ((e.target as Element)?.closest('button, .chip-x')) return;
 			e.preventDefault();
 			commitBinding('Mouse' + e.button);
 		};
 		const onWheel = (e: WheelEvent): void => {
-			if (!active || editLocked || capturing?.kind !== 'binding') return;
+			if (!active || editLocked) return;
+			// Activation never accepts wheel; keep capture open without committing.
+			if (capturing?.kind === 'activation') {
+				e.preventDefault();
+				return;
+			}
+			if (capturing?.kind !== 'binding') return;
 			e.preventDefault();
 			commitBinding(e.deltaY < 0 ? 'WheelUp' : 'WheelDown');
 		};
@@ -877,8 +974,12 @@
 		profile={draftProfile}
 		{locale}
 		disabled={editLocked}
+		capturingActivation={capturing?.kind === 'activation'}
 		onNumberChange={setNumber}
 		onBooleanChange={setBool}
+		onToggleActivationCapture={toggleActivationCapture}
+		onUnbindActivation={unbindActivation}
+		onModeChange={setMouseLStickMode}
 	/>
 	<ImportExportPanel
 		{locale}

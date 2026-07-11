@@ -226,5 +226,13 @@
 	"opt_settings_pages_aria": "Páginas de configurações",
 	"popup_preference_enabled": "Ativado",
 	"popup_preference_disabled": "Desativado",
-	"popup_global_preference": "Preferência global"
+	"popup_global_preference": "Preferência global",
+	"opt_mouse_lstick_label": "Mouse para stick esquerdo",
+	"opt_mouse_lstick_desc": "Tecla ou botão do mouse opcional que envia temporariamente o mouse ao stick esquerdo para movimento mais preciso que WASD. Requer bloqueio do ponteiro.",
+	"opt_mouse_lstick_mode_label": "Modo de mouse do stick esquerdo",
+	"opt_mouse_lstick_mode_desc": "Segurar: só enquanto pressionado. Alternar: muda a cada novo pressionamento.",
+	"opt_mouse_lstick_mode_hold": "Segurar",
+	"opt_mouse_lstick_mode_toggle": "Alternar",
+	"hud_mouse_lstick_on": "Mouse LStick ON",
+	"hud_mouse_lstick_off": "Mouse LStick"
 }

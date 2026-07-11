@@ -14,6 +14,18 @@ import { baseLocale, localeName, locales, m, resolveUiLocale } from '../src/core
 // runtime). The disk-parity tests iterate these to read messages/<locale>.json.
 const ALL_LOCALES = locales as readonly string[];
 
+// Mouse→LStick feature strings added after PR #4; presence-only until native UK review.
+const MOUSE_LSTICK_KEYS = [
+	'opt_mouse_lstick_label',
+	'opt_mouse_lstick_desc',
+	'opt_mouse_lstick_mode_label',
+	'opt_mouse_lstick_mode_desc',
+	'opt_mouse_lstick_mode_hold',
+	'opt_mouse_lstick_mode_toggle',
+	'hud_mouse_lstick_on',
+	'hud_mouse_lstick_off',
+] as const;
+
 function messagesDir(locale: string): string {
 	return fileURLToPath(new URL(`../messages/${locale}.json`, import.meta.url));
 }
@@ -191,4 +203,17 @@ describe('resolveUiLocale', () => {
 		expect(resolveUiLocale('')).toBe(baseLocale);
 		expect(resolveUiLocale('xx-YY')).toBe(baseLocale);
 	});
+});
+
+describe('Mouse→LStick message coverage', () => {
+	for (const locale of ALL_LOCALES) {
+		it(`${locale} ships non-empty Mouse→LStick keys`, () => {
+			const catalog = catalogOf(locale);
+			for (const key of MOUSE_LSTICK_KEYS) {
+				const value = catalog[key];
+				expect(typeof value, `${locale} missing ${key}`).toBe('string');
+				expect((value as string).trim().length, `${locale} empty ${key}`).toBeGreaterThan(0);
+			}
+		});
+	}
 });

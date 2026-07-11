@@ -226,5 +226,13 @@
 	"opt_settings_pages_aria": "Settings pages",
 	"popup_preference_enabled": "Enabled",
 	"popup_preference_disabled": "Disabled",
-	"popup_global_preference": "Global preference"
+	"popup_global_preference": "Global preference",
+	"opt_mouse_lstick_label": "Mouse to left stick",
+	"opt_mouse_lstick_desc": "Optional key or mouse button that temporarily routes mouse aim to the left stick for finer movement than WASD. Requires pointer lock.",
+	"opt_mouse_lstick_mode_label": "Left-stick mouse mode",
+	"opt_mouse_lstick_mode_desc": "Hold keeps mouse on the left stick only while the activation input is pressed. Toggle latches on each fresh press until pressed again.",
+	"opt_mouse_lstick_mode_hold": "Hold",
+	"opt_mouse_lstick_mode_toggle": "Toggle",
+	"hud_mouse_lstick_on": "LStick mouse ON",
+	"hud_mouse_lstick_off": "LStick mouse"
 }

@@ -226,5 +226,13 @@
 	"opt_settings_pages_aria": "Einstellungsseiten",
 	"popup_preference_enabled": "Aktiviert",
 	"popup_preference_disabled": "Deaktiviert",
-	"popup_global_preference": "Globale Einstellung"
+	"popup_global_preference": "Globale Einstellung",
+	"opt_mouse_lstick_label": "Maus zum linken Stick",
+	"opt_mouse_lstick_desc": "Optionale Taste oder Maustaste, die die Maus vorübergehend auf den linken Stick umleitet — feiner als WASD. Erfordert Pointer-Lock.",
+	"opt_mouse_lstick_mode_label": "Mausmodus linker Stick",
+	"opt_mouse_lstick_mode_desc": "Halten: nur solange die Aktivierung gedrückt ist. Umschalten: wechselt bei jedem frischen Tastendruck.",
+	"opt_mouse_lstick_mode_hold": "Halten",
+	"opt_mouse_lstick_mode_toggle": "Umschalten",
+	"hud_mouse_lstick_on": "LStick-Maus AN",
+	"hud_mouse_lstick_off": "LStick-Maus"
 }

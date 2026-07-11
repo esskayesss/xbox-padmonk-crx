@@ -48,6 +48,19 @@ function makeRuntime(initial = config(), indexes = [1, 2]) {
 }
 
 describe('runtime transition controller', () => {
+	it('connects from an activation-only trusted edge', () => {
+		const t = makeRuntime(
+			config({ mouseLStickInput: 'KeyV', mouseLStickMode: 'toggle', bindings: {} }),
+		);
+		t.state.mouseLStickToggleOn = true;
+
+		t.runtime.applyActivationInput();
+
+		expect(t.state.connected).toBe(true);
+		expect(t.state.virtualIndex).toBe(1);
+		expect(t.connects).toHaveLength(1);
+	});
+
 	it('external disable clears held state, outputs, integrators, then disconnects once', () => {
 		const t = makeRuntime();
 		t.runtime.applyInput('KeyW', true);

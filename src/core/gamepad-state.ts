@@ -18,7 +18,23 @@ export function createGamepadState(): GamepadState {
 		velY: 0,
 		lastAimT: 0,
 		lastMoveT: 0,
+		mouseLStickHoldDown: false,
+		mouseLStickToggleOn: false,
 	};
+}
+
+/**
+ * Drop pending mouse delta + aim integrator only. Keeps held keys, Hold edge,
+ * and Toggle latch. Used on pointer-lock loss so residual velocity cannot coast
+ * sticks while unlocked.
+ */
+export function clearMouseAim(state: GamepadState): void {
+	state.mouseDX = 0;
+	state.mouseDY = 0;
+	state.velX = 0;
+	state.velY = 0;
+	state.lastAimT = 0;
+	state.lastMoveT = 0;
 }
 
 /**
@@ -29,14 +45,12 @@ export function createGamepadState(): GamepadState {
  */
 export function clearInputs(state: GamepadState): void {
 	state.held.clear();
-	state.mouseDX = 0;
-	state.mouseDY = 0;
 	// drop the aim integrator too, so a stuck/decaying stick can't survive a
 	// blur/toggle-off and bleed into the next session.
-	state.velX = 0;
-	state.velY = 0;
-	state.lastAimT = 0;
-	state.lastMoveT = 0;
+	clearMouseAim(state);
+	// Hold activation clears with physical input cleanup; toggle latch persists
+	// through blur/visibility loss and disable/re-enable (FRD).
+	state.mouseLStickHoldDown = false;
 }
 
 /**

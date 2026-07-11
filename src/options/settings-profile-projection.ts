@@ -13,6 +13,8 @@ export function configFromDraft(globals: Globals, profile: Profile): Config {
 		aimCurve: profile.aimCurve,
 		invertY: profile.invertY,
 		lockPointerOnClick: profile.lockPointerOnClick,
+		mouseLStickInput: profile.mouseLStickInput,
+		mouseLStickMode: profile.mouseLStickMode,
 		toggleCombo: globals.toggleCombo,
 		helpCombo: globals.helpCombo,
 		bindings: profile.bindings,
@@ -34,6 +36,8 @@ export function importedDraftValues(cfg: Config): {
 		| 'aimCurve'
 		| 'invertY'
 		| 'lockPointerOnClick'
+		| 'mouseLStickInput'
+		| 'mouseLStickMode'
 	>;
 } {
 	const globals: Globals = {
@@ -46,6 +50,13 @@ export function importedDraftValues(cfg: Config): {
 	for (const inputId of Object.keys(bindings)) {
 		if (globalCollision(globals, inputId)) delete bindings[inputId];
 	}
+	// Match controller-binding sanitation: strip activation when it collides with
+	// imported global toggle/help (bare-code rule).
+	const mouseLStickInput =
+		cfg.mouseLStickInput &&
+		(globalCollision(globals, cfg.mouseLStickInput) || bindings[cfg.mouseLStickInput])
+			? null
+			: cfg.mouseLStickInput;
 	return {
 		globals,
 		profile: {
@@ -56,6 +67,8 @@ export function importedDraftValues(cfg: Config): {
 			aimCurve: cfg.aimCurve,
 			invertY: cfg.invertY,
 			lockPointerOnClick: cfg.lockPointerOnClick,
+			mouseLStickInput,
+			mouseLStickMode: cfg.mouseLStickMode,
 		},
 	};
 }

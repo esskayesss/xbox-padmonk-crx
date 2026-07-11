@@ -15,8 +15,8 @@ import {
 	createGetGamepadsOverride,
 	findFreeGamepadIndex,
 } from '../core/gamepad-api';
-import { clearInputs, snapshot, createGamepadState } from '../core/gamepad-state';
-import { step } from '../core/mapper';
+import { clearInputs, clearMouseAim, snapshot, createGamepadState } from '../core/gamepad-state';
+import { isMouseLStickActive, step } from '../core/mapper';
 import { allBindsConfigured } from '../core/controller-actions';
 import type { Config } from '../core/types';
 import {
@@ -34,7 +34,12 @@ import {
 	createRuntimeTransitionController,
 	type RuntimeTransitionController,
 } from './runtime-transition';
-import { installNavGuard, shouldArmNavGuard } from './nav-guard';
+import {
+	hasNavMouseInput,
+	installNavGuard,
+	isNavMouseInputActive,
+	shouldArmNavGuard,
+} from './nav-guard';
 import { createGamepadEventCoordinator } from './gamepad-event-coordinator';
 import {
 	createNativeRuntimeCoordinator,
@@ -119,6 +124,9 @@ function main(): void {
 		nativeSuppressed: nativeRuntime.status().autoSuppressed,
 		inGame: isInGame(),
 		bindsComplete: allBindsConfigured(config.bindings),
+		mouseLStickConfigured: Boolean(config.mouseLStickInput),
+		mouseLStickActive: isMouseLStickActive(config, state),
+		mouseLStickIconUrl: bindIconBase ? `${bindIconBase}left-stick.svg` : '',
 	});
 	const overlayProps = (): OverlayProps => ({
 		open: overlayOpen,
@@ -171,27 +179,56 @@ function main(): void {
 
 	// 6. Lifecycle helpers. Runtime transition controller owns every config origin
 	// and input edge, keeping snapshots/events/config transitions coherent.
-	function apply(id: string, down: boolean): void {
+	function resetMouseLStickLatch(): void {
+		state.mouseLStickToggleOn = false;
+		state.mouseLStickHoldDown = false;
+	}
+
+	function applyActivation(id: string, down: boolean): boolean {
+		if (!config.mouseLStickInput || id !== config.mouseLStickInput) return false;
+		if (config.mouseLStickMode === 'hold') {
+			state.mouseLStickHoldDown = down;
+		} else if (down) {
+			// Toggle flips only on fresh non-repeat downs (capture already filters repeat).
+			state.mouseLStickToggleOn = !state.mouseLStickToggleOn;
+		}
+		refreshUi();
+		return true;
+	}
+
+	let lastRawNavDownAt = -Infinity;
+	function apply(id: string, down: boolean, source: 'raw' | 'nav-fallback' = 'raw'): void {
+		const activated = applyActivation(id, down);
+		const controllerBound = Boolean(config.bindings[id]);
 		runtime.applyInput(id, down);
+		if (activated && down && !controllerBound) runtime.applyActivationInput();
+		if (source === 'raw' && down && (id === 'Mouse3' || id === 'Mouse4')) {
+			lastRawNavDownAt = performance.now();
+		}
 	}
 
 	// --- Nav guard (mouse back/forward neutralizer) ----------------------------
 	// Mouse buttons 3/4 trigger non-cancelable browser back/forward (see
-	// nav-guard.ts). We arm a history-sentinel guard only during pointer-locked
-	// gameplay with a nav button bound, and pulse the bound action when our
-	// sentinel is popped (the raw mousedown for those buttons isn't reliable).
+	// nav-guard.ts). Arm during pointer-locked gameplay when Mouse3/4 is a
+	// controller bind OR mouse→LStick activation. Authoritative pulse routes
+	// through apply() so Hold/Toggle activation works without browser navigation.
 	let pointerLocked = false;
-	const NAV_BUTTON_IDS = ['Mouse3', 'Mouse4'] as const;
-	function pulseNavButtons(): void {
-		for (const id of NAV_BUTTON_IDS) {
-			if (!config.bindings[id]) continue;
-			apply(id, true);
-			setTimeout(() => apply(id, false), 60); // brief pulse, mirrors the wheel path
-		}
+	function pulseNavButtonFallback(): void {
+		// A trusted raw edge is authoritative. The history sentinel is fallback only;
+		// dedupe it so Toggle cannot flip twice. The sentinel protects browser Back,
+		// therefore its unambiguous fallback input is Mouse3—not every nav binding.
+		if (performance.now() - lastRawNavDownAt < 250) return;
+		const id = 'Mouse3';
+		if (!isNavMouseInputActive(id, config.bindings, config.mouseLStickInput)) return;
+		apply(id, true, 'nav-fallback');
+		setTimeout(
+			() => apply(id, false, 'nav-fallback'),
+			config.mouseLStickMode === 'hold' ? 250 : 60,
+		);
 	}
-	const navGuard = installNavGuard({ onNavInput: pulseNavButtons });
+	const navGuard = installNavGuard({ onNavInput: pulseNavButtonFallback });
 	function updateNavGuard(): void {
-		const navButtonBound = NAV_BUTTON_IDS.some((id) => Boolean(config.bindings[id]));
+		const navButtonBound = hasNavMouseInput(config.bindings, config.mouseLStickInput);
 		if (shouldArmNavGuard({ enabled: config.enabled, navButtonBound, pointerLocked })) {
 			navGuard.arm();
 		} else {
@@ -202,6 +239,16 @@ function main(): void {
 		state,
 		getConfig: () => config,
 		setConfig: (next) => {
+			const previous = config;
+			// Toggle latch is profile/bind-scoped: clear when activation bind is
+			// removed/changed or mode flips. Profile switch arrives with a new config.
+			if (
+				previous.mouseLStickInput !== next.mouseLStickInput ||
+				previous.mouseLStickMode !== next.mouseLStickMode ||
+				!next.mouseLStickInput
+			) {
+				resetMouseLStickLatch();
+			}
 			config = next;
 		},
 		now: () => performance.now(),
@@ -378,7 +425,11 @@ function main(): void {
 		if (Array.isArray(d.profiles)) {
 			profiles = d.profiles as { id: string; name: string }[];
 		}
-		if (typeof d.activeProfileId === 'string') activeProfileId = d.activeProfileId;
+		const nextActiveProfileId =
+			typeof d.activeProfileId === 'string' ? d.activeProfileId : activeProfileId;
+		// Profile switch must clear Toggle latch even when activation bind matches.
+		if (nextActiveProfileId !== activeProfileId) resetMouseLStickLatch();
+		activeProfileId = nextActiveProfileId;
 		gameName = typeof d.gameName === 'string' ? d.gameName : null;
 		gameImageUrl = typeof d.gameImageUrl === 'string' ? d.gameImageUrl : '';
 		if (typeof d.contextDefaultProfileId === 'string') {
@@ -397,7 +448,8 @@ function main(): void {
 	// 8. Wire DOM capture via a small typed controller seam.
 	const ctrl: CaptureController = {
 		getConfig: () => config,
-		isBound: (id) => Boolean(config.bindings[id]),
+		// Activation is not a controller Action, but still swallows + receives edges.
+		isBound: (id) => Boolean(config.bindings[id]) || id === config.mouseLStickInput,
 		apply,
 		onToggleCombo: toggle,
 		onHelpCombo,
@@ -418,9 +470,22 @@ function main(): void {
 			state.mouseDX += dx;
 			state.mouseDY += dy;
 		},
-		clearInputs: () => clearInputs(state),
+		clearInputs: () => {
+			// Blur/hidden: drop held keys + Hold activation; keep Toggle latch (FRD).
+			clearInputs(state);
+			if (config.enabled) step(config, state, performance.now());
+			// Immediate HUD refresh so Hold pill goes inactive without waiting for
+			// the next activation edge / config message.
+			refreshUi();
+		},
 		onPointerLockChange: (locked) => {
 			pointerLocked = locked;
+			if (!locked) {
+				// Lock loss: residual velocity must not coast sticks while unlocked.
+				// Toggle latch persists (FRD); Hold physical state is unchanged here.
+				clearMouseAim(state);
+				if (config.enabled) step(config, state, performance.now());
+			}
 			updateNavGuard();
 		},
 	};
