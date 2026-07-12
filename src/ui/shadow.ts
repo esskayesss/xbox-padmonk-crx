@@ -228,16 +228,35 @@ function mountInShadow<P extends Record<string, any>>(
 	const instance = mount(ComponentCtor, { target, props: box.props });
 
 	let destroyed = false;
+	let updateQueued = false;
+	let pendingPatch: Partial<P> | null = null;
+
+	function flushPendingUpdate(): void {
+		updateQueued = false;
+		if (destroyed || pendingPatch === null) return;
+		const patch = pendingPatch;
+		pendingPatch = null;
+		box.set(patch);
+	}
+
 	return {
 		host,
 		root,
 		update(patch: Partial<P>) {
 			if (destroyed) return;
-			box.set(patch);
+			pendingPatch = { ...pendingPatch, ...patch };
+			if (updateQueued) return;
+			updateQueued = true;
+			// A page callback can re-enter the injected coordinator while Svelte is
+			// evaluating a derived/template reaction. Mutating the rune-backed props
+			// synchronously in that stack throws state_unsafe_mutation. A microtask
+			// preserves same-tick batching while moving the write outside the reaction.
+			queueMicrotask(flushPendingUpdate);
 		},
 		destroy() {
 			if (destroyed) return;
 			destroyed = true;
+			pendingPatch = null;
 			unmount(instance);
 			host.remove();
 		},
