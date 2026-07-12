@@ -16,7 +16,6 @@
 	// discard on Escape. The parent re-normalizes (dedupe/clamp) so validation
 	// here stays light (just trim). The overflow menu closes on outside pointer
 	// down (window listener, bound only while open) and on Escape.
-	import { tick } from 'svelte';
 	import { m } from '../core/i18n';
 	import type { Locale } from '../core/i18n';
 
@@ -58,11 +57,17 @@
 	let menuEl: HTMLDivElement | null = $state(null);
 	let inputEl: HTMLInputElement | null = $state(null);
 
+	const MENU_MARGIN = 8;
+	const MENU_GAP = 4;
+
 	/** Move the popover outside the horizontally scrolling tab strip. */
 	function portal(node: HTMLDivElement): { destroy(): void } {
 		menuEl = node;
+		node.style.visibility = 'hidden';
 		document.body.append(node);
-		void tick().then(positionMenu);
+		positionMenu();
+		node.style.visibility = '';
+		void document.fonts?.ready.then(positionMenu);
 		return {
 			destroy() {
 				if (menuEl === node) menuEl = null;
@@ -74,12 +79,20 @@
 	function positionMenu(): void {
 		if (!menuButtonEl || !menuEl) return;
 		const trigger = menuButtonEl.getBoundingClientRect();
-		const width = menuEl.getBoundingClientRect().width;
+		menuEl.style.maxHeight = `${Math.max(0, window.innerHeight - MENU_MARGIN * 2)}px`;
+		menuEl.style.overflowY = 'auto';
+		const menu = menuEl.getBoundingClientRect();
 		const left = Math.min(
-			Math.max(8, trigger.right - width),
-			Math.max(8, window.innerWidth - width - 8),
+			Math.max(MENU_MARGIN, trigger.right - menu.width),
+			Math.max(MENU_MARGIN, window.innerWidth - menu.width - MENU_MARGIN),
 		);
-		menuEl.style.top = `${trigger.bottom + 4}px`;
+		const below = trigger.bottom + MENU_GAP;
+		const above = trigger.top - menu.height - MENU_GAP;
+		const top =
+			below + menu.height <= window.innerHeight - MENU_MARGIN
+				? below
+				: Math.max(MENU_MARGIN, above);
+		menuEl.style.top = `${top}px`;
 		menuEl.style.left = `${left}px`;
 	}
 
@@ -140,7 +153,6 @@
 	// $effect cleanup detaches it on close/destroy.
 	$effect(() => {
 		if (!menuOpen) return;
-		void tick().then(positionMenu);
 		const onWindowPointerDown = (e: PointerEvent) => {
 			const target = e.target as Node | null;
 			if (target && !rootEl?.contains(target) && !menuEl?.contains(target)) {

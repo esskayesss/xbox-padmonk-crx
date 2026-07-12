@@ -117,6 +117,9 @@ try {
 		'src/whatsnew/index.html',
 	]) {
 		const page = await context.newPage();
+		if (path === 'src/options/index.html') {
+			await page.setViewportSize({ width: 900, height: 500 });
+		}
 		await page.goto(`${extensionPrefix}${path}`);
 		await page.locator('#app > *').first().waitFor({ state: 'attached', timeout });
 		if (path === 'src/options/index.html') {
@@ -128,6 +131,9 @@ try {
 			const profileActions = page.getByRole('button', { name: 'Profile actions' });
 			await profileActions.waitFor({ state: 'visible', timeout });
 			const tabRow = profileActions.locator('xpath=ancestor::ul[1]');
+			await profileActions.evaluate((button) => button.scrollIntoView({ block: 'end' }));
+			const triggerBox = await profileActions.boundingBox();
+			assert(triggerBox, 'profile actions trigger has no visible bounds');
 			await profileActions.click();
 			const actionsMenu = page.getByRole('group', { name: 'Profile actions' });
 			await actionsMenu.waitFor({ state: 'visible', timeout });
@@ -136,6 +142,10 @@ try {
 			assert(
 				menuBox.y >= 0 && menuBox.y + menuBox.height <= (await page.evaluate(() => innerHeight)),
 				'profile actions menu is clipped outside the viewport',
+			);
+			assert(
+				menuBox.y < triggerBox.y,
+				'profile actions menu did not flip above near viewport edge',
 			);
 			const rowOverflowedVertically = await tabRow.evaluate(
 				(row) => row.scrollHeight > row.clientHeight + 2,
