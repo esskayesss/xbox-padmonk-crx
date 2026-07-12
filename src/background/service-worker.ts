@@ -201,10 +201,23 @@ interface ContentBridgeContext {
 function contentBridgeContext(sender: chrome.runtime.MessageSender): ContentBridgeContext | null {
 	if (sender.id !== chrome.runtime.id || !sender.tab || typeof sender.url !== 'string') return null;
 	try {
-		const url = new URL(sender.url);
-		return isDeclaredContentSurface(url)
-			? { productId: gameRefFromPath(url.pathname)?.productId ?? null }
-			: null;
+		const frameUrl = new URL(sender.url);
+		if (!isDeclaredContentSurface(frameUrl)) return null;
+
+		// Xbox navigates /play → /play/launch/... without replacing the document.
+		// MessageSender.url can therefore retain the original document URL while the
+		// top tab URL reflects the live SPA route used by bridge location.pathname.
+		// Only frame 0 may borrow that top-level URL; child frames keep their own.
+		let contextUrl = frameUrl;
+		if ((sender.frameId ?? 0) === 0 && typeof sender.tab.url === 'string') {
+			try {
+				const tabUrl = new URL(sender.tab.url);
+				if (isDeclaredContentSurface(tabUrl)) contextUrl = tabUrl;
+			} catch {
+				// Keep the already-validated frame URL when tab metadata is malformed.
+			}
+		}
+		return { productId: gameRefFromPath(contextUrl.pathname)?.productId ?? null };
 	} catch {
 		return null;
 	}

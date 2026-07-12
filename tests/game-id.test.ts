@@ -12,6 +12,11 @@ describe('gameRefFromPath', () => {
 		expect(ref).toEqual({ productId: '9N872NBW5XG5', slug: 'call-of-duty' });
 	});
 
+	it('Fortnite launch picks slug BEFORE the trailing product id', () => {
+		const ref = gameRefFromPath('/en-US/play/launch/fortnite/BT5P2X999VH2');
+		expect(ref).toEqual({ productId: 'BT5P2X999VH2', slug: 'fortnite' });
+	});
+
 	it('new stream route picks slug AFTER the id', () => {
 		const ref = gameRefFromPath('/stream/C17GQF31D617/halo-infinite');
 		expect(ref).toEqual({ productId: 'C17GQF31D617', slug: 'halo-infinite' });

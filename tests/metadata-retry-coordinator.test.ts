@@ -3,6 +3,25 @@ import { MetadataRetryCoordinator } from '../src/content/metadata-retry-coordina
 import { normalizeProfilesState, observeSeenGame } from '../src/core/profiles';
 
 describe('metadata retry coordinator', () => {
+	it('calls the default browser scheduler with the global receiver', () => {
+		const original = globalThis.setTimeout;
+		let receiver: unknown;
+		let callback: (() => void) | undefined;
+		globalThis.setTimeout = function (this: typeof globalThis, fn: TimerHandler): number {
+			receiver = this;
+			callback = fn as () => void;
+			return 1;
+		} as typeof setTimeout;
+		try {
+			const retries = new MetadataRetryCoordinator();
+			expect(retries.scheduleRetry('GAME1', true, () => undefined)).toBe(true);
+			expect(receiver).toBe(globalThis);
+			expect(callback).toBeTypeOf('function');
+		} finally {
+			globalThis.setTimeout = original;
+		}
+	});
+
 	it('re-observes late title metadata after initial touch-only observation', () => {
 		const scheduled: Array<() => void> = [];
 		const retries = new MetadataRetryCoordinator(3, 1, (callback) => scheduled.push(callback));

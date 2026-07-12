@@ -9,8 +9,14 @@ export class MetadataRetryCoordinator {
 	constructor(
 		private readonly maxAttempts = 3,
 		private readonly delayMs = 500,
-		private readonly schedule: (callback: () => void, delayMs: number) => unknown = setTimeout,
-		private readonly cancel: (timer: unknown) => void = (timer) => clearTimeout(timer as number),
+		// Wrap browser timer host methods so invoking `this.schedule(...)` cannot
+		// rebind their receiver to this coordinator and throw Illegal invocation.
+		private readonly schedule: (callback: () => void, delayMs: number) => unknown = (
+			callback,
+			delay,
+		) => globalThis.setTimeout(callback, delay),
+		private readonly cancel: (timer: unknown) => void = (timer) =>
+			globalThis.clearTimeout(timer as number),
 	) {}
 
 	/** Schedule another resolve only while title or image metadata remains absent. */

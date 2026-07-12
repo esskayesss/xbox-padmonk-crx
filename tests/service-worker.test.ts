@@ -279,6 +279,131 @@ describe('service-worker profiles mutation relay', () => {
 		expect((localStore.profiles as ProfilesState).globals.enabled).toBe(true);
 	});
 
+	it('accepts Fortnite metadata mutation when sender URL is the exact launch route', async () => {
+		await import('../src/background/service-worker');
+		const sendResponse = vi.fn();
+		const fortniteUrl = 'https://www.xbox.com/en-US/play/launch/fortnite/BT5P2X999VH2';
+		const keepChannelOpen = messageListener?.(
+			{
+				__padmonk: 'profiles-mutation',
+				command: {
+					type: 'observe-seen-game',
+					productId: 'BT5P2X999VH2',
+					observation: { name: 'Fortnite', touchLastSeen: true },
+				},
+			},
+			{
+				id: 'test',
+				tab: { id: 7, url: fortniteUrl },
+				frameId: 0,
+				url: fortniteUrl,
+			} as chrome.runtime.MessageSender,
+			sendResponse,
+		);
+
+		expect(keepChannelOpen).toBe(true);
+		await flushMicrotasks();
+		expect(finishLocalSet).toBeTypeOf('function');
+		finishLocalSet?.();
+		await flushMicrotasks();
+		expect(sendResponse).toHaveBeenCalledWith({ ok: true });
+		expect((localStore.profiles as ProfilesState).seenGames.BT5P2X999VH2?.name).toBe('Fortnite');
+	});
+
+	it('falls back to a valid frame URL when top-tab URL metadata is malformed', async () => {
+		await import('../src/background/service-worker');
+		const sendResponse = vi.fn();
+		const fortniteUrl = 'https://www.xbox.com/en-US/play/launch/fortnite/BT5P2X999VH2';
+		const keepChannelOpen = messageListener?.(
+			{
+				__padmonk: 'profiles-mutation',
+				command: {
+					type: 'observe-seen-game',
+					productId: 'BT5P2X999VH2',
+					observation: { name: 'Fortnite', touchLastSeen: true },
+				},
+			},
+			{
+				id: 'test',
+				tab: { id: 7, url: 'not a valid URL' },
+				frameId: 0,
+				url: fortniteUrl,
+			} as chrome.runtime.MessageSender,
+			sendResponse,
+		);
+
+		expect(keepChannelOpen).toBe(true);
+		await flushMicrotasks();
+		expect(finishLocalSet).toBeTypeOf('function');
+		finishLocalSet?.();
+		await flushMicrotasks();
+		expect(sendResponse).toHaveBeenCalledWith({ ok: true });
+	});
+
+	it('uses current top-tab URL to authorize an Xbox SPA game mutation', async () => {
+		await import('../src/background/service-worker');
+		const sendResponse = vi.fn();
+		const keepChannelOpen = messageListener?.(
+			{
+				__padmonk: 'profiles-mutation',
+				command: {
+					type: 'observe-seen-game',
+					productId: 'BT5P2X999VH2',
+					observation: { name: 'Fortnite', touchLastSeen: true },
+				},
+			},
+			{
+				id: 'test',
+				tab: {
+					id: 7,
+					url: 'https://www.xbox.com/en-US/play/launch/fortnite/BT5P2X999VH2',
+				},
+				frameId: 0,
+				url: 'https://www.xbox.com/en-US/play',
+			} as chrome.runtime.MessageSender,
+			sendResponse,
+		);
+
+		expect(keepChannelOpen).toBe(true);
+		await flushMicrotasks();
+		expect(finishLocalSet).toBeTypeOf('function');
+		finishLocalSet?.();
+		await flushMicrotasks();
+		expect(sendResponse).toHaveBeenCalledWith({ ok: true });
+	});
+
+	it('does not lend the top-tab game context to a child frame', async () => {
+		await import('../src/background/service-worker');
+		const sendResponse = vi.fn();
+		const keepChannelOpen = messageListener?.(
+			{
+				__padmonk: 'profiles-mutation',
+				command: {
+					type: 'observe-seen-game',
+					productId: 'BT5P2X999VH2',
+					observation: { name: 'Fortnite', touchLastSeen: true },
+				},
+			},
+			{
+				id: 'test',
+				tab: {
+					id: 7,
+					url: 'https://www.xbox.com/en-US/play/launch/fortnite/BT5P2X999VH2',
+				},
+				frameId: 3,
+				url: 'https://www.xbox.com/en-US/play',
+			} as chrome.runtime.MessageSender,
+			sendResponse,
+		);
+
+		expect(keepChannelOpen).toBe(true);
+		expect(sendResponse).toHaveBeenCalledWith({
+			ok: false,
+			error: 'Unauthorized profiles mutation',
+		});
+		expect(finishLocalSet).toBeUndefined();
+	});
+
 	it('accepts a declared-surface content relay from a matched subframe', async () => {
 		await import('../src/background/service-worker');
 		const sendResponse = vi.fn();
