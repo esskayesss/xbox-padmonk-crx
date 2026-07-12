@@ -14,18 +14,44 @@ import { baseLocale, localeName, locales, m, resolveUiLocale } from '../src/core
 // runtime). The disk-parity tests iterate these to read messages/<locale>.json.
 const ALL_LOCALES = locales as readonly string[];
 
+// Mouse→LStick feature strings added after PR #4; presence-only until native UK review.
+const MOUSE_LSTICK_KEYS = [
+	'opt_mouse_lstick_label',
+	'opt_mouse_lstick_desc',
+	'opt_mouse_lstick_mode_label',
+	'opt_mouse_lstick_mode_desc',
+	'opt_mouse_lstick_mode_hold',
+	'opt_mouse_lstick_mode_toggle',
+	'hud_mouse_lstick_on',
+	'hud_mouse_lstick_off',
+] as const;
+
 function messagesDir(locale: string): string {
 	return fileURLToPath(new URL(`../messages/${locale}.json`, import.meta.url));
 }
 
+function catalogOf(locale: string): Record<string, unknown> {
+	try {
+		return JSON.parse(readFileSync(messagesDir(locale), 'utf8')) as Record<string, unknown>;
+	} catch (error) {
+		throw new Error(`Invalid message catalog: ${locale}`, { cause: error });
+	}
+}
+
 function keysOf(locale: string): Set<string> {
-	const raw = JSON.parse(readFileSync(messagesDir(locale), 'utf8')) as Record<string, unknown>;
-	const keys = new Set(Object.keys(raw));
+	const keys = new Set(Object.keys(catalogOf(locale)));
 	keys.delete('$schema'); // structural, not a message
 	return keys;
 }
 
 const isAutonym = (k: string): boolean => k.startsWith('lang_name_');
+
+function placeholders(value: unknown): string[] {
+	if (typeof value !== 'string') return [];
+	return [...value.matchAll(/\{([^}]+)\}/g)]
+		.map((match) => match[1])
+		.sort((a, b) => a.localeCompare(b));
+}
 
 describe('message key parity', () => {
 	const enKeys = keysOf(baseLocale);
@@ -37,9 +63,24 @@ describe('message key parity', () => {
 		it(`${locale}.json has exactly the en key set (autonym exception)`, () => {
 			const expected = new Set([...sharedKeys, `lang_name_${locale}`]);
 			const actual = keysOf(locale);
-			expect([...actual].sort()).toEqual([...expected].sort());
+			expect([...actual].sort((a, b) => a.localeCompare(b))).toEqual(
+				[...expected].sort((a, b) => a.localeCompare(b)),
+			);
 		});
 	}
+
+	it('keeps placeholders identical for every shared key in every locale', () => {
+		const en = catalogOf(baseLocale);
+		for (const locale of ALL_LOCALES) {
+			const catalog = catalogOf(locale);
+			for (const key of sharedKeys) {
+				expect(catalog[key], `${locale} missing ${key}`).toEqual(expect.any(String));
+				expect(placeholders(catalog[key]), `${locale} placeholder mismatch for ${key}`).toEqual(
+					placeholders(en[key]),
+				);
+			}
+		}
+	});
 
 	it('en.json contains the manifest-facing keys (Chrome _locales source)', () => {
 		expect(enKeys.has('ext_name')).toBe(true);
@@ -49,7 +90,7 @@ describe('message key parity', () => {
 
 	it('manifest-facing strings stay within Chrome limits and avoid em dashes', () => {
 		for (const locale of ALL_LOCALES) {
-			const raw = JSON.parse(readFileSync(messagesDir(locale), 'utf8')) as Record<string, unknown>;
+			const raw = catalogOf(locale);
 			const name = raw.ext_name;
 			const description = raw.ext_description;
 			expect(typeof name).toBe('string');
@@ -73,7 +114,7 @@ describe('message key parity', () => {
 describe('autonym coverage', () => {
 	for (const locale of ALL_LOCALES) {
 		it(`${locale}.json has a non-empty lang_name_${locale}`, () => {
-			const raw = JSON.parse(readFileSync(messagesDir(locale), 'utf8')) as Record<string, unknown>;
+			const raw = catalogOf(locale);
 			const value = raw[`lang_name_${locale}`];
 			expect(typeof value).toBe('string');
 			expect((value as string).length).toBeGreaterThan(0);
@@ -162,4 +203,17 @@ describe('resolveUiLocale', () => {
 		expect(resolveUiLocale('')).toBe(baseLocale);
 		expect(resolveUiLocale('xx-YY')).toBe(baseLocale);
 	});
+});
+
+describe('Mouse→LStick message coverage', () => {
+	for (const locale of ALL_LOCALES) {
+		it(`${locale} ships non-empty Mouse→LStick keys`, () => {
+			const catalog = catalogOf(locale);
+			for (const key of MOUSE_LSTICK_KEYS) {
+				const value = catalog[key];
+				expect(typeof value, `${locale} missing ${key}`).toBe('string');
+				expect((value as string).trim().length, `${locale} empty ${key}`).toBeGreaterThan(0);
+			}
+		});
+	}
 });

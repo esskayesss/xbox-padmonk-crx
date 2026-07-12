@@ -1,0 +1,15 @@
+{
+	"version": 2,
+	"enabled": true,
+	"locale": "en",
+	"sensitivity": 50,
+	"smoothing": 20,
+	"aimMin": 10,
+	"aimCurve": 50,
+	"invertY": false,
+	"lockPointerOnClick": false,
+	"toggleCombo": { "code": "F8", "ctrl": false, "alt": false, "shift": false, "meta": false },
+	"helpCombo": { "code": "F1", "ctrl": false, "alt": false, "shift": false, "meta": false },
+	"toggleKey": "F10",
+	"bindings": { "KeyW": { "t": "a", "a": 1, "v": -1 } }
+}

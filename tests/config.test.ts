@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_CONFIG, normalizeConfig } from '../src/core/config';
+import { DEFAULT_CONFIG, isValidMouseLStickInput, normalizeConfig } from '../src/core/config';
 import type { Bindings } from '../src/core/types';
 
 // Legacy DEFAULT_CONFIG.bindings, transcribed from .local/legacy/inject.js.
@@ -44,6 +44,8 @@ describe('DEFAULT_CONFIG', () => {
 		expect(DEFAULT_CONFIG.aimCurve).toBe(0.75);
 		expect(DEFAULT_CONFIG.invertY).toBe(false);
 		expect(DEFAULT_CONFIG.lockPointerOnClick).toBe(true);
+		expect(DEFAULT_CONFIG.mouseLStickInput).toBeNull();
+		expect(DEFAULT_CONFIG.mouseLStickMode).toBe('hold');
 		expect(DEFAULT_CONFIG.toggleCombo).toEqual({
 			code: 'F8',
 			ctrl: false,
@@ -138,5 +140,38 @@ describe('normalizeConfig', () => {
 			shift: false,
 			meta: false,
 		});
+	});
+
+	it('defaults missing mouse→LStick fields to null + hold', () => {
+		const c = normalizeConfig({ sensitivity: 0.02 });
+		expect(c.mouseLStickInput).toBeNull();
+		expect(c.mouseLStickMode).toBe('hold');
+	});
+
+	it('keeps valid keyboard and mouse activation inputs', () => {
+		expect(normalizeConfig({ mouseLStickInput: 'KeyV' }).mouseLStickInput).toBe('KeyV');
+		expect(normalizeConfig({ mouseLStickInput: 'Mouse3' }).mouseLStickInput).toBe('Mouse3');
+		expect(normalizeConfig({ mouseLStickMode: 'toggle' }).mouseLStickMode).toBe('toggle');
+	});
+
+	it('rejects wheel and malformed activation inputs', () => {
+		expect(normalizeConfig({ mouseLStickInput: 'WheelUp' }).mouseLStickInput).toBeNull();
+		expect(normalizeConfig({ mouseLStickInput: 'Mouse9' }).mouseLStickInput).toBeNull();
+		expect(normalizeConfig({ mouseLStickInput: ' ' }).mouseLStickInput).toBeNull();
+		expect(normalizeConfig({ mouseLStickInput: 12 }).mouseLStickInput).toBeNull();
+		expect(normalizeConfig({ mouseLStickMode: 'weird' }).mouseLStickMode).toBe('hold');
+	});
+});
+
+describe('isValidMouseLStickInput', () => {
+	it('accepts keyboard codes and Mouse0..Mouse4 only', () => {
+		expect(isValidMouseLStickInput('KeyV')).toBe(true);
+		expect(isValidMouseLStickInput('Space')).toBe(true);
+		expect(isValidMouseLStickInput('Mouse0')).toBe(true);
+		expect(isValidMouseLStickInput('Mouse4')).toBe(true);
+		expect(isValidMouseLStickInput('WheelUp')).toBe(false);
+		expect(isValidMouseLStickInput('WheelDown')).toBe(false);
+		expect(isValidMouseLStickInput('Mouse5')).toBe(false);
+		expect(isValidMouseLStickInput('')).toBe(false);
 	});
 });

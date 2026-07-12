@@ -12,8 +12,8 @@ This repo is for players, tinkerers, and contributors who want xCloud controls t
 - Maps mouse movement to right stick aim through Pointer Lock.
 - Maps keyboard, mouse buttons, and wheel input to Xbox controls.
 - Runs entirely in browser page context through Gamepad API injection.
-- Keeps settings local with live updates to open xCloud and tester tabs.
-- Ships advanced remapping, sensitivity, smoothing, aim curve, invert-Y, profile import/export, and reset.
+- Keeps local storage as live authority, with best-effort Chrome Sync backup for profiles, globals, and global/game defaults. Backup uses crash-safe, quota-bounded chunks with a 24 KiB decoded-payload ceiling; larger configurations remain local-only. Failed publications clean only this writer's uncommitted generation. Complete `seenGames` product names, images, and history stay local and are excluded from Sync.
+- Ships named control profiles with per-game defaults, plus advanced remapping, sensitivity, smoothing, aim curve, invert-Y, profile/bundle import/export, and reset.
 
 ## Install from source
 
@@ -60,8 +60,8 @@ Tune these from the extension popup (or Advanced remapping). The UI shows player
 
 | Setting | Default | Range | What it does |
 | --- | --- | --- | --- |
-| **Look speed** | `100%` | `10–280%` | How much mouse movement maps to right-stick deflection. Higher = the stick reaches full throw (max in-game turn rate) with less hand motion. This is the main "how fast do I aim" dial. |
-| **Smoothing** | `25%` | `0–95%` | Response time-constant for aim. `0%` ≈ 25 ms (instant, snappiest, can feel twitchy on a cheap mouse); higher values lengthen it (`25%` ≈ 85 ms, up to ~250 ms) for buttery-smooth-but-laggier motion. It damps mouse polling jitter — it does **not** add a turn-speed cap. |
+| **Look speed** | `80%` | `10–280%` | How much mouse movement maps to right-stick deflection. Higher = the stick reaches full throw (max in-game turn rate) with less hand motion. This is the main "how fast do I aim" dial. |
+| **Smoothing** | `12%` | `0–95%` | Response time-constant for aim. `0%` ≈ 25 ms (instant, snappiest, can feel twitchy on a cheap mouse); higher values lengthen it (`25%` ≈ 85 ms, up to ~250 ms) for buttery-smooth-but-laggier motion. It damps mouse polling jitter — it does **not** add a turn-speed cap. |
 | **Deadzone lift** | `12%` | `0–50%` | Minimum non-zero stick output while the mouse is actively moving. Many games swallow tiny stick deflections inside a hidden deadzone, so slow mouse movement would do nothing. Raise it if slow aim feels dead; lower it if the crosshair creeps on its own. |
 | **Fine aim boost** | `+25%` | `-100–+75%` | Shape around small mouse movement. `0%` is linear; positive values boost micro aim for easier tracking; negative values soften the start for slower, steadier aim. |
 | **Invert Y** | `off` | on/off | Flips vertical aim (mouse up → look down). |
@@ -103,11 +103,21 @@ In-game, raise look sensitivity and disable aim deadzone when the game allows it
 
 Open the extension popup, then Advanced remapping, to change bindings or the toggle/show-binds combos. Multiple inputs per Xbox control are supported, and remapping warns when an input is already bound elsewhere.
 
+## Profiles and per-game defaults
+
+padmonk keeps your tuning in **named profiles** — each profile is a full loadout: its own bindings plus sensitivity, smoothing, aim curve, invert-Y, and lock-pointer settings. Create as many as you like (one per game, per genre, or per mood) and switch between them without re-tuning.
+
+- **Per-game defaults**: assign a default profile to a game and padmonk auto-loads it whenever navigation detection enters that game; that navigation may show a switch toast. Each frame/document resolves independently; explicit overlay choice survives same-document SPA navigation, then resets on full reload.
+- **In-overlay switching**: change the active profile straight from the in-game binds overlay, and use "save as default for this game" to pin the current profile to the game you're in.
+- **Mapping page**: Advanced Settings is two pages — Settings (binds + tuning, with staged saves) and Mapping, a game → profile table where you set or reset each game's default.
+- **Conflict-safe rebinding**: every control is rebindable, including the left stick (WASD). Reusing an input already bound in the same profile asks you to confirm, and a collision with a global toggle/show-binds shortcut is blocked outright.
+- **Import/export**: export a single profile or a full multi-profile bundle, and import bundles to move your whole setup between machines.
+
 ## Why browser-only
 
 padmonk patches `navigator.getGamepads()` in the page MAIN world at `document_start`. xCloud asks the browser for gamepads, the browser answers with the padmonk virtual Xbox pad, and input state comes from keyboard and mouse events.
 
-A second content script runs in the isolated world as an extension-side relay. The popup and options pages write config to `chrome.storage.local`; the relay forwards updates into the page through `postMessage` so active games adapt without reinstalling the extension or restarting the browser. The MAIN-world side has no `chrome.*` access — asset URLs and config arrive only through that bridge.
+A second content script runs in isolated world as extension-side relay. Popup, options, and relay send narrow commands to service worker; worker serializes mutation, validates payload, then writes `chrome.storage.local`. Relay forwards resolved updates into page through `postMessage`, so active games adapt without reinstall or restart. MAIN-world side has no `chrome.*` access — asset URLs and config arrive only through bridge.
 
 This keeps install surface small:
 
@@ -122,16 +132,18 @@ This keeps install surface small:
 padmonk is TypeScript end to end, built with Vite + [`@crxjs/vite-plugin`](https://crxjs.dev) (handles MV3 manifest, MAIN-world content-script bundling, and HMR). The UI is Svelte 5; styling is Tailwind v4 with a shared theme palette (no inline hex). The source is modular:
 
 - `src/core/` — pure, framework-free logic (gamepad state, mapper math, config, combos, labels) driven by a single control **registry** (`controller-actions.ts`) that is the source of truth for default bindings, the options page, the overlay, and the table above. Fully unit-tested.
-- `src/content/` — `bridge.ts` (isolated world: storage → `postMessage`, asset URLs) and `inject.ts` (MAIN world: thin coordinator) plus `input-capture.ts` (keyboard/mouse/wheel/pointer-lock wiring).
-- `src/ui/` — Svelte popup, options, and a shadow-DOM HUD + binds overlay so injected styles never leak into or collide with the host page.
+- `src/content/` — `bridge.ts` (isolated-world relay: worker commands/storage updates → `postMessage`, asset URLs) and `inject.ts` (MAIN-world coordinator) plus `input-capture.ts` (keyboard/mouse/wheel/pointer-lock wiring).
+- `src/background/` — MV3 worker owns serialized durable mutations; UI → worker commands → `chrome.storage.local` is sole live write path. `chrome.storage.sync` receives best-effort, crash-safe chunked backup data below a 24 KiB decoded-payload ceiling, excluding `seenGames`; oversized configurations remain local-only, and cleanup never touches unknown device generations.
+- `src/popup/` and `src/options/` — Svelte popup and Advanced Settings pages.
+- `src/ui/` — shadow-DOM HUD + binds overlay so injected styles never leak into or collide with the host page.
 
-64 Vitest unit tests cover the pure core, and GitHub Actions CI runs format-check → typecheck → test → build on every push.
+Vitest covers core and extension-boundary contracts. GitHub Actions runs format-check → typecheck → tests → build → transitive `dist/` verification → real unpacked Chromium smoke; `dist/` uploads before smoke for failure diagnostics.
 
 ## Project status
 
 Current build is hackable, playable, and intentionally small. Expect xCloud changes to occasionally break injection or input assumptions. If that happens, open an issue with browser, OS, game, tester result, console errors, and whether your toggle/show-binds combos respond.
 
-Recent quality-of-life work: corrected diagonal left-stick speed (radial clamp so diagonals are no longer ~41% faster than cardinals), a self-hosted bundled UI font (no CDN hotlink — see [`assets/fonts/README.md`](assets/fonts/README.md)), profile import/export to file, and remap conflict warnings.
+Recent quality-of-life work: named control profiles with per-game defaults (switchable from the overlay), conflict-safe rebinding of every control, legacy per-axis left-stick diagonals (each axis reaches full deflection, magnitude ~1.41), Bahnschrift with system fallbacks, and profile/bundle import/export to file.
 
 `pi-coding-agent` helped develop current application state and this repo refresh on behalf of esskayesss: icon rollout, README cleanup, keybind overlay investigation, the TypeScript/Svelte rebuild, and ongoing maintenance support. Specific shoutout to **gpt-5.5** for tireless grep, patient refactors, and enough controller slander to make aim assist file a complaint. Blame humans for taste; credit robots for stamina.
 
@@ -142,11 +154,11 @@ Good contributions:
 - Fix broken xCloud detection or injection timing.
 - Improve aim feel without adding native dependencies.
 - Make remapping clearer.
-- Keep privacy local-only.
+- Keep storage and Chrome Sync behavior documented honestly.
 - Keep install instructions honest.
 - Keep Xbox vibe loud but usable.
 
-Before sending changes, run `npm run typecheck`, `npm run test`, and `npm run build`, then test in a gamepad tester and on xCloud if possible.
+Before sending changes, run `npm run format:check`, `npm run typecheck`, `npm run test`, `npm run build`, and `npm run verify:dist`. Verifier walks manifest/HTML/CSS/JS local artifact graph and locale tokens. For real unpacked Chromium coverage, run `npm run setup:chromium` once, then `npm run smoke:extension` (Linux CI runs it under Xvfb). Smoke forces known optional Bahnschrift CDN failure and checks runtime fallback stack, so network does not decide result.
 
 ## Packaging
 
@@ -174,9 +186,9 @@ git tag -a v1.2.3 -m "Release v1.2.3"
 git push origin v1.2.3
 ```
 
-The GitHub release workflow derives `PADMONK_VERSION=1.2.3` from the tag, runs format/typecheck/tests/build, verifies `dist/manifest.json.version` matches the tag, rejects dirty release builds, zips the extension, and attaches `padmonk-1.2.3.zip` to a GitHub Release with generated notes.
+The GitHub release workflow derives `PADMONK_VERSION=1.2.3` from tag, runs format/typecheck/tests/build, verifies transitive `dist/` artifact graph, runs real unpacked Chromium smoke, then verifies manifest version, rejects dirty release builds, zips extension, and attaches `padmonk-1.2.3.zip` to GitHub Release. No package/publication step runs before Chromium smoke.
 
-Project page source lives at [`docs/index.html`](docs/index.html). It includes the local-only data statement store dashboards tend to ask for, without pretending a tiny open-source extension needs a corporate privacy microsite.
+Project page source lives at [`docs/index.html`](docs/index.html). It includes storage and privacy disclosure without pretending a tiny open-source extension needs a corporate privacy microsite.
 
 ## Limitations
 
@@ -185,10 +197,12 @@ Project page source lives at [`docs/index.html`](docs/index.html). It includes t
 - Native mouse-and-keyboard mode in xCloud bypasses controller emulation. Use controller input mode.
 - Some games have heavy deadzones or aim curves that need tuning.
 - Browser and xCloud updates can break behavior.
+- Native-controller suppression is document/runtime-local. Cross-frame runtime ownership remains deferred; do not treat it as per-tab consent.
+- Bahnschrift CDN font load is best-effort and CSP/network-dependent; local and system font fallbacks keep UI readable.
 
 ## Disclaimer
 
-padmonk is independent software. It is not affiliated with, endorsed by, or sponsored by Microsoft. Xbox is a trademark of Microsoft Corporation. padmonk does not collect or transmit user data; see the local-only statement on [`docs/index.html`](docs/index.html).
+padmonk is independent software. It is not affiliated with, endorsed by, or sponsored by Microsoft. Xbox is a trademark of Microsoft Corporation. padmonk has no developer-operated telemetry or server. Chrome may best-effort synchronize chunked backup settings through your signed-in Chrome profile. Sync backup has a 24 KiB decoded-payload ceiling to keep two generations below Chrome's total quota; larger configurations stay local-only. `seenGames` stays local. See [`docs/index.html`](docs/index.html).
 
 ## Controller diss, requested by esskayesss
 

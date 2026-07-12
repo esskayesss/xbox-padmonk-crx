@@ -1,0 +1,151 @@
+import { describe, expect, it } from 'vitest';
+import { normalizeProfilesState, type Globals } from '../src/core/profiles';
+import {
+	applyBindingDelta,
+	bindingDelta,
+	globalsPatch,
+	profilePatch,
+	rebaseGlobalsDraft,
+	rebaseProfileDraft,
+} from '../src/options/settings-drafts';
+import { settleDraftSave } from '../src/options/settings-save-coordinator';
+
+describe('settings draft patches', () => {
+	it('sends only fields changed from committed base, preserving concurrent fields', () => {
+		const base = normalizeProfilesState(undefined);
+		const draftGlobals = structuredClone(base.globals);
+		draftGlobals.enabled = !base.globals.enabled;
+		expect(globalsPatch(base.globals, draftGlobals)).toEqual({ enabled: draftGlobals.enabled });
+
+		const draftProfile = structuredClone(base.profiles[0]);
+		draftProfile.sensitivity = base.profiles[0].sensitivity + 0.001;
+		expect(profilePatch(base.profiles[0], draftProfile)).toEqual({
+			sensitivity: draftProfile.sensitivity,
+		});
+	});
+
+	it('rebases per-input binding changes and explicit deletion onto fresh authority', () => {
+		const state = normalizeProfilesState(undefined);
+		const oldBase = structuredClone(state.profiles[0]);
+		const inputId = Object.keys(oldBase.bindings)[0];
+		const externalId = 'KeyQ';
+		const draft = structuredClone(oldBase);
+		delete draft.bindings[inputId];
+		const fresh = structuredClone(oldBase);
+		fresh.bindings[externalId] = { t: 'b', i: 1 };
+
+		const delta = bindingDelta(oldBase.bindings, draft.bindings);
+		expect(delta[inputId]).toBeNull();
+		expect(applyBindingDelta(fresh.bindings, delta)).toMatchObject({
+			[externalId]: { t: 'b', i: 1 },
+		});
+		const rebased = rebaseProfileDraft(oldBase, draft, fresh);
+		expect(rebased.draft.bindings[inputId]).toBeUndefined();
+		expect(rebased.draft.bindings[externalId]).toEqual({ t: 'b', i: 1 });
+	});
+
+	it('rebases post-submit binding deletion without staging concurrent authority binding', () => {
+		const state = normalizeProfilesState(undefined);
+		const base = structuredClone(state.profiles[0]);
+		const submittedDraft = structuredClone(base);
+		submittedDraft.sensitivity += 0.001;
+		const draft = structuredClone(submittedDraft);
+		const bindingId = Object.keys(draft.bindings)[0];
+		delete draft.bindings[bindingId]; // local edit while submitted change is saving
+		const externalId = 'ExternalBinding';
+		const authority = structuredClone(submittedDraft);
+		authority.bindings[externalId] = { t: 'b', i: 1 }; // concurrent authority change
+
+		const settled = settleDraftSave(
+			{ base, draft, generation: 2, dirty: true },
+			submittedDraft,
+			1,
+			{ ok: true, authority },
+			rebaseProfileDraft,
+		);
+
+		expect(settled.dirty).toBe(true);
+		expect(settled.draft.bindings[externalId]).toEqual({ t: 'b', i: 1 });
+		expect(profilePatch(settled.base, settled.draft)).toEqual({});
+		expect(bindingDelta(settled.base.bindings, settled.draft.bindings)).toEqual({
+			[bindingId]: null,
+		});
+	});
+
+	it('rebases dirty sensitivity onto external smoothing without overwriting it', () => {
+		const state = normalizeProfilesState(undefined);
+		const oldBase = structuredClone(state.profiles[0]);
+		const draft = structuredClone(oldBase);
+		draft.sensitivity += 0.001;
+		const fresh = structuredClone(oldBase);
+		fresh.smoothing = 0.3;
+
+		const rebased = rebaseProfileDraft(oldBase, draft, fresh);
+		expect(rebased.base.smoothing).toBe(0.3);
+		expect(rebased.draft).toMatchObject({ sensitivity: draft.sensitivity, smoothing: 0.3 });
+		expect(rebased.dirty).toBe(true);
+	});
+
+	it('rebases post-submit global edit onto unrelated authority change', () => {
+		const state = normalizeProfilesState(undefined);
+		const base = structuredClone(state.globals);
+		const draft: Globals = {
+			...base,
+			enabled: !base.enabled, // submitted change
+			locale: base.locale === 'en' ? 'hi' : 'en', // local edit while saving
+		};
+		const authority: Globals = {
+			...base,
+			enabled: draft.enabled,
+			helpCombo: { code: 'KeyZ', ctrl: true, alt: false, shift: false, meta: false },
+		};
+
+		const submittedDraft = {
+			...base,
+			enabled: draft.enabled,
+		};
+		const settled = settleDraftSave(
+			{ base, draft, generation: 2, dirty: true },
+			submittedDraft,
+			1,
+			{ ok: true, authority },
+			rebaseGlobalsDraft,
+		);
+
+		expect(settled.dirty).toBe(true);
+		expect(settled.draft).toMatchObject({ locale: draft.locale, helpCombo: authority.helpCombo });
+		expect(globalsPatch(settled.base, settled.draft)).toEqual({ locale: draft.locale });
+	});
+
+	it('rebases post-submit binding undos without staging unrelated authority bindings', () => {
+		const state = normalizeProfilesState(undefined);
+		const base = structuredClone(state.profiles[0]);
+		const deletedId = Object.keys(base.bindings)[0];
+		const addedId = 'AddedBinding';
+		const submittedDraft = structuredClone(base);
+		submittedDraft.bindings[addedId] = { t: 'b', i: 2 };
+		delete submittedDraft.bindings[deletedId];
+		const draft = structuredClone(base); // user undoes both edits while save is pending
+		const externalId = 'ExternalBinding';
+		const authority = structuredClone(submittedDraft);
+		authority.bindings[externalId] = { t: 'b', i: 1 };
+
+		const settled = settleDraftSave(
+			{ base, draft, generation: 2, dirty: true },
+			submittedDraft,
+			1,
+			{ ok: true, authority },
+			rebaseProfileDraft,
+		);
+
+		expect(settled.base.bindings[externalId]).toEqual({ t: 'b', i: 1 });
+		expect(settled.draft.bindings).toEqual({
+			...base.bindings,
+			[externalId]: { t: 'b', i: 1 },
+		});
+		expect(bindingDelta(settled.base.bindings, settled.draft.bindings)).toEqual({
+			[addedId]: null,
+			[deletedId]: base.bindings[deletedId],
+		});
+	});
+});

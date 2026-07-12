@@ -28,10 +28,35 @@ export function isNavSentinel(state: unknown): boolean {
 	);
 }
 
+/** Mouse back/forward buttons that the browser treats as history navigation. */
+export const NAV_BUTTON_IDS = ['Mouse3', 'Mouse4'] as const;
+export type NavButtonId = (typeof NAV_BUTTON_IDS)[number];
+
+/**
+ * True when a nav mouse button is a controller bind OR mouse→LStick activation.
+ * Activation-only Mouse3/4 still need the history sentinel so Hold/Toggle can
+ * fire without browser back/forward (raw mousedown is unreliable for these).
+ */
+export function isNavMouseInputActive(
+	id: NavButtonId,
+	bindings: Record<string, unknown>,
+	activationInput: string | null | undefined,
+): boolean {
+	return Boolean(bindings[id]) || activationInput === id;
+}
+
+/** True when any Mouse3/Mouse4 is controller-bound or activation. */
+export function hasNavMouseInput(
+	bindings: Record<string, unknown>,
+	activationInput: string | null | undefined,
+): boolean {
+	return NAV_BUTTON_IDS.some((id) => isNavMouseInputActive(id, bindings, activationInput));
+}
+
 /**
  * Pure arming predicate (unit-testable). Arm only while the pad is live, a nav
- * button is bound, and the pointer is locked (active gameplay) — outside that
- * window the page must navigate normally.
+ * button is bound (controller and/or activation), and the pointer is locked
+ * (active gameplay) — outside that window the page must navigate normally.
  */
 export function shouldArmNavGuard(input: {
 	enabled: boolean;

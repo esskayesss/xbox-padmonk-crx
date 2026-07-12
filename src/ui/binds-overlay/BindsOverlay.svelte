@@ -19,10 +19,10 @@
 	// aspect-ratio, and absolute positioning use inline var(--color-pad-*)/rgba
 	// matched to the legacy CSS — no raw hex.
 	import { prettyInput } from '../../core/labels';
-	import { comboLabel } from '../../core/combos';
 	import { actionEq, allBindsConfigured } from '../../core/controller-actions';
 	import { m, t } from '../../core/i18n';
-	import type { Action, Bindings, Combo } from '../../core/types';
+	import ProfileSelect from './ProfileSelect.svelte';
+	import type { Action, Bindings } from '../../core/types';
 	import type { Locale, MessageKey } from '../../core/i18n';
 
 	interface Props {
@@ -33,10 +33,19 @@
 		controllerUrl: string;
 		iconUrl: string;
 		enabled: boolean;
-		toggleCombo: Combo;
-		helpCombo: Combo;
+		nativeSuppressed: boolean;
+		onEnableAnyway: () => void;
 		onClose: () => void;
 		onConfigure: () => void;
+		// --- Bind Profiles (header dropselect + save-as-default) -----------------
+		profiles: { id: string; name: string }[];
+		activeProfileId: string;
+		gameName: string | null;
+		gameImageUrl: string;
+		contextDefaultProfileId: string;
+		contextScope: 'game' | 'global';
+		onSelectProfile: (id: string) => void;
+		onSaveAsDefault: () => void;
 	}
 	let {
 		open,
@@ -46,10 +55,18 @@
 		controllerUrl,
 		iconUrl,
 		enabled,
-		toggleCombo,
-		helpCombo,
+		nativeSuppressed,
+		onEnableAnyway,
 		onClose,
 		onConfigure,
+		profiles,
+		activeProfileId,
+		gameName,
+		gameImageUrl,
+		contextDefaultProfileId,
+		contextScope,
+		onSelectProfile,
+		onSaveAsDefault,
 	}: Props = $props();
 
 	/** A rail/system row: either a bound action or a static INFO value. */
@@ -113,6 +130,15 @@
 
 	// Warn when one or more controller actions have no input bound.
 	const bindsComplete = $derived(allBindsConfigured(bindings));
+
+	// Save-as-default only surfaces when the active profile differs from the
+	// context's current default (game default off a game → global default).
+	const showSaveDefault = $derived(activeProfileId !== contextDefaultProfileId);
+	const saveDefaultLabel = $derived(
+		gameName != null
+			? m.overlay_save_default_game({ game: gameName }, { locale })
+			: m.overlay_save_default_global({}, { locale }),
+	);
 </script>
 
 {#snippet bindEditor(row: Row, compact = false)}
@@ -206,36 +232,107 @@
 							class:text-pad-accent={enabled}
 							class:text-pad-muted={!enabled}
 						>
-							{enabled ? m.overlay_online({}, { locale }) : m.overlay_disabled({}, { locale })}
+							{nativeSuppressed
+								? m.overlay_paused_native({}, { locale })
+								: enabled
+									? m.overlay_online({}, { locale })
+									: m.overlay_disabled({}, { locale })}
 						</div>
 					</div>
 				</div>
 
-				<div class="flex items-stretch gap-2.5 max-binds:flex-1">
-					<div class="grid min-w-64 grid-cols-2 gap-2.5 max-binds:min-w-0 max-binds:flex-1">
-						<div class="pad-surface rounded-sm border px-3 py-2">
-							<span class="text-pad-muted block text-xs uppercase"
-								>{m.overlay_toggle({}, { locale })}</span
+				<div class="flex items-center gap-2.5 max-binds:flex-1 max-binds:flex-wrap">
+					{#if nativeSuppressed}
+						<button
+							type="button"
+							class="bg-pad-accent text-pad-bg hover:bg-pad-key cursor-pointer rounded-sm px-3 py-2 text-sm font-semibold"
+							onpointerdown={stop}
+							onmousedown={stop}
+							onclick={(e) => {
+								e.stopPropagation();
+								if (e.isTrusted) onEnableAnyway();
+							}}
+						>
+							{m.overlay_enable_anyway({}, { locale })}
+						</button>
+					{/if}
+					<ProfileSelect {profiles} {activeProfileId} {locale} onSelect={onSelectProfile} />
+					{#if showSaveDefault}
+						<button
+							type="button"
+							class="pad-surface text-pad-text hover:bg-pad-key/10 grid size-9 shrink-0 cursor-pointer place-items-center rounded-sm border"
+							aria-label={saveDefaultLabel}
+							title={saveDefaultLabel}
+							onpointerdown={stop}
+							onmousedown={stop}
+							onclick={(e) => {
+								e.stopPropagation();
+								onSaveAsDefault();
+							}}
+						>
+							<!-- Floppy-disk "save" glyph (clearer than a star = bookmark). -->
+							<svg
+								class="text-pad-accent size-4.5"
+								viewBox="0 0 24 24"
+								fill="none"
+								stroke="currentColor"
+								stroke-width="2"
+								stroke-linecap="round"
+								stroke-linejoin="round"
+								aria-hidden="true"
 							>
-							<span class="text-pad-text block text-sm">{comboLabel(toggleCombo, locale)}</span>
-						</div>
-						<div class="pad-surface rounded-sm border px-3 py-2">
-							<span class="text-pad-muted block text-xs uppercase"
-								>{m.overlay_close({}, { locale })}</span
-							>
-							<span class="text-pad-text block text-sm"
-								>{m.overlay_close_value({ combo: comboLabel(helpCombo, locale) }, { locale })}</span
-							>
-						</div>
-					</div>
+								<path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2Z" />
+								<path d="M17 21v-8H7v8M7 3v5h8" />
+							</svg>
+						</button>
+					{/if}
 					<button
 						type="button"
-						class="bg-pad-white text-pad-ink hover:bg-pad-key flex cursor-pointer flex-col items-start rounded-sm px-3 py-2"
+						class="bg-pad-white text-pad-ink hover:bg-pad-key flex cursor-pointer items-center gap-1.5 rounded-sm px-3 py-2"
 						onclick={onConfigure}
 					>
 						<span class="text-sm">{m.overlay_configure({}, { locale })}</span>
-						<span class="mt-1 text-lg leading-none" aria-hidden="true">↗</span>
+						<span class="text-base leading-none" aria-hidden="true">↗</span>
 					</button>
+					<button
+						type="button"
+						class="pad-surface text-pad-text hover:bg-pad-key/10 grid size-9 shrink-0 cursor-pointer place-items-center rounded-sm border text-xl leading-none"
+						aria-label={m.overlay_close({}, { locale })}
+						title={m.overlay_close({}, { locale })}
+						onpointerdown={stop}
+						onmousedown={stop}
+						onclick={(e) => {
+							e.stopPropagation();
+							onClose();
+						}}
+					>
+						<span aria-hidden="true">×</span>
+					</button>
+				</div>
+			</div>
+
+			<!-- Context strip: which default is in effect + (best-effort) game poster. -->
+			<div
+				class="bg-pad-bg-2/60 border-pad-chip mb-4 flex items-center gap-3 rounded-sm border px-3 py-2"
+			>
+				{#if gameImageUrl}
+					<img
+						src={gameImageUrl}
+						alt={gameName ?? ''}
+						class="border-pad-chip h-12 w-9 shrink-0 rounded-xs border object-cover"
+						loading="lazy"
+					/>
+				{/if}
+				<div class="min-w-0">
+					{#if gameName}
+						<div class="text-pad-text truncate text-sm font-semibold">{gameName}</div>
+					{/if}
+					<div class="text-pad-muted flex items-center gap-1.5 text-xs tracking-wide uppercase">
+						<span class="text-pad-accent" aria-hidden="true">●</span>
+						{contextScope === 'game'
+							? m.overlay_scope_game({}, { locale })
+							: m.overlay_scope_global({}, { locale })}
+					</div>
 				</div>
 			</div>
 

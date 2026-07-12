@@ -1,6 +1,6 @@
 // Pure factory for the navigator.getGamepads override + connect/disconnect event
-// builders. No global patching here — the content-world coordinator assigns
-// `navigator.getGamepads = createGetGamepadsOverride(...)` in a later phase.
+// builders. No global patching here — content runtime owns reservations and
+// lifecycle transitions.
 
 import { snapshot } from './gamepad-state';
 import type { GamepadState } from './types';
@@ -9,45 +9,43 @@ import type { GamepadState } from './types';
 export type NativeGetGamepads = (() => (Gamepad | null)[]) | null;
 
 export interface GetGamepadsOverrideOptions {
-	/** The captured native getGamepads (already bound), or null. */
+	/** Captured native getGamepads (already bound), or null. */
 	native: NativeGetGamepads;
-	/** The live virtual-pad state to snapshot. */
+	/** Live virtual-pad state to snapshot. Disabled runtime is always disconnected. */
 	state: GamepadState;
-	/** Whether the virtual pad is currently enabled. */
-	isEnabled: () => boolean;
+}
+
+/** Find first unused native slot without changing runtime state. */
+export function findFreeGamepadIndex(native: readonly (Gamepad | null)[]): number {
+	const slot = native.findIndex((gamepad) => gamepad === null);
+	return slot === -1 ? native.length : slot;
 }
 
 /**
- * Build a function matching `navigator.getGamepads`. When disabled or the pad is
- * not connected, it passes the real controller list through untouched. Otherwise
- * it clones the real list and places our snapshot in the FIRST null slot (so a
- * real controller at index 0 is never clobbered), appending if no slot is free,
- * and reports that slot as the pad's index. Mirrors legacy getGamepadsOverride.
+ * Build a function matching `navigator.getGamepads`. Getter consumes only an
+ * existing reservation. It never reserves, reconnects, or emits events: those
+ * transitions belong to content runtime so page polls cannot synchronously
+ * create lifecycle events.
  */
 export function createGetGamepadsOverride(
 	opts: GetGamepadsOverrideOptions,
 ): () => (Gamepad | null)[] {
-	const { native, state, isEnabled } = opts;
+	const { native, state } = opts;
 	return function getGamepadsOverride(): (Gamepad | null)[] {
 		const real = native ? Array.from(native()) : [];
-		if (!isEnabled() || !state.connected) {
-			// pass through real controllers untouched
-			return real;
-		}
-		const out = real.slice();
-		let slot = out.findIndex((g) => g == null);
-		if (slot === -1) slot = out.length;
-		out[slot] = snapshot(state, slot);
+		if (!state.connected || state.virtualIndex === null) return real;
+
+		const index = state.virtualIndex;
+		if (real[index] !== null && real[index] !== undefined) return real;
+		const out = [...real];
+		out[index] = snapshot(state, index);
 		return out;
 	};
 }
 
 /**
- * Build a gamepad lifecycle event. Prefers the standard `GamepadEvent`
- * constructor; falls back to a plain `Event` with the gamepad attached (mirrors
- * legacy fireConnect/fireDisconnect, which guarded against engines lacking the
- * GamepadEvent constructor). Pure aside from reading the DOM globals — the
- * coordinator dispatches the returned event.
+ * Build a gamepad lifecycle event. Prefers standard `GamepadEvent`; falls back
+ * to plain Event with gamepad attached for engines lacking constructor.
  */
 export function makeGamepadEvent(
 	type: 'gamepadconnected' | 'gamepaddisconnected',
@@ -62,12 +60,12 @@ export function makeGamepadEvent(
 	}
 }
 
-/** Convenience: gamepadconnected event for the given snapshot. */
+/** Convenience: gamepadconnected event for given snapshot. */
 export function makeGamepadConnectedEvent(gamepad: Gamepad): Event {
 	return makeGamepadEvent('gamepadconnected', gamepad);
 }
 
-/** Convenience: gamepaddisconnected event for the given snapshot. */
+/** Convenience: gamepaddisconnected event for given snapshot. */
 export function makeGamepadDisconnectedEvent(gamepad: Gamepad): Event {
 	return makeGamepadEvent('gamepaddisconnected', gamepad);
 }

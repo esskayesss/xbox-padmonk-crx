@@ -1,0 +1,147 @@
+<script lang="ts">
+	import { m } from '../core/i18n';
+	import type { Locale } from '../core/i18n';
+	interface Props {
+		locale: Locale;
+		ready: boolean;
+		locked: boolean;
+		profileExport: () => unknown;
+		bundleExport: () => unknown;
+		onApplyProfileText: (text: string) => void;
+		onProfileFile: (file: File) => void;
+		onBundleFile: (file: File) => void;
+	}
+
+	let {
+		locale,
+		ready,
+		locked,
+		profileExport,
+		bundleExport,
+		onApplyProfileText,
+		onProfileFile,
+		onBundleFile,
+	}: Props = $props();
+
+	let jsonText = $state('');
+	let profileFileInput = $state<HTMLInputElement | null>(null);
+	let bundleFileInput = $state<HTMLInputElement | null>(null);
+
+	function downloadJson(filename: string, data: unknown): void {
+		const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+		const url = URL.createObjectURL(blob);
+		const anchor = document.createElement('a');
+		anchor.href = url;
+		anchor.download = filename;
+		anchor.click();
+		URL.revokeObjectURL(url);
+	}
+
+	function exportToBox(): void {
+		if (!ready) return;
+		jsonText = JSON.stringify(profileExport(), null, 2);
+	}
+
+	function importFromBox(): void {
+		if (locked) return;
+		onApplyProfileText(jsonText);
+	}
+
+	function selectedFile(event: Event): File | null {
+		const input = event.currentTarget as HTMLInputElement;
+		const file = input.files?.[0] ?? null;
+		input.value = '';
+		return file;
+	}
+
+	function onProfileUpload(event: Event): void {
+		if (locked) return;
+		const file = selectedFile(event);
+		if (file) onProfileFile(file);
+	}
+
+	function onBundleUpload(event: Event): void {
+		if (locked) return;
+		const file = selectedFile(event);
+		if (file) onBundleFile(file);
+	}
+</script>
+
+<details class="mt-5">
+	<summary class="text-pad-muted cursor-pointer">{m.opt_importexport({}, { locale })}</summary>
+	<textarea
+		class="bg-pad-bg-3 text-pad-text/80 border-pad-border mt-2 h-36 w-full rounded-md border p-2.5 font-mono text-xs leading-relaxed"
+		aria-label={m.opt_importexport_textarea_aria({}, { locale })}
+		spellcheck="false"
+		disabled={locked}
+		bind:value={jsonText}
+	></textarea>
+	<div class="mt-3 flex flex-wrap gap-2.5">
+		<button
+			type="button"
+			class="bg-pad-chip text-pad-text border-pad-border cursor-pointer rounded-md border px-3.5 py-2 text-sm hover:brightness-125"
+			disabled={!ready}
+			onclick={exportToBox}
+		>
+			{m.opt_copy_to_box({}, { locale })}
+		</button>
+		<button
+			type="button"
+			class="bg-pad-chip text-pad-text border-pad-border cursor-pointer rounded-md border px-3.5 py-2 text-sm hover:brightness-125"
+			disabled={locked}
+			onclick={importFromBox}
+		>
+			{m.opt_apply_from_box({}, { locale })}
+		</button>
+		<!-- Export stays read-only during import: parent defers authority adoption, so this
+			reads stable pre-import snapshot while all mutating controls remain locked. -->
+		<button
+			type="button"
+			class="bg-pad-chip text-pad-text border-pad-border cursor-pointer rounded-md border px-3.5 py-2 text-sm hover:brightness-125"
+			disabled={!ready}
+			onclick={() => ready && downloadJson('padmonk-profile.json', profileExport())}
+		>
+			{m.opt_download({}, { locale })}
+		</button>
+		<button
+			type="button"
+			class="bg-pad-chip text-pad-text border-pad-border cursor-pointer rounded-md border px-3.5 py-2 text-sm hover:brightness-125"
+			disabled={locked}
+			onclick={() => profileFileInput?.click()}
+		>
+			{m.opt_upload({}, { locale })}
+		</button>
+		<input
+			bind:this={profileFileInput}
+			type="file"
+			accept="application/json,.json"
+			disabled={locked}
+			class="hidden"
+			onchange={onProfileUpload}
+		/>
+		<button
+			type="button"
+			class="bg-pad-chip text-pad-text border-pad-border cursor-pointer rounded-md border px-3.5 py-2 text-sm hover:brightness-125"
+			disabled={!ready}
+			onclick={() => ready && downloadJson('padmonk-profiles.json', bundleExport())}
+		>
+			{m.opt_export_all({}, { locale })}
+		</button>
+		<button
+			type="button"
+			class="bg-pad-chip text-pad-text border-pad-border cursor-pointer rounded-md border px-3.5 py-2 text-sm hover:brightness-125"
+			disabled={locked}
+			onclick={() => bundleFileInput?.click()}
+		>
+			{m.opt_import_all({}, { locale })}
+		</button>
+		<input
+			bind:this={bundleFileInput}
+			type="file"
+			accept="application/json,.json"
+			disabled={locked}
+			class="hidden"
+			onchange={onBundleUpload}
+		/>
+	</div>
+</details>

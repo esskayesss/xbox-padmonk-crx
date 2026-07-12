@@ -5,7 +5,7 @@
 		<meta name="viewport" content="width=device-width, initial-scale=1" />
 		<meta
 			name="description"
-			content="padmonk maps mouse and keyboard input to a virtual Xbox controller for Xbox Cloud Gaming. Free, open source, local-only."
+			content="padmonk maps mouse and keyboard input to a virtual Xbox controller for Xbox Cloud Gaming. Free, open source, local-first with optional Chrome-profile Sync backup."
 		/>
 		<link rel="icon" href="./favicon.ico" sizes="any" />
 		<link rel="apple-touch-icon" href="./assets/icon-128.png" />
@@ -50,25 +50,25 @@
 			<section
 				class="mx-auto grid max-w-7xl gap-8 px-5 pt-8 pb-8 sm:px-8 lg:grid-cols-[1fr_.86fr] lg:items-center lg:pt-12 lg:pb-14"
 			>
-				<div class="h-full space-between flex flex-col py-4">
-          <div class="flex flex-col">
-            <a
-              class="mb-6 flex w-fit items-center gap-3"
-              href="https://redirects.esskayesss.dev/padmonk-repo"
-            >
-              <img src="./assets/icon-128.png" alt="padmonk" class="size-8 rounded-sm" />
-              <span class="text-pad-accent text-2xl font-black uppercase">padmonk</span>
-            </a>
-            <h1
-              class="text-pad-text max-w-4xl text-4xl leading-none font-black tracking-tight sm:text-6xl lg:text-5xl"
-            >
-              Mouse and keyboard for Xbox Cloud Gaming.
-            </h1>
-            <p class="text-pad-text/76 mt-5 max-w-2xl text-lg leading-8">
-              padmonk gives xCloud a virtual Xbox controller: WASD becomes left stick, mouse movement
-              becomes right stick, and remapping stays available in-game.
-            </p>
-          </div>
+				<div class="space-between flex h-full flex-col py-4">
+					<div class="flex flex-col">
+						<a
+							class="mb-6 flex w-fit items-center gap-3"
+							href="https://redirects.esskayesss.dev/padmonk-repo"
+						>
+							<img src="./assets/icon-128.png" alt="padmonk" class="size-8 rounded-sm" />
+							<span class="text-pad-accent text-2xl font-black uppercase">padmonk</span>
+						</a>
+						<h1
+							class="text-pad-text max-w-4xl text-4xl leading-none font-black tracking-tight sm:text-6xl lg:text-5xl"
+						>
+							Mouse and keyboard for Xbox Cloud Gaming.
+						</h1>
+						<p class="text-pad-text/76 mt-5 max-w-2xl text-lg leading-8">
+							padmonk gives xCloud a virtual Xbox controller: WASD becomes left stick, mouse
+							movement becomes right stick, and remapping stays available in-game.
+						</p>
+					</div>
 					<div class="mt-auto flex flex-wrap items-center gap-3">
 						<a
 							class="cta"
@@ -226,10 +226,13 @@
 				<div class="border-pad-accent/25 bg-pad-chip/55 shadow-tile rounded-md border p-5">
 					<h2 class="section-title">Data statement</h2>
 					<p class="text-pad-text/75 mt-3 max-w-4xl text-base leading-7">
-						padmonk is free and open source. It stores your config locally in browser storage so
-						tabs can update live. It has no account system, analytics, telemetry, remote code
-						loading, or extension-operated server. Source is available for audit; inspect it, build
-						it, load it.
+						padmonk is free and open source. Local browser storage is live authority so tabs can
+						update immediately. Chrome may best-effort back up profiles, globals, and defaults
+						through your signed-in Chrome profile in crash-safe chunks. Sync backup has a 24 KiB
+						decoded-payload ceiling so two generations fit Chrome's total quota; larger
+						configurations remain local-only. Complete seen-game names, images, and history remain
+						local. No account system, analytics, telemetry, remote code loading, or
+						extension-operated server. Source is available for audit; inspect it, build it, load it.
 					</p>
 				</div>
 			</section>

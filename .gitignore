@@ -5,6 +5,7 @@ dist/
 *.zip
 .vscode/
 .idea/
+.rpiv
 
 # local scratch: junk, screenshots, legacy reference (retired runtime)
 .local/

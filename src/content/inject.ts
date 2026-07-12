@@ -13,26 +13,38 @@ import {
 	makeGamepadConnectedEvent,
 	makeGamepadDisconnectedEvent,
 	createGetGamepadsOverride,
+	findFreeGamepadIndex,
 } from '../core/gamepad-api';
-import {
-	clearInputs,
-	resetGamepadState,
-	snapshot,
-	createGamepadState,
-} from '../core/gamepad-state';
-import { step } from '../core/mapper';
+import { clearInputs, clearMouseAim, snapshot, createGamepadState } from '../core/gamepad-state';
+import { isMouseLStickActive, step } from '../core/mapper';
 import { allBindsConfigured } from '../core/controller-actions';
 import type { Config } from '../core/types';
 import {
 	mountHud,
 	mountOverlay,
+	mountToast,
 	isPadm0nkUiEvent,
 	type HudProps,
 	type OverlayProps,
+	type ToastProps,
 	type MountHandle,
 } from '../ui/shadow';
 import { installInputCapture, type CaptureController } from './input-capture';
-import { installNavGuard, shouldArmNavGuard } from './nav-guard';
+import {
+	createRuntimeTransitionController,
+	type RuntimeTransitionController,
+} from './runtime-transition';
+import {
+	hasNavMouseInput,
+	installNavGuard,
+	isNavMouseInputActive,
+	shouldArmNavGuard,
+} from './nav-guard';
+import { createGamepadEventCoordinator } from './gamepad-event-coordinator';
+import {
+	createNativeRuntimeCoordinator,
+	type NativeRuntimeCoordinator,
+} from './native-runtime-coordinator';
 import { isActiveGamePath } from './page-match';
 
 declare global {
@@ -50,21 +62,259 @@ if (!window.__padmonkInstalled) {
 function main(): void {
 	// 2. State + config (defaults until the bridge posts) + asset URLs.
 	const state = createGamepadState();
-	let config: Config = normalizeConfig(undefined);
+	const initialDurableConfig = normalizeConfig(undefined);
+	// Every runtime-facing consumer reads effective config. Durable intent stays
+	// in nativeRuntime so native-pad suppression never writes globals.enabled.
+	let config: Config = { ...initialDurableConfig };
 	let iconUrl = '';
 	let bindIconBase = '';
 	let controllerUrl = '';
-	let fontUrl = '';
 	let overlayOpen = false;
+
+	// Overlay profile context. Defaults keep off-game documents valid.
+	let profiles: { id: string; name: string }[] = [];
+	let activeProfileId = '';
+	let gameName: string | null = null;
+	let gameImageUrl = '';
+	let contextDefaultProfileId = '';
+	let contextScope: 'game' | 'global' = 'global';
+
+	// Auto-load toast state. `id` bumps on every new toast so re-showing the same
+	// profile/game retriggers the Toast component's dismiss timer.
+	let toast: { id: number; profileName: string; gameName: string } | null = null;
+	let toastSeq = 0;
 
 	// 3. Patch the Gamepad API. Capture native first, then install the override
 	//    (also as webkitGetGamepads for engines that reference it). Legacy parity.
 	const nativeGetGamepads = navigator.getGamepads?.bind(navigator) ?? null;
-	const override = createGetGamepadsOverride({
-		native: nativeGetGamepads,
-		state,
-		isEnabled: () => config.enabled,
+	// Assigned before page can observe input/lifecycle events. No mutable ref box:
+	// runtime owns reservations and transitions directly.
+	let runtime: RuntimeTransitionController;
+	let nativeRuntime: NativeRuntimeCoordinator;
+	const override = createGetGamepadsOverride({ native: nativeGetGamepads, state });
+	// 4. Per-frame mapper tick. Step every frame so right-stick smoothing decays
+	//    to center even with no input (legacy ran the tick continuously).
+	function loop(): void {
+		// Poll captured native state too: browsers may miss lifecycle events while a
+		// document is backgrounded, but the next runtime frame still reconciles.
+		gamepadEvents.reconcileNativeGamepads(nativeGetGamepads ? nativeGetGamepads() : []);
+		step(config, state, performance.now());
+		// Getter stays observational. Runtime owns collision sampling + relocation.
+		runtime.monitorNativeGamepads();
+		requestAnimationFrame(loop);
+	}
+
+	// 5. Shadow UI (HUD dock + binds overlay). Font contract is self-contained in
+	//    shadow.ts, so bridge payloads update only reactive UI state.
+	let hud: MountHandle<HudProps> | null = null;
+	let overlay: MountHandle<OverlayProps> | null = null;
+	let toastUi: MountHandle<ToastProps> | null = null;
+
+	// Active game session: legacy xbox.com uses /<locale>/play/launch/...;
+	// the new play.xbox.com experience uses /stream/<product-id>/<slug>.
+	// Used to fade the HUD only during play, not on dashboards or test sites.
+	const isInGame = (): boolean => isActiveGamePath(location.pathname);
+
+	const hudProps = (): HudProps => ({
+		iconUrl,
+		locale: config.locale,
+		toggleCombo: config.toggleCombo,
+		helpCombo: config.helpCombo,
+		enabled: config.enabled,
+		nativeSuppressed: nativeRuntime.status().autoSuppressed,
+		inGame: isInGame(),
+		bindsComplete: allBindsConfigured(config.bindings),
+		mouseLStickConfigured: Boolean(config.mouseLStickInput),
+		mouseLStickActive: isMouseLStickActive(config, state),
+		mouseLStickIconUrl: bindIconBase ? `${bindIconBase}left-stick.svg` : '',
 	});
+	const overlayProps = (): OverlayProps => ({
+		open: overlayOpen,
+		locale: config.locale,
+		bindings: config.bindings,
+		bindIconBase,
+		controllerUrl,
+		iconUrl,
+		enabled: config.enabled,
+		nativeSuppressed: nativeRuntime.status().autoSuppressed,
+		onEnableAnyway: enableAnyway,
+		onClose: closeOverlay,
+		onConfigure: openOptions,
+		profiles,
+		activeProfileId,
+		gameName,
+		gameImageUrl,
+		contextDefaultProfileId,
+		contextScope,
+		onSelectProfile,
+		onSaveAsDefault,
+	});
+
+	const toastProps = (): ToastProps => ({
+		toast,
+		locale: config.locale,
+	});
+
+	function mountUi(): void {
+		hud = mountHud(hudProps());
+		overlay = mountOverlay(overlayProps());
+		toastUi = mountToast(toastProps());
+	}
+	function refreshUi(): void {
+		if (!hud || !overlay || !toastUi) return;
+		hud.update(hudProps());
+		overlay.update(overlayProps());
+		toastUi.update(toastProps());
+	}
+
+	// Fade the HUD only on an active game session. Xbox routes client-side, so poll
+	// the URL and refresh when we enter/leave /play/launch/... or /stream/...
+	// (a full reload isn't guaranteed). 1s latency is plenty for a passive opacity change.
+	let lastHref = location.href;
+	setInterval(() => {
+		if (location.href === lastHref) return;
+		lastHref = location.href;
+		refreshUi();
+	}, 1000);
+
+	// 6. Lifecycle helpers. Runtime transition controller owns every config origin
+	// and input edge, keeping snapshots/events/config transitions coherent.
+	function resetMouseLStickLatch(): void {
+		state.mouseLStickToggleOn = false;
+		state.mouseLStickHoldDown = false;
+	}
+
+	function applyActivation(id: string, down: boolean): boolean {
+		if (!config.mouseLStickInput || id !== config.mouseLStickInput) return false;
+		if (config.mouseLStickMode === 'hold') {
+			state.mouseLStickHoldDown = down;
+		} else if (down) {
+			// Toggle flips only on fresh non-repeat downs (capture already filters repeat).
+			state.mouseLStickToggleOn = !state.mouseLStickToggleOn;
+		}
+		refreshUi();
+		return true;
+	}
+
+	let lastRawNavDownAt = -Infinity;
+	function apply(id: string, down: boolean, source: 'raw' | 'nav-fallback' = 'raw'): void {
+		const activated = applyActivation(id, down);
+		const controllerBound = Boolean(config.bindings[id]);
+		runtime.applyInput(id, down);
+		if (activated && down && !controllerBound) runtime.applyActivationInput();
+		if (source === 'raw' && down && (id === 'Mouse3' || id === 'Mouse4')) {
+			lastRawNavDownAt = performance.now();
+		}
+	}
+
+	// --- Nav guard (mouse back/forward neutralizer) ----------------------------
+	// Mouse buttons 3/4 trigger non-cancelable browser back/forward (see
+	// nav-guard.ts). Arm during pointer-locked gameplay when Mouse3/4 is a
+	// controller bind OR mouse→LStick activation. Authoritative pulse routes
+	// through apply() so Hold/Toggle activation works without browser navigation.
+	let pointerLocked = false;
+	function pulseNavButtonFallback(): void {
+		// A trusted raw edge is authoritative. The history sentinel is fallback only;
+		// dedupe it so Toggle cannot flip twice. The sentinel protects browser Back,
+		// therefore its unambiguous fallback input is Mouse3—not every nav binding.
+		if (performance.now() - lastRawNavDownAt < 250) return;
+		const id = 'Mouse3';
+		if (!isNavMouseInputActive(id, config.bindings, config.mouseLStickInput)) return;
+		apply(id, true, 'nav-fallback');
+		setTimeout(
+			() => apply(id, false, 'nav-fallback'),
+			config.mouseLStickMode === 'hold' ? 250 : 60,
+		);
+	}
+	const navGuard = installNavGuard({ onNavInput: pulseNavButtonFallback });
+	function updateNavGuard(): void {
+		const navButtonBound = hasNavMouseInput(config.bindings, config.mouseLStickInput);
+		if (shouldArmNavGuard({ enabled: config.enabled, navButtonBound, pointerLocked })) {
+			navGuard.arm();
+		} else {
+			navGuard.disarm();
+		}
+	}
+	runtime = createRuntimeTransitionController({
+		state,
+		getConfig: () => config,
+		setConfig: (next) => {
+			const previous = config;
+			// Toggle latch is profile/bind-scoped: clear when activation bind is
+			// removed/changed or mode flips. Profile switch arrives with a new config.
+			if (
+				previous.mouseLStickInput !== next.mouseLStickInput ||
+				previous.mouseLStickMode !== next.mouseLStickMode ||
+				!next.mouseLStickInput
+			) {
+				resetMouseLStickLatch();
+			}
+			config = next;
+		},
+		now: () => performance.now(),
+		reserveIndex: () =>
+			findFreeGamepadIndex(nativeGetGamepads ? Array.from(nativeGetGamepads()) : []),
+		isReservedIndexOccupied: () => {
+			if (state.virtualIndex === null || !nativeGetGamepads) return false;
+			const nativePad = nativeGetGamepads()[state.virtualIndex];
+			return nativePad !== null && nativePad !== undefined;
+		},
+		onConnect: (index) => {
+			window.dispatchEvent(makeGamepadConnectedEvent(snapshot(state, index)));
+			refreshUi();
+		},
+		onDisconnect: (index) => {
+			window.dispatchEvent(makeGamepadDisconnectedEvent(snapshot(state, index)));
+			refreshUi();
+		},
+		exitPointerLock: () => {
+			if (!document.pointerLockElement) return;
+			try {
+				document.exitPointerLock();
+			} catch {
+				/* ignore */
+			}
+		},
+		reconcileNavGuard: updateNavGuard,
+	});
+	// Per-document coordinator owns durable/effective projection, native epoch
+	// consent, and polling/event synchronization. Captured native getter bypasses
+	// our override, so synthetic padmonk snapshots can never begin an epoch.
+	nativeRuntime = createNativeRuntimeCoordinator({
+		initialDurableConfig,
+		initialNativeGamepads: nativeGetGamepads ? nativeGetGamepads() : [],
+		transition: (next) => {
+			runtime.transition(next);
+			refreshUi();
+		},
+		onNativeConnected: (gamepad) => runtime.handleNativeGamepadConnected(gamepad.index),
+		persistEnabled,
+	});
+
+	// Window capture handles collision first, then starts suppression. This keeps
+	// runtime's disconnect-before-page-listener ordering intact; its deferred
+	// reconnect observes coordinator's effective enabled=false and becomes a no-op.
+	const gamepadEvents = createGamepadEventCoordinator({
+		onNativeConnected: (gamepad) => nativeRuntime.nativeConnected(gamepad),
+		onNativeDisconnected: (gamepad) => nativeRuntime.nativeDisconnected(gamepad),
+		onNativeReconciled: (gamepads) => nativeRuntime.reconcileNativeGamepads(gamepads),
+	});
+	window.addEventListener(
+		'gamepadconnected',
+		(event) => gamepadEvents.handleNativeConnected(event as GamepadEvent),
+		true,
+	);
+	window.addEventListener(
+		'gamepaddisconnected',
+		(event) => gamepadEvents.handleNativeDisconnected(event as GamepadEvent),
+		true,
+	);
+	if (document.body) mountUi();
+	else document.addEventListener('DOMContentLoaded', () => mountUi(), { once: true });
+	requestAnimationFrame(loop);
+
+	// Listener exists before replacement; page sees a native collision only after
+	// runtime can relocate virtual pad through controlled lifecycle callbacks.
 	try {
 		Object.defineProperty(navigator, 'getGamepads', {
 			configurable: true,
@@ -80,147 +330,11 @@ function main(): void {
 		/* page refused getGamepads override */
 	}
 
-	// 4. Per-frame mapper tick. Step every frame so right-stick smoothing decays
-	//    to center even with no input (legacy ran the tick continuously).
-	function loop(): void {
-		step(config, state, performance.now());
-		requestAnimationFrame(loop);
-	}
-	requestAnimationFrame(loop);
-
-	// 5. Shadow UI (HUD dock + binds overlay). Remount only to pick up a font URL
-	//    that arrives after the initial mount (props otherwise update reactively).
-	let hud: MountHandle<HudProps> | null = null;
-	let overlay: MountHandle<OverlayProps> | null = null;
-	let mountedFontUrl = '';
-
-	// Active game session: legacy xbox.com uses /<locale>/play/launch/...;
-	// the new play.xbox.com experience uses /stream/<product-id>/<slug>.
-	// Used to fade the HUD only during play, not on dashboards or test sites.
-	const isInGame = (): boolean => isActiveGamePath(location.pathname);
-
-	const hudProps = (): HudProps => ({
-		iconUrl,
-		locale: config.locale,
-		toggleCombo: config.toggleCombo,
-		helpCombo: config.helpCombo,
-		enabled: config.enabled,
-		inGame: isInGame(),
-		bindsComplete: allBindsConfigured(config.bindings),
-	});
-	const overlayProps = (): OverlayProps => ({
-		open: overlayOpen,
-		locale: config.locale,
-		bindings: config.bindings,
-		bindIconBase,
-		controllerUrl,
-		iconUrl,
-		enabled: config.enabled,
-		toggleCombo: config.toggleCombo,
-		helpCombo: config.helpCombo,
-		onClose: closeOverlay,
-		onConfigure: openOptions,
-	});
-
-	function mountUi(): void {
-		hud = mountHud({ ...hudProps(), fontUrl });
-		overlay = mountOverlay({ ...overlayProps(), fontUrl });
-		mountedFontUrl = fontUrl;
-	}
-	function refreshUi(): void {
-		if (!hud || !overlay) return;
-		// @font-face is baked into the shadow <style> at mount; remount once if the
-		// bridge delivers a real fontUrl after we mounted with an empty one.
-		if (fontUrl && fontUrl !== mountedFontUrl) {
-			hud.destroy();
-			overlay.destroy();
-			mountUi();
-			return;
-		}
-		hud.update(hudProps());
-		overlay.update(overlayProps());
-		updateNavGuard(); // re-evaluate arming on every config / enabled / overlay change
-	}
-
-	if (document.body) mountUi();
-	else document.addEventListener('DOMContentLoaded', mountUi, { once: true });
-
-	// Fade the HUD only on an active game session. Xbox routes client-side, so poll
-	// the URL and refresh when we enter/leave /play/launch/... or /stream/...
-	// (a full reload isn't guaranteed). 1s latency is plenty for a passive opacity change.
-	let lastHref = location.href;
-	setInterval(() => {
-		if (location.href === lastHref) return;
-		lastHref = location.href;
-		refreshUi();
-	}, 1000);
-
-	// 6. Lifecycle helpers.
-	function fireConnect(): void {
-		if (state.connected) return;
-		state.connected = true;
-		state.timestamp = performance.now();
-		window.dispatchEvent(makeGamepadConnectedEvent(snapshot(state, 0)));
-		refreshUi();
-	}
-	function fireDisconnect(): void {
-		if (!state.connected) return;
-		const gp = snapshot(state, 0);
-		state.connected = false;
-		window.dispatchEvent(makeGamepadDisconnectedEvent(gp));
-		refreshUi();
-	}
-	function apply(id: string, down: boolean): void {
-		if (!config.bindings[id]) return;
-		if (down) state.held.add(id);
-		else state.held.delete(id);
-		// Reflect edge-triggered inputs immediately, not only on the next RAF. xCloud
-		// can poll getGamepads around UI select handling; native pads expose the new
-		// button state immediately, so keep the virtual snapshot in lockstep.
-		step(config, state, performance.now());
-		if (down) fireConnect(); // first mapped down brings the pad online
-	}
-
-	// --- Nav guard (mouse back/forward neutralizer) ----------------------------
-	// Mouse buttons 3/4 trigger non-cancelable browser back/forward (see
-	// nav-guard.ts). We arm a history-sentinel guard only during pointer-locked
-	// gameplay with a nav button bound, and pulse the bound action when our
-	// sentinel is popped (the raw mousedown for those buttons isn't reliable).
-	let pointerLocked = false;
-	const NAV_BUTTON_IDS = ['Mouse3', 'Mouse4'] as const;
-	function pulseNavButtons(): void {
-		for (const id of NAV_BUTTON_IDS) {
-			if (!config.bindings[id]) continue;
-			apply(id, true);
-			setTimeout(() => apply(id, false), 60); // brief pulse, mirrors the wheel path
-		}
-	}
-	const navGuard = installNavGuard({ onNavInput: pulseNavButtons });
-	function updateNavGuard(): void {
-		const navButtonBound = NAV_BUTTON_IDS.some((id) => Boolean(config.bindings[id]));
-		if (shouldArmNavGuard({ enabled: config.enabled, navButtonBound, pointerLocked })) {
-			navGuard.arm();
-		} else {
-			navGuard.disarm();
-		}
+	function enableAnyway(): void {
+		nativeRuntime.enableAnyway();
 	}
 	function toggle(): void {
-		config.enabled = !config.enabled;
-		if (config.enabled) {
-			resetGamepadState(state); // clear stale deflection before re-enable
-		} else {
-			clearInputs(state);
-			fireDisconnect();
-			if (document.pointerLockElement) {
-				try {
-					document.exitPointerLock();
-				} catch {
-					/* ignore */
-				}
-			}
-		}
-		refreshUi();
-		persistEnabled();
+		nativeRuntime.toggle();
 	}
 	// Scroll-lock the page while the overlay is open (Bug: page scrolled behind
 	// the modal). Saves + restores the prior inline overflow on <html> and <body>.
@@ -268,12 +382,19 @@ function main(): void {
 	function closeOverlay(): void {
 		setOverlay(false);
 	}
-	function persistEnabled(): void {
-		window.postMessage({ __padmonk: 'set-enabled', enabled: config.enabled }, '*');
+	// NativeRuntimeCoordinator is sole toggle authority. It calls this only for
+	// explicit durable intent changes; native-epoch-only Enable Anyway stays local.
+	function persistEnabled(enabled: boolean): void {
+		window.postMessage({ __padmonk: 'set-enabled', enabled }, '*');
 	}
-	// Open the advanced settings page (relayed isolated-world → service worker).
 	function openOptions(): void {
 		window.postMessage({ __padmonk: 'open-options' }, '*');
+	}
+	function onSelectProfile(profileId: string): void {
+		window.postMessage({ __padmonk: 'set-active-profile', profileId }, '*');
+	}
+	function onSaveAsDefault(): void {
+		window.postMessage({ __padmonk: 'save-as-default' }, '*');
 	}
 
 	// 7. Config bridge (isolated world → MAIN). Asset URLs arrive ONLY here.
@@ -281,17 +402,41 @@ function main(): void {
 	//    us via async dynamic import). So we PING the bridge with `hello` and keep
 	//    retrying until the first config arrives; the bridge replies on demand.
 	let gotConfig = false;
+	// Every bridge payload updates durable intent only. It never grants this
+	// document native-epoch consent, including after an asset-only handshake.
 	window.addEventListener('message', (e) => {
 		if (e.source !== window) return;
 		const d = e.data as { __padmonk?: string; config?: unknown } & Record<string, unknown>;
-		if (!d || d.__padmonk !== 'config') return;
+		if (!d) return;
+		if (d.__padmonk === 'toast') {
+			// Auto-load toast: bump the id so an identical profile/game retriggers it.
+			const profileName = typeof d.profileName === 'string' ? d.profileName : '';
+			const toastGame = typeof d.gameName === 'string' ? d.gameName : '';
+			toast = { id: ++toastSeq, profileName, gameName: toastGame };
+			toastUi?.update({ toast, locale: config.locale });
+			return;
+		}
+		if (d.__padmonk !== 'config') return;
 		gotConfig = true;
 		if (typeof d.iconUrl === 'string' && d.iconUrl) iconUrl = d.iconUrl;
 		if (typeof d.bindIconBase === 'string' && d.bindIconBase) bindIconBase = d.bindIconBase;
 		if (typeof d.controllerUrl === 'string' && d.controllerUrl) controllerUrl = d.controllerUrl;
-		if (typeof d.fontUrl === 'string' && d.fontUrl) fontUrl = d.fontUrl;
-		config = normalizeConfig(d.config);
-		refreshUi();
+		// Profile context fields are legitimately null off a game.
+		if (Array.isArray(d.profiles)) {
+			profiles = d.profiles as { id: string; name: string }[];
+		}
+		const nextActiveProfileId =
+			typeof d.activeProfileId === 'string' ? d.activeProfileId : activeProfileId;
+		// Profile switch must clear Toggle latch even when activation bind matches.
+		if (nextActiveProfileId !== activeProfileId) resetMouseLStickLatch();
+		activeProfileId = nextActiveProfileId;
+		gameName = typeof d.gameName === 'string' ? d.gameName : null;
+		gameImageUrl = typeof d.gameImageUrl === 'string' ? d.gameImageUrl : '';
+		if (typeof d.contextDefaultProfileId === 'string') {
+			contextDefaultProfileId = d.contextDefaultProfileId;
+		}
+		contextScope = d.contextScope === 'game' ? 'game' : 'global';
+		nativeRuntime.setDurableEnabled(normalizeConfig(d.config));
 	});
 	function requestConfig(): void {
 		if (gotConfig) return;
@@ -303,7 +448,8 @@ function main(): void {
 	// 8. Wire DOM capture via a small typed controller seam.
 	const ctrl: CaptureController = {
 		getConfig: () => config,
-		isBound: (id) => Boolean(config.bindings[id]),
+		// Activation is not a controller Action, but still swallows + receives edges.
+		isBound: (id) => Boolean(config.bindings[id]) || id === config.mouseLStickInput,
 		apply,
 		onToggleCombo: toggle,
 		onHelpCombo,
@@ -324,9 +470,22 @@ function main(): void {
 			state.mouseDX += dx;
 			state.mouseDY += dy;
 		},
-		clearInputs: () => clearInputs(state),
+		clearInputs: () => {
+			// Blur/hidden: drop held keys + Hold activation; keep Toggle latch (FRD).
+			clearInputs(state);
+			if (config.enabled) step(config, state, performance.now());
+			// Immediate HUD refresh so Hold pill goes inactive without waiting for
+			// the next activation edge / config message.
+			refreshUi();
+		},
 		onPointerLockChange: (locked) => {
 			pointerLocked = locked;
+			if (!locked) {
+				// Lock loss: residual velocity must not coast sticks while unlocked.
+				// Toggle latch persists (FRD); Hold physical state is unchanged here.
+				clearMouseAim(state);
+				if (config.enabled) step(config, state, performance.now());
+			}
 			updateNavGuard();
 		},
 	};

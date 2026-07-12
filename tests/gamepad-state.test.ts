@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { AXIS_COUNT, BUTTON_COUNT, GAMEPAD_ID } from '../src/core/constants';
 import {
 	clearInputs,
+	clearMouseAim,
 	createGamepadState,
 	resetGamepadState,
 	snapshot,
@@ -11,6 +12,7 @@ describe('createGamepadState', () => {
 	it('starts disconnected with zeroed inputs/outputs', () => {
 		const s = createGamepadState();
 		expect(s.connected).toBe(false);
+		expect(s.virtualIndex).toBeNull();
 		expect(s.buttons).toHaveLength(BUTTON_COUNT);
 		expect(s.buttons.every((v) => v === 0)).toBe(true);
 		expect(s.axes).toHaveLength(AXIS_COUNT);
@@ -23,18 +25,42 @@ describe('createGamepadState', () => {
 });
 
 describe('clearInputs / resetGamepadState', () => {
+	it('clearMouseAim zeroes integrator only; keeps held + toggle latch', () => {
+		const s = createGamepadState();
+		s.held.add('KeyW');
+		s.mouseDX = 10;
+		s.mouseDY = -10;
+		s.velX = 3;
+		s.velY = -3;
+		s.lastAimT = 12;
+		s.lastMoveT = 99;
+		s.mouseLStickHoldDown = true;
+		s.mouseLStickToggleOn = true;
+		clearMouseAim(s);
+		expect(s.held.has('KeyW')).toBe(true);
+		expect(s.mouseLStickHoldDown).toBe(true);
+		expect(s.mouseLStickToggleOn).toBe(true);
+		expect([s.mouseDX, s.mouseDY, s.velX, s.velY, s.lastAimT, s.lastMoveT]).toEqual([
+			0, 0, 0, 0, 0, 0,
+		]);
+	});
+
 	it('clearInputs zeroes held + mouse but keeps outputs/connected', () => {
 		const s = createGamepadState();
 		s.connected = true;
 		s.held.add('KeyW');
 		s.mouseDX = 10;
 		s.mouseDY = -10;
+		s.velX = 3;
+		s.velY = -3;
+		s.lastAimT = 12;
 		s.buttons[0] = 1;
 		s.axes[0] = 0.5;
 		clearInputs(s);
 		expect(s.held.size).toBe(0);
 		expect(s.mouseDX).toBe(0);
 		expect(s.mouseDY).toBe(0);
+		expect([s.velX, s.velY, s.lastAimT]).toEqual([0, 0, 0]);
 		// outputs untouched
 		expect(s.buttons[0]).toBe(1);
 		expect(s.axes[0]).toBe(0.5);
