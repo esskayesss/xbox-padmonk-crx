@@ -5,7 +5,7 @@
 	"type": "module",
 	"description": "Keyboard & Mouse for xCloud — Xbox controller emulation via the Gamepad API.",
 	"engines": {
-		"node": ">=22.20.0"
+		"node": ">=24.0.0"
 	},
 	"scripts": {
 		"i18n": "paraglide-js compile --project ./project.inlang --outdir ./src/paraglide",
@@ -31,7 +31,7 @@
 		"@sveltejs/vite-plugin-svelte": "^7.1.2",
 		"@tailwindcss/vite": "^4.1.11",
 		"@types/chrome": "^0.0.328",
-		"@types/node": "^22.19.21",
+		"@types/node": "^24.0.0",
 		"archiver": "^7.0.1",
 		"es-module-lexer": "2.3.0",
 		"parse5": "8.0.1",
