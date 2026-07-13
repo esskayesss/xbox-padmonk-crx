@@ -1,3 +1,6 @@
+import { seenGameObservationImageValid } from '../core/game-art';
+import { seenGameObservationLocaleValid } from '../core/game-locale';
+import { PRODUCT_ID_RE } from '../content/page-match';
 import {
 	hasOnlyKeys,
 	isAction,
@@ -65,7 +68,16 @@ function isMouseLStickInputValue(value: unknown): boolean {
 			!(value.startsWith('Mouse') && !/^Mouse[0-4]$/.test(value)))
 	);
 }
-const SEEN_GAME_OBSERVATION_KEYS = ['name', 'slug', 'imageUrl', 'touchLastSeen'] as const;
+const SEEN_GAME_OBSERVATION_KEYS = [
+	'name',
+	'slug',
+	'imageUrl',
+	'surface',
+	'imageKind',
+	'locale',
+	'requireExisting',
+	'touchLastSeen',
+] as const;
 
 function errorMessage(error: unknown): string {
 	return error instanceof Error ? error.message : String(error);
@@ -152,12 +164,44 @@ function isSeenGameObservation(value: unknown): value is SeenGameObservation {
 		typeof value.touchLastSeen === 'boolean' &&
 		(!('name' in value) || typeof value.name === 'string') &&
 		(!('slug' in value) || typeof value.slug === 'string') &&
-		(!('imageUrl' in value) || typeof value.imageUrl === 'string')
+		(!('imageUrl' in value) || typeof value.imageUrl === 'string') &&
+		(!('surface' in value) || value.surface === 'xbox-play' || value.surface === 'play-preview') &&
+		(!('imageKind' in value) ||
+			value.imageKind === 'poster' ||
+			value.imageKind === 'tile' ||
+			value.imageKind === 'hero') &&
+		(!('locale' in value) || typeof value.locale === 'string') &&
+		(!('requireExisting' in value) || typeof value.requireExisting === 'boolean') &&
+		seenGameObservationImageValid(value) &&
+		seenGameObservationLocaleValid(value)
 	);
 }
 
 function hasProfile(state: ProfilesState, profileId: string): boolean {
 	return state.profiles.some((profile) => profile.id === profileId);
+}
+
+const MAX_STORAGE_GAME_KEY_LENGTH = 128;
+
+/**
+ * Removes may target imported legacy registry keys. Preserve exact key spelling
+ * and only accept bounded non-empty existing keys, while canonical unknown IDs
+ * remain harmless idempotent removes.
+ */
+function isRemovableGameKey(value: unknown, current: ProfilesState): value is string {
+	if (
+		typeof value !== 'string' ||
+		value !== value.trim() ||
+		value.length === 0 ||
+		value.length > MAX_STORAGE_GAME_KEY_LENGTH
+	) {
+		return false;
+	}
+	return (
+		PRODUCT_ID_RE.test(value) ||
+		Object.hasOwn(current.seenGames, value) ||
+		Object.hasOwn(current.gameDefaults, value)
+	);
 }
 
 /**
@@ -249,6 +293,14 @@ function parseCommand(raw: unknown, current: ProfilesState): ProfilesMutationCom
 				invalidCommand();
 			}
 			return { type: 'clear-game-default', productId: raw.productId };
+		case 'clear-all-game-defaults':
+			if (!hasOnlyKeys(raw, ['type'])) invalidCommand();
+			return { type: 'clear-all-game-defaults' };
+		case 'remove-seen-game':
+			if (!hasOnlyKeys(raw, ['type', 'productId']) || !isRemovableGameKey(raw.productId, current)) {
+				invalidCommand();
+			}
+			return { type: 'remove-seen-game', productId: raw.productId };
 		case 'observe-seen-game':
 			if (
 				!hasOnlyKeys(raw, ['type', 'productId', 'observation']) ||
@@ -303,10 +355,20 @@ export class ProfilesMutationOwner {
 		return this.enqueue(async () => {
 			const current = await this.storage.read();
 			const command = parseCommand(rawCommand, current);
-			const next = {
-				...applyProfilesMutation(current, command),
-				revision: current.revision + 1,
-			};
+			// Background refresh must not recreate a Mapping row removed while its
+			// content sample was in flight. This check runs inside mutation queue.
+			if (
+				command.type === 'observe-seen-game' &&
+				command.observation.requireExisting &&
+				!current.seenGames[command.productId]
+			) {
+				return;
+			}
+			const applied = applyProfilesMutation(current, command);
+			// Remove is intentionally idempotent: unknown product leaves durable
+			// authority and revision untouched.
+			if (applied === current) return current;
+			const next = { ...applied, revision: current.revision + 1 };
 			await this.storage.write(next);
 			return next;
 		}).then(

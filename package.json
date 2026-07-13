@@ -3,7 +3,7 @@
 	"version": "1.0.0",
 	"private": true,
 	"type": "module",
-	"description": "Keyboard & Mouse for xCloud — Xbox controller emulation via the Gamepad API.",
+	"description": "Mouse and keyboard controls for Xbox Cloud Gaming with aim tuning, remapping, named profiles, and per-game defaults.",
 	"engines": {
 		"node": ">=24.0.0"
 	},

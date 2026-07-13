@@ -1,0 +1,51 @@
+{
+	"json": {
+		"queries": [
+			{
+				"state": {
+					"data": {
+						"StoreId": "9NZM8L9V4K0K",
+						"ProductTitle": "Mortal Kombat 11",
+						"Image_Poster": {
+							"URL": "https://store-images.s-microsoft.com/image/apps.65134.135776.0.mk11-poster-1440x2160.png"
+						},
+						"Image_Tile": {
+							"URL": "https://store-images.s-microsoft.com/image/apps.65134.135776.0.mk11-tile.png"
+						},
+						"Image_Hero": {
+							"URL": "https://store-images.s-microsoft.com/image/apps.65134.135776.0.mk11-hero.png"
+						}
+					}
+				}
+			},
+			{
+				"state": {
+					"data": {
+						"StoreId": "9NZM8L9V4K0K",
+						"ProductTitle": "Mortal Kombat 11",
+						"Image_Poster": {
+							"URL": "https://store-images.s-microsoft.com/image/apps.65134.135776.0.mk11-poster-1440x2160.png"
+						},
+						"Image_Tile": {
+							"URL": "https://store-images.s-microsoft.com/image/apps.65134.135776.0.mk11-tile.png"
+						},
+						"Image_Hero": {
+							"URL": "https://store-images.s-microsoft.com/image/apps.65134.135776.0.mk11-hero.png"
+						}
+					}
+				}
+			},
+			{
+				"state": {
+					"data": {
+						"StoreId": "STALE0000000",
+						"ProductTitle": "Stale Game",
+						"Image_Poster": {
+							"URL": "https://store-images.s-microsoft.com/image/apps.65134.135776.0.stale.png"
+						}
+					}
+				}
+			}
+		]
+	}
+}

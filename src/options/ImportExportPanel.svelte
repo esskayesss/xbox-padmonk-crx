@@ -61,9 +61,12 @@
 	}
 
 	function onBundleUpload(event: Event): void {
-		if (locked) return;
+		// Reset selection before confirmation so cancellation can choose same file again.
 		const file = selectedFile(event);
-		if (file) onBundleFile(file);
+		if (!file || locked || !ready) return;
+		const message = `${m.opt_full_setup_import_confirm({}, { locale })}\n\n${m.opt_full_setup_replace_warning({}, { locale })}`;
+		if (!window.confirm(message)) return;
+		onBundleFile(file);
 	}
 </script>
 
@@ -119,29 +122,44 @@
 			class="hidden"
 			onchange={onProfileUpload}
 		/>
-		<button
-			type="button"
-			class="bg-pad-chip text-pad-text border-pad-border cursor-pointer rounded-md border px-3.5 py-2 text-sm hover:brightness-125"
-			disabled={!ready}
-			onclick={() => ready && downloadJson('padmonk-profiles.json', bundleExport())}
-		>
-			{m.opt_export_all({}, { locale })}
-		</button>
-		<button
-			type="button"
-			class="bg-pad-chip text-pad-text border-pad-border cursor-pointer rounded-md border px-3.5 py-2 text-sm hover:brightness-125"
-			disabled={locked}
-			onclick={() => bundleFileInput?.click()}
-		>
-			{m.opt_import_all({}, { locale })}
-		</button>
-		<input
-			bind:this={bundleFileInput}
-			type="file"
-			accept="application/json,.json"
-			disabled={locked}
-			class="hidden"
-			onchange={onBundleUpload}
-		/>
 	</div>
+
+	<section
+		class="border-pad-border bg-pad-bg-3/40 mt-4 rounded-md border p-3"
+		aria-label={m.opt_full_setup_title({}, { locale })}
+	>
+		<h3 class="text-pad-text text-sm font-medium">{m.opt_full_setup_title({}, { locale })}</h3>
+		<p class="text-pad-muted mt-1 text-xs leading-relaxed">
+			{m.opt_full_setup_desc({}, { locale })}
+		</p>
+		<p class="text-pad-text mt-2 text-xs font-medium leading-relaxed" role="alert">
+			{m.opt_full_setup_replace_warning({}, { locale })}
+		</p>
+		<div class="mt-3 flex flex-wrap gap-2.5">
+			<button
+				type="button"
+				class="bg-pad-chip text-pad-text border-pad-border cursor-pointer rounded-md border px-3.5 py-2 text-sm hover:brightness-125"
+				disabled={!ready}
+				onclick={() => ready && downloadJson('padmonk-full-setup.json', bundleExport())}
+			>
+				{m.opt_export_all({}, { locale })}
+			</button>
+			<button
+				type="button"
+				class="bg-pad-chip text-pad-text border-pad-border cursor-pointer rounded-md border px-3.5 py-2 text-sm hover:brightness-125"
+				disabled={locked || !ready}
+				onclick={() => bundleFileInput?.click()}
+			>
+				{m.opt_import_all({}, { locale })}
+			</button>
+			<input
+				bind:this={bundleFileInput}
+				type="file"
+				accept="application/json,.json"
+				disabled={locked || !ready}
+				class="hidden"
+				onchange={onBundleUpload}
+			/>
+		</div>
+	</section>
 </details>

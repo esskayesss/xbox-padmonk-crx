@@ -65,6 +65,26 @@ describe('ProfilesMutationOwner', () => {
 		expect(storage.state().revision).toBe(2);
 	});
 
+	it('accepts legacy observation with unsafe imageUrl and persists name without image', async () => {
+		const storage = memoryStorage(normalizeProfilesState(undefined));
+		const owner = new ProfilesMutationOwner(storage);
+
+		await expect(
+			owner.mutate({
+				type: 'observe-seen-game',
+				productId: 'GAME1',
+				observation: {
+					name: 'Halo',
+					slug: 'halo',
+					imageUrl: 'https://cdn.example.com/og.png',
+					touchLastSeen: true,
+				},
+			}),
+		).resolves.toEqual({ ok: true });
+		expect(storage.state().seenGames.GAME1).toMatchObject({ name: 'Halo', slug: 'halo' });
+		expect(storage.state().seenGames.GAME1).not.toHaveProperty('imageUrl');
+	});
+
 	it('accepts a touch-only seen-game observation', async () => {
 		const storage = memoryStorage(normalizeProfilesState(undefined));
 		const owner = new ProfilesMutationOwner(storage);
@@ -79,6 +99,36 @@ describe('ProfilesMutationOwner', () => {
 		expect(storage.state().seenGames.GAME1.lastSeen).toEqual(expect.any(Number));
 	});
 
+	it('refresh observation keeps lastSeen stable and cannot recreate removed entry', async () => {
+		const initial = normalizeProfilesState({
+			seenGames: { GAME1: { name: 'Halo', slug: 'halo', lastSeen: 7 } },
+		});
+		const storage = memoryStorage(initial);
+		const owner = new ProfilesMutationOwner(storage);
+		await expect(
+			owner.mutate({
+				type: 'observe-seen-game',
+				productId: 'GAME1',
+				observation: {
+					name: 'Halo Infinite',
+					touchLastSeen: false,
+					requireExisting: true,
+				},
+			}),
+		).resolves.toEqual({ ok: true });
+		expect(storage.state().seenGames.GAME1.lastSeen).toBe(7);
+
+		delete storage.state().seenGames.GAME1;
+		await expect(
+			owner.mutate({
+				type: 'observe-seen-game',
+				productId: 'GAME1',
+				observation: { name: 'Halo Infinite', touchLastSeen: false, requireExisting: true },
+			}),
+		).resolves.toEqual({ ok: true });
+		expect(storage.state().seenGames.GAME1).toBeUndefined();
+	});
+
 	it('merges concurrent seen-game observations without erasing rich fields', async () => {
 		const storage = memoryStorage(
 			normalizeProfilesState({
@@ -86,7 +136,7 @@ describe('ProfilesMutationOwner', () => {
 					GAME1: {
 						name: 'Halo Infinite',
 						slug: 'halo-infinite',
-						imageUrl: 'https://image/rich.jpg',
+						imageUrl: 'https://store-images.s-microsoft.com/image/apps.1.2.rich.png',
 						lastSeen: 7,
 					},
 				},
@@ -101,7 +151,7 @@ describe('ProfilesMutationOwner', () => {
 		expect(result.ok).toBe(true);
 		expect(storage.state().seenGames.GAME1).toMatchObject({
 			name: 'Halo Infinite',
-			imageUrl: 'https://image/rich.jpg',
+			imageUrl: 'https://store-images.s-microsoft.com/image/apps.1.2.rich.png',
 			lastSeen: 7,
 		});
 	});
@@ -245,6 +295,105 @@ describe('ProfilesMutationOwner', () => {
 		await expect(deleted).resolves.toMatchObject({ ok: true });
 		await expect(stale).resolves.toEqual({ ok: false, error: 'Invalid profiles mutation command' });
 		expect(storage.state().profiles).toHaveLength(1);
+	});
+
+	it('removes game listing and assignment, then permits a normal future observation', async () => {
+		const productId = '9N872NBW5XG5';
+		const initial = normalizeProfilesState({
+			revision: 8,
+			seenGames: { [productId]: { name: 'Call of Duty', slug: 'call-of-duty', lastSeen: 1 } },
+		});
+		const stateWithAssignment = {
+			...initial,
+			gameDefaults: { [productId]: initial.profiles[0].id },
+		};
+		const storage = memoryStorage(stateWithAssignment);
+		const owner = new ProfilesMutationOwner(storage);
+
+		await expect(owner.mutate({ type: 'remove-seen-game', productId })).resolves.toEqual({
+			ok: true,
+		});
+		expect(storage.state().seenGames[productId]).toBeUndefined();
+		expect(storage.state().gameDefaults[productId]).toBeUndefined();
+		expect(storage.state().revision).toBe(9);
+
+		await expect(
+			owner.mutate({
+				type: 'observe-seen-game',
+				productId,
+				observation: { name: 'Call of Duty', touchLastSeen: true },
+			}),
+		).resolves.toEqual({ ok: true });
+		expect(storage.state().seenGames[productId]).toMatchObject({ name: 'Call of Duty' });
+		expect(storage.state().gameDefaults[productId]).toBeUndefined();
+	});
+
+	it('removes imported noncanonical game key exactly', async () => {
+		const productId = 'GAME-OLD';
+		const initial = normalizeProfilesState({
+			revision: 8,
+			seenGames: { [productId]: { name: 'Legacy game', slug: '', lastSeen: 1 } },
+		});
+		const stateWithAssignment = {
+			...initial,
+			gameDefaults: { [productId]: initial.profiles[0].id },
+		};
+		const storage = memoryStorage(stateWithAssignment);
+		const owner = new ProfilesMutationOwner(storage);
+
+		await expect(owner.mutate({ type: 'remove-seen-game', productId })).resolves.toEqual({
+			ok: true,
+		});
+		expect(storage.state().seenGames[productId]).toBeUndefined();
+		expect(storage.state().gameDefaults[productId]).toBeUndefined();
+		expect(storage.state().revision).toBe(9);
+	});
+
+	it('treats unknown remove as clean no-op and rejects malformed removal payloads', async () => {
+		const state = normalizeProfilesState({ revision: 8 });
+		const write = vi.fn();
+		const owner = new ProfilesMutationOwner({ read: async () => state, write });
+
+		await expect(
+			owner.mutate({ type: 'remove-seen-game', productId: 'C17GQF31D617' }),
+		).resolves.toEqual({
+			ok: true,
+		});
+		await expect(
+			owner.mutate({ type: 'remove-seen-game', productId: 'c17gqf31d617' }),
+		).resolves.toEqual({ ok: false, error: 'Invalid profiles mutation command' });
+		await expect(
+			owner.mutate({ type: 'remove-seen-game', productId: 'C17GQF31D617', extra: true }),
+		).resolves.toEqual({ ok: false, error: 'Invalid profiles mutation command' });
+		expect(write).not.toHaveBeenCalled();
+		expect(state.revision).toBe(8);
+	});
+
+	it('clears every game default atomically, accepts exact command only, and no-ops when empty', async () => {
+		let state = normalizeProfilesState({
+			revision: 8,
+			gameDefaults: { GAME1: 'p1' },
+			seenGames: { GAME1: { name: 'Halo', slug: 'halo', lastSeen: 4 } },
+			profiles: [{ id: 'p1', name: 'Primary' }],
+		});
+		const write = vi.fn(async (next: ProfilesState) => {
+			state = next;
+		});
+		const owner = new ProfilesMutationOwner({ read: async () => state, write });
+
+		await expect(owner.mutate({ type: 'clear-all-game-defaults' })).resolves.toEqual({ ok: true });
+		expect(state.gameDefaults).toEqual({});
+		expect(state.seenGames.GAME1.lastSeen).toBe(4);
+		expect(state.revision).toBe(9);
+		expect(write).toHaveBeenCalledTimes(1);
+
+		await expect(owner.mutate({ type: 'clear-all-game-defaults' })).resolves.toEqual({ ok: true });
+		await expect(owner.mutate({ type: 'clear-all-game-defaults', extra: true })).resolves.toEqual({
+			ok: false,
+			error: 'Invalid profiles mutation command',
+		});
+		expect(write).toHaveBeenCalledTimes(1);
+		expect(state.revision).toBe(9);
 	});
 
 	it('rejects malformed and stale-reference commands without writing', async () => {

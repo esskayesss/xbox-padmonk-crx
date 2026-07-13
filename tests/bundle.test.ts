@@ -51,8 +51,24 @@ function buildState(): ProfilesState {
 		globalDefaultProfileId: 'pb',
 		gameDefaults: { '9NCJSXWZTP88': 'pa', C17GQF31D617: 'pb' },
 		seenGames: {
-			'9NCJSXWZTP88': { name: 'Starfield', slug: 'starfield', lastSeen: 1700000000000 },
-			C17GQF31D617: { name: 'Forza', slug: 'forza-horizon-5', lastSeen: 1700000001000 },
+			'9NCJSXWZTP88': {
+				name: 'Starfield',
+				slug: 'starfield',
+				lastSeen: 1700000000000,
+				imageUrl: 'https://store-images.s-microsoft.com/image/apps.123/starfield',
+				imageKind: 'poster',
+				surface: 'xbox-play',
+				locale: 'en-US',
+			},
+			C17GQF31D617: {
+				name: 'Forza',
+				slug: 'forza-horizon-5',
+				lastSeen: 1700000001000,
+				imageUrl: 'https://store-images.s-microsoft.com/image/apps.123/forza',
+				imageKind: 'tile',
+				surface: 'play-preview',
+				locale: 'de',
+			},
 		},
 		globals: {
 			enabled: false,
@@ -68,8 +84,15 @@ describe('profilesToBundle export shape', () => {
 		const bundle = profilesToBundle(buildState());
 		expect(bundle.kind).toBe('padmonk-bundle');
 		expect(bundle.version).toBe(BUNDLE_VERSION);
-		expect(bundle.version).toBe(1);
+		expect(bundle.version).toBe(2);
 		expect(bundle.profiles).toHaveLength(3);
+	});
+
+	it('keeps hero imageKind valid in bundle v2', () => {
+		const state = buildState();
+		state.seenGames.C17GQF31D617.imageKind = 'hero';
+		const roundTripped = bundleFromImport(profilesToBundle(state));
+		expect(roundTripped.seenGames.C17GQF31D617.imageKind).toBe('hero');
 	});
 
 	it('display-encodes aim fields (clean UI integers, not raw constants)', () => {
@@ -112,9 +135,19 @@ describe('bundle round-trip — no loss', () => {
 		expect(after.globals.toggleCombo).toEqual(before.globals.toggleCombo);
 		expect(after.globals.helpCombo).toEqual(before.globals.helpCombo);
 
-		// Defaults + mappings + registry preserved.
+		// Defaults + full game registry preserved.
 		expect(after.gameDefaults).toEqual(before.gameDefaults);
 		expect(after.seenGames).toEqual(before.seenGames);
+		expect(after.seenGames['9NCJSXWZTP88']).toMatchObject({
+			imageKind: 'poster',
+			surface: 'xbox-play',
+			locale: 'en-US',
+		});
+		expect(after.seenGames.C17GQF31D617).toMatchObject({
+			imageKind: 'tile',
+			surface: 'play-preview',
+			locale: 'de',
+		});
 		// globalDefaultProfileId preserved (or reconciled to a live id).
 		expect(after.profiles.some((p) => p.id === after.globalDefaultProfileId)).toBe(true);
 		expect(after.globalDefaultProfileId).toBe(before.globalDefaultProfileId);
@@ -140,10 +173,21 @@ describe('bundleFromImport — marker gating', () => {
 	});
 });
 
-describe('bundleFromImport — v1 global-shortcut collision migration', () => {
-	it('sanitizes frozen v1 collisions without rejecting historical bundle', () => {
+describe('bundleFromImport — global-shortcut collisions', () => {
+	it('migrates frozen v1 collisions by stripping bindings and mouse activation', () => {
 		const imported = bundleFromImport(legacyV1Collisions);
 		expect(imported.profiles[0].bindings).toEqual({ KeyW: { t: 'a', a: 1, v: -1 } });
+		expect(imported.profiles[0].mouseLStickInput).toBeNull();
+	});
+
+	it('rejects native v2 binding and mouse-activation collisions', () => {
+		const bindingCollision = profilesToBundle(buildState());
+		bindingCollision.profiles[0].bindings.F7 = { t: 'b', i: 0 };
+		expect(() => bundleFromImport(bindingCollision)).toThrow();
+
+		const mouseCollision = profilesToBundle(buildState());
+		mouseCollision.profiles[0].mouseLStickInput = 'F10';
+		expect(() => bundleFromImport(mouseCollision)).toThrow();
 	});
 });
 

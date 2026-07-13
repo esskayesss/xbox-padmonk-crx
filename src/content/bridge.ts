@@ -13,8 +13,26 @@ import { onProfilesChanged, readTabProfile, writeTabProfile } from '../shared/pr
 import { projectProfileConfig, resolveProfileId } from '../core/profiles';
 import type { ProfilesMutationCommand, ProfilesState } from '../core/profiles';
 import { mutateProfiles, readProfilesAuthority } from '../shared/profiles-mutation-client';
-import { gameNameFromTitle, gameRefFromPath, titleGameName } from './page-match';
-import { MetadataRetryCoordinator } from './metadata-retry-coordinator';
+import { gameNameFromTitle, gameRefFromPath } from './page-match';
+import { detectGameSurface, gameContextFromUrl } from './game-metadata';
+import {
+	GameMetadataSession,
+	metadataSampleMatchesLiveRoute,
+	observationChangesMetadata,
+	observationFromSample,
+	type MetadataSample,
+	type MetadataSessionCompleteInfo,
+} from './game-metadata-session';
+import { imageKindRank } from '../core/game-art';
+import type { GameImageKind } from '../core/game-surfaces';
+import type { SeenGame } from '../core/profiles';
+import {
+	REFRESH_GAME_METADATA_REPORT,
+	REFRESH_URL_HINT,
+	isWhoamiRefreshContext,
+	type RefreshChangedField,
+	type WhoamiRefreshContext,
+} from '../shared/game-metadata-refresh-protocol';
 import { SelectionCoordinator } from './selection-coordinator';
 import { explicitOverrideForDocument } from './tab-profile-resolution';
 import { parseMainBridgeCommand } from './bridge-command';
@@ -72,6 +90,17 @@ function assetUrls(): Pick<BridgePayload, 'controllerUrl' | 'iconUrl' | 'bindIco
 // ---------------------------------------------------------------------------
 let tabId: number | null = null;
 let frameId: number | null = null;
+// Must be captured before async whoami. A refresh-hinted document is never
+// allowed to fall through to normal metadata observation on classification loss.
+const refreshHintedAtDocumentStart = (() => {
+	try {
+		return new URL(location.href).searchParams.get(REFRESH_URL_HINT) === '1';
+	} catch {
+		return false;
+	}
+})();
+let refreshClassification: 'not-hinted' | 'pending' | 'confirmed' | 'failed' =
+	refreshHintedAtDocumentStart ? 'pending' : 'not-hinted';
 // Module lifetime equals this content-script document. SPA navigation retains this
 // token; a full reload creates a new token and cannot revive stale explicit picks.
 const documentToken = (() => {
@@ -91,43 +120,260 @@ function setProfilesState(next: ProfilesState): void {
 	pstate = next;
 }
 
-// Seen-games throttle: only upsert a given productId once per page load to avoid
-// churn (document.title may settle late; we accept the first real name we see).
-const touchedGames = new Set<string>();
-// Name enrichment remains eligible after a fallback slug touch; title metadata
-// often arrives after initial Xbox SPA render.
-const capturedNames = new Set<string>();
+// Route-scoped metadata session: identity-bound capture with generation cancel.
+// lastSeen is touched once per real route entry (pathname+productId), not on
+// store-change re-resolves within the same route.
+// Background refresh tabs learn context via whoami (top frame only) and never touch lastSeen.
+let metadataRouteKey: string | null = null;
+let metadataTouchPending = false;
+let metadataSession: GameMetadataSession | null = null;
+let refreshContext: WhoamiRefreshContext | null = null;
+let refreshChangedFields = new Set<RefreshChangedField>();
+let refreshHadImage = false;
+let refreshBestImageKind: GameImageKind | undefined;
+let refreshReportSent = false;
 
-// Poster-art throttle: stop scanning the DOM for a product's box art once we've
-// captured a URL for it this page load (the durable record then persists it).
-const capturedImages = new Set<string>();
+function metadataKey(pathname: string, productId: string): string {
+	return `${pathname}\0${productId}`;
+}
+
+function resetRefreshTracking(): void {
+	refreshChangedFields = new Set();
+	refreshHadImage = false;
+	refreshBestImageKind = undefined;
+	refreshReportSent = false;
+}
+
+/** Exact refresh fields changed by authoritative state, not pre-mutation observation. */
+function changedFieldsFromAuthority(
+	before: SeenGame | undefined,
+	after: SeenGame | undefined,
+): RefreshChangedField[] {
+	if (!before || !after) return [];
+	const fields: RefreshChangedField[] = [];
+	if (before.name !== after.name) fields.push('name');
+	if (before.slug !== after.slug) fields.push('slug');
+	// Locale is route/surface provenance. Protocol groups locale under surface.
+	if (before.surface !== after.surface || before.locale !== after.locale) fields.push('surface');
+	if (before.imageUrl !== after.imageUrl || before.imageKind !== after.imageKind) {
+		fields.push('cover');
+	}
+	return fields;
+}
+
+/** Refresh evidence counts only when this sample's image exists in post-write authority. */
+function trackRefreshSample(
+	observation: ReturnType<typeof observationFromSample>,
+	after: SeenGame | undefined,
+	changed: readonly RefreshChangedField[],
+): void {
+	if (!refreshContext) return;
+	for (const field of changed) refreshChangedFields.add(field);
+	if (
+		!observation.imageUrl ||
+		after?.imageUrl !== observation.imageUrl ||
+		after.imageKind !== observation.imageKind
+	) {
+		return;
+	}
+	refreshHadImage = true;
+	if (imageKindRank(observation.imageKind) > imageKindRank(refreshBestImageKind)) {
+		refreshBestImageKind = observation.imageKind;
+	}
+}
+
+/** Live location still matches the sample's immutable route stamp. */
+function sampleMatchesLiveRoute(sample: MetadataSample): boolean {
+	const liveProductId = gameRefFromPath(location.pathname)?.productId ?? null;
+	return metadataSampleMatchesLiveRoute(sample, location.pathname, liveProductId);
+}
 
 /**
- * Best-effort poster/box-art URL for the current game, scraped from the live
- * page. Prefers the largest Microsoft Store catalog image already rendered
- * (store-images.s-microsoft.com — the box/hero art), falling back to an og:image
- * meta tag. Returns '' when nothing suitable is on the page (e.g. the bare
- * /stream/ surface). Cosmetic only; never gates resolution.
+ * True while the sample's generation owns the session, the route key matches,
+ * and the live SPA location still equals the sample stamp. Re-checked after
+ * every await so a nav mid-storage never commits under a stale product id.
  */
-function extractGameImageUrl(): string {
-	try {
-		let best = '';
-		let bestArea = 0;
-		for (const img of Array.from(document.images)) {
-			const src = img.currentSrc || img.src;
-			if (!src || !src.includes('store-images.s-microsoft.com')) continue;
-			const area = (img.naturalWidth || img.width || 0) * (img.naturalHeight || img.height || 0);
-			if (area >= bestArea) {
-				bestArea = area;
-				best = src;
+function sampleCommitStillValid(sample: MetadataSample): boolean {
+	if (!metadataSession?.isLiveGeneration(sample.generation)) return false;
+	if (metadataKey(sample.pathname, sample.productId) !== metadataRouteKey) return false;
+	return sampleMatchesLiveRoute(sample);
+}
+
+/**
+ * Persist one metadata sample. Returns explicit success for session early-complete:
+ * - true: durable state already current (no-op) OR mutation + post-read succeeded
+ * - false: invalid route, failed mutation, or failed completion (keeps retries + touch)
+ */
+async function commitMetadataSample(sample: MetadataSample): Promise<boolean> {
+	if (!sampleCommitStillValid(sample)) return false;
+
+	const observation = observationFromSample(sample);
+	const fresh = await readProfilesAuthority();
+	if (!sampleCommitStillValid(sample)) return false;
+
+	const existing = fresh.seenGames[sample.productId];
+	// Refresh jobs never update lastSeen — background load is not a real visit.
+	const touchLastSeen = refreshContext ? false : metadataTouchPending;
+	const metadataChanged = observationChangesMetadata(existing, observation);
+	// A refresh may race a Mapping removal. Never recreate an entry it did not own.
+	if (refreshContext && !existing) return false;
+
+	// Durable state already current and touch already done → successful no-op.
+	if (!touchLastSeen && !metadataChanged) {
+		trackRefreshSample(observation, existing, []);
+		return true;
+	}
+
+	const committed = await mutateDurable({
+		type: 'observe-seen-game',
+		productId: sample.productId,
+		observation: {
+			...observation,
+			// Worker rechecks this inside its serialized mutation queue, preventing
+			// an in-flight refresh from recreating a row removed in Mapping.
+			...(refreshContext ? { requireExisting: true } : {}),
+			touchLastSeen,
+		},
+	});
+	// Failed mutation keeps touch pending and observer/retries live.
+	if (!committed) return false;
+	// Read queued authority before tracking: concurrent removal must never become
+	// a false "updated" report or recreate its row.
+	const after = await readProfilesAuthority();
+	const afterGame = after.seenGames[sample.productId];
+	if (refreshContext && !afterGame) return false;
+	if (!sampleCommitStillValid(sample)) return false;
+	// Only clear touch when this sample still owns the current route entry.
+	if (touchLastSeen && metadataKey(sample.pathname, sample.productId) === metadataRouteKey) {
+		metadataTouchPending = false;
+	}
+
+	// Refresh reports are computed from exact before/after authority.
+	trackRefreshSample(observation, afterGame, changedFieldsFromAuthority(existing, afterGame));
+	setProfilesState(after);
+	return true;
+}
+
+function sendRefreshCompletionReport(info: MetadataSessionCompleteInfo): void {
+	const ctx = refreshContext;
+	if (!ctx || refreshReportSent || ctx.productId !== info.productId) return;
+	void (async (): Promise<void> => {
+		// Completion cannot rely on cached pre-write state: Mapping may remove this
+		// entry after final sample. Missing/unknown authority always reports failure.
+		let entryExists = false;
+		try {
+			entryExists = !!(await readProfilesAuthority()).seenGames[ctx.productId];
+		} catch {
+			entryExists = false;
+		}
+		if (refreshContext !== ctx || refreshReportSent) return;
+		const surface = detectGameSurface(location.href);
+		if (!surface) return;
+		const payload =
+			info.persistenceSucceeded && entryExists
+				? {
+						__padmonk: REFRESH_GAME_METADATA_REPORT,
+						jobId: ctx.jobId,
+						productId: ctx.productId,
+						// Actual page surface, never marker-claimed attempt surface.
+						surface,
+						outcome: 'completed' as const,
+						changed: [...refreshChangedFields],
+						hadImage: refreshHadImage,
+						...((refreshBestImageKind ?? info.bestImageKind)
+							? { imageKind: refreshBestImageKind ?? info.bestImageKind }
+							: {}),
+					}
+				: {
+						__padmonk: REFRESH_GAME_METADATA_REPORT,
+						jobId: ctx.jobId,
+						productId: ctx.productId,
+						surface,
+						outcome: 'failed' as const,
+					};
+		for (const delay of [0, 250, 750]) {
+			if (delay) await new Promise<void>((resolve) => setTimeout(resolve, delay));
+			if (refreshContext !== ctx || refreshReportSent) return;
+			try {
+				const response = await chrome.runtime?.sendMessage?.(payload);
+				if ((response as { ok?: unknown } | undefined)?.ok === true) {
+					refreshReportSent = true;
+					return;
+				}
+			} catch {
+				// Keep bounded retry window; coordinator timeout drives fallback.
 			}
 		}
-		if (best) return best;
-		const og = document.querySelector('meta[property="og:image"]')?.getAttribute('content') ?? '';
-		return og.startsWith('http') ? og : '';
-	} catch {
-		return '';
+	})();
+}
+
+function ensureMetadataSession(): GameMetadataSession {
+	if (metadataSession) return metadataSession;
+	metadataSession = new GameMetadataSession({
+		document,
+		// Pass the commit promise through — session awaits boolean result.
+		onSample: (sample) => commitMetadataSample(sample),
+		onComplete: (info) => sendRefreshCompletionReport(info),
+	});
+	return metadataSession;
+}
+
+function cancelMetadataSession(): void {
+	metadataSession?.cancel();
+	metadataRouteKey = null;
+	metadataTouchPending = false;
+}
+
+function syncMetadataSession(pathname: string, productId: string | null): void {
+	// A reserved refresh URL must prove worker ownership before any sample can
+	// touch lastSeen or omit requireExisting. Invalid/failed whoami stays closed.
+	if (refreshHintedAtDocumentStart && refreshClassification !== 'confirmed') {
+		cancelMetadataSession();
+		return;
 	}
+	if (!productId) {
+		cancelMetadataSession();
+		return;
+	}
+	const liveProductId = gameRefFromPath(location.pathname)?.productId ?? null;
+	// Never combine a stamped product id with a live path that no longer matches.
+	if (!metadataSampleMatchesLiveRoute({ pathname, productId }, location.pathname, liveProductId)) {
+		cancelMetadataSession();
+		return;
+	}
+	const surface = detectGameSurface(location.href);
+	if (!surface) {
+		cancelMetadataSession();
+		return;
+	}
+	// Refresh jobs only sample the product they were opened for.
+	if (refreshContext && refreshContext.productId !== productId) {
+		cancelMetadataSession();
+		return;
+	}
+	const key = metadataKey(pathname, productId);
+	// Same-route re-resolve (store change / selection): keep session, no retouch.
+	if (key === metadataRouteKey) return;
+
+	metadataRouteKey = key;
+	// Real visits touch lastSeen once; background refresh never does.
+	metadataTouchPending = refreshContext ? false : true;
+	if (refreshContext) resetRefreshTracking();
+	const ctx = gameContextFromUrl(location.href);
+	// Prefer stamped slug when context still matches the stamp product.
+	const slug = ctx?.productId === productId ? (ctx.slug ?? '') : '';
+	const locale = ctx?.productId === productId ? ctx.locale : undefined;
+	const session = ensureMetadataSession();
+	session.enterRoute({
+		pathname,
+		productId,
+		surface,
+		slug,
+		locale,
+		// Worker allows 15s per attempt; content finishes at 12s so report arrives
+		// before coordinator advances this surface.
+		...(refreshContext ? { maxDurationMs: 12_000 } : {}),
+	});
 }
 
 // Serialize resolveAndPost: init, the 1s nav poll, and onProfilesChanged can all
@@ -138,7 +384,6 @@ function extractGameImageUrl(): string {
 let resolveChain: Promise<void> = Promise.resolve();
 let retryTimer: ReturnType<typeof setTimeout> | null = null;
 const selectionCoordinator = new SelectionCoordinator();
-const metadataRetries = new MetadataRetryCoordinator();
 let tabWriteChain: Promise<void> = Promise.resolve();
 
 /** Serialize session writes so a newer explicit selection always writes last. */
@@ -270,17 +515,42 @@ async function mutateDurable(command: ProfilesMutationCommand): Promise<boolean>
  * `isNavigation` distinguishes a nav from init/store so the auto-load toast only
  * fires when we NAVIGATE into a new game (not on initial load or a store edit).
  */
+/**
+ * Abort a resolve whose immutable route stamp no longer matches the live SPA
+ * location. Cancels any metadata session still bound to the stale stamp and
+ * queues a fresh resolve for the new route.
+ */
+function abortStaleRouteResolve(routePathname: string, routeProductId: string | null): boolean {
+	const livePath = location.pathname;
+	const liveProductId = gameRefFromPath(livePath)?.productId ?? null;
+	if (livePath === routePathname && liveProductId === routeProductId) return false;
+	// Stale stamp: never publish old product with current path.
+	if (
+		metadataRouteKey != null &&
+		(routeProductId == null || metadataKey(routePathname, routeProductId) === metadataRouteKey)
+	) {
+		cancelMetadataSession();
+	}
+	scheduleResolve(true);
+	return true;
+}
+
 async function resolveAndPost(isNavigation: boolean, resolutionGeneration: number): Promise<void> {
-	const ref = gameRefFromPath(location.pathname);
+	// Immutable route stamp captured at resolve start — never re-read path for
+	// product identity mid-flight; only revalidate against live location.
+	const routePathname = location.pathname;
+	const ref = gameRefFromPath(routePathname);
 	const nextProductId = ref?.productId ?? null;
 	const nextSlug = ref?.slug ?? null;
 	const enteredNewGame = isNavigation && nextProductId != null && nextProductId !== productId;
 
 	const fresh = await readProfilesAuthority();
+	if (abortStaleRouteResolve(routePathname, nextProductId)) return;
 
 	// Explicit choice survives same-document SPA navigation only. A full reload
 	// gets a new token, ignores stale session data, then overwrites it below.
 	const tab = tabId != null && frameId != null ? await readTabProfile(tabId, frameId) : null;
+	if (abortStaleRouteResolve(routePathname, nextProductId)) return;
 	const override = explicitOverrideForDocument(tab, documentToken, nextProductId);
 	const resolvedId = resolveProfileId(fresh, nextProductId, override);
 	// Carry explicit:true forward ONLY when this tab's explicit pick was actually
@@ -291,6 +561,7 @@ async function resolveAndPost(isNavigation: boolean, resolutionGeneration: numbe
 	// A newer explicit selection owns this tab. Do not let stale resolution publish
 	// or write over it after storage awaits.
 	if (!selectionCoordinator.canCommitResolution(resolutionGeneration)) return;
+	if (abortStaleRouteResolve(routePathname, nextProductId)) return;
 
 	// Publish the freshly-resolved context to module scope. Everything below this
 	// point uses the LOCALS (nextProductId/nextSlug/resolvedId), not the module
@@ -314,47 +585,21 @@ async function resolveAndPost(isNavigation: boolean, resolutionGeneration: numbe
 			documentToken,
 			explicit,
 		});
+		if (abortStaleRouteResolve(routePathname, nextProductId)) return;
 	}
 
-	// Seen-games (durable label registry + poster art). Capture the human name and
-	// box art once per game per load; only write when something actually differs.
-	if (nextProductId) {
-		const name = titleGameName(document.title);
-		const imageUrl = extractGameImageUrl();
-		const needsTouch = !touchedGames.has(nextProductId);
-		const needsName = name !== '' && !capturedNames.has(nextProductId);
-		const needsImage = imageUrl !== '' && !capturedImages.has(nextProductId);
-		if (needsTouch || needsName || needsImage) {
-			const committed = await mutateDurable({
-				type: 'observe-seen-game',
-				productId: nextProductId,
-				observation: {
-					...(name ? { name } : {}),
-					...(nextSlug ? { slug: nextSlug } : {}),
-					...(imageUrl ? { imageUrl } : {}),
-					touchLastSeen: needsTouch,
-				},
-			});
-			if (committed && needsTouch) touchedGames.add(nextProductId);
-			if (committed && name) capturedNames.add(nextProductId);
-			if (committed && imageUrl) capturedImages.add(nextProductId);
-		}
-		const existingGame = fresh.seenGames[nextProductId];
-		const metadataMissing =
-			(!capturedNames.has(nextProductId) && !existingGame?.name) ||
-			(!capturedImages.has(nextProductId) && !existingGame?.imageUrl);
-		if (metadataMissing) {
-			metadataRetries.scheduleRetry(nextProductId, true, () => scheduleResolve(false));
-		} else {
-			metadataRetries.complete(nextProductId);
-		}
-	}
+	// Identity-bound metadata: use the resolve stamp (not a re-read of location)
+	// so we never combine current path with an old product id.
+	if (abortStaleRouteResolve(routePathname, nextProductId)) return;
+	syncMetadataSession(routePathname, nextProductId);
 
 	// Mutation replies are acknowledgements only. Reread both authorities right
 	// before final publication: explicit selection can arrive while this resolve
 	// waits on metadata persistence.
 	const finalState = await readProfilesAuthority();
+	if (abortStaleRouteResolve(routePathname, nextProductId)) return;
 	const finalTab = tabId != null && frameId != null ? await readTabProfile(tabId, frameId) : null;
+	if (abortStaleRouteResolve(routePathname, nextProductId)) return;
 	if (!selectionCoordinator.canCommitResolution(resolutionGeneration)) return;
 	const finalOverride = explicitOverrideForDocument(finalTab, documentToken, nextProductId);
 	const finalId = resolveProfileId(finalState, nextProductId, finalOverride);
@@ -374,11 +619,12 @@ async function resolveAndPost(isNavigation: boolean, resolutionGeneration: numbe
 			documentToken,
 			explicit: finalOverride != null && finalId === finalOverride,
 		});
+		if (abortStaleRouteResolve(routePathname, nextProductId)) return;
 	}
 	postResolved();
 
 	// Auto-load toast only when navigation enters a game with a per-game default.
-	if (enteredNewGame && finalState.gameDefaults[nextProductId] === finalId) {
+	if (enteredNewGame && nextProductId && finalState.gameDefaults[nextProductId] === finalId) {
 		const profileName = finalState.profiles.find((p) => p.id === finalId)?.name ?? '';
 		const gameName =
 			finalState.seenGames[nextProductId]?.name ?? gameNameFromTitle('', nextSlug ?? '');
@@ -469,37 +715,75 @@ async function setEnabledFromMain(enabled: boolean): Promise<void> {
 
 /**
  * Acquire this tab's id from the service worker (sender.tab.id is only knowable
- * there). Promise form, guarded: if chrome.runtime / sendMessage is unavailable
- * or the worker doesn't answer, tabId stays null and session reads/writes no-op
- * gracefully — resolution then just uses the global default.
+ * there). Also learns top-frame refresh context before the first resolve so
+ * background refresh never touches lastSeen. Promise form, guarded: if
+ * chrome.runtime / sendMessage is unavailable or the worker doesn't answer,
+ * tabId stays null and session reads/writes no-op gracefully.
  */
 async function acquireTabId(): Promise<void> {
-	try {
-		const res = (await chrome.runtime?.sendMessage?.({ __padmonk: 'whoami' })) as
-			| { tabId?: number | null; frameId?: number | null }
-			| undefined;
-		tabId = typeof res?.tabId === 'number' ? res.tabId : null;
-		frameId = typeof res?.frameId === 'number' ? res.frameId : null;
-	} catch {
-		tabId = null;
-		frameId = null;
+	// Worker may still be starting while a temporary tab reaches document_start.
+	// Retry boundedly, but never classify a hinted document as normal on failure.
+	const attempts = refreshHintedAtDocumentStart ? 3 : 1;
+	for (let attempt = 0; attempt < attempts; attempt += 1) {
+		try {
+			const res = (await chrome.runtime?.sendMessage?.({ __padmonk: 'whoami' })) as
+				| { tabId?: number | null; frameId?: number | null; refresh?: unknown }
+				| undefined;
+			tabId = typeof res?.tabId === 'number' ? res.tabId : null;
+			frameId = typeof res?.frameId === 'number' ? res.frameId : null;
+			// Refresh context is top-frame only; child frames never receive it.
+			const nextRefresh =
+				frameId === 0 && isWhoamiRefreshContext(res?.refresh) ? res.refresh : null;
+			if (nextRefresh) {
+				if (
+					!refreshContext ||
+					refreshContext.jobId !== nextRefresh.jobId ||
+					refreshContext.attemptSurface !== nextRefresh.attemptSurface
+				) {
+					refreshContext = nextRefresh;
+					resetRefreshTracking();
+				}
+				refreshClassification = refreshHintedAtDocumentStart ? 'confirmed' : 'not-hinted';
+				return;
+			}
+			if (!refreshHintedAtDocumentStart) {
+				refreshContext = null;
+				return;
+			}
+		} catch {
+			if (!refreshHintedAtDocumentStart) {
+				tabId = null;
+				frameId = null;
+				refreshContext = null;
+				return;
+			}
+		}
+		if (attempt + 1 < attempts) await new Promise<void>((resolve) => setTimeout(resolve, 250));
 	}
+	// Hinted-but-unconfirmed means no session, no metadata sampling, no mutation.
+	refreshContext = null;
+	refreshClassification = refreshHintedAtDocumentStart ? 'failed' : 'not-hinted';
 }
 
-// Initial load: learn our tabId first (so the resolved TabProfile can be keyed),
-// then resolve + post. Either branch still resolves so MAIN gets a config.
+// Initial load: learn our tabId (+ optional refresh context) first so the
+// resolved TabProfile can be keyed and refresh never touches lastSeen.
+// Either branch still resolves so MAIN gets a config.
 void acquireTabId().then(
 	() => scheduleResolve(false),
 	() => scheduleResolve(false),
 );
 
 // Navigation watch: Xbox is an SPA and the bridge loads once. Poll the pathname
-// (mirrors inject.ts's 1s URL poll) and re-resolve on a change.
+// (mirrors inject.ts's 1s URL poll) and re-resolve on a change. Re-learn whoami
+// so multi-surface refresh attempts pick up the new attemptSurface.
 let lastPath = location.pathname;
 setInterval(() => {
 	if (location.pathname === lastPath) return;
 	lastPath = location.pathname;
-	scheduleResolve(true);
+	void acquireTabId().then(
+		() => scheduleResolve(true),
+		() => scheduleResolve(true),
+	);
 }, 1000);
 
 // Store-change watch: any Options/popup edit re-resolves this tab and re-posts.

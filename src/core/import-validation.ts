@@ -2,6 +2,8 @@
 // Normalizers recover trusted stored data. These guards reject malformed wire data
 // before it can replace durable state.
 
+import { seenGameImageImportValid } from './game-art';
+import { seenGameLocaleImportValid } from './game-locale';
 import { locales } from './i18n';
 import type { Action, Bindings, Combo } from './types';
 
@@ -79,13 +81,30 @@ export function isSeenGames(value: unknown): boolean {
 			([productId, entry]) =>
 				isNonEmptyString(productId) &&
 				isRecord(entry) &&
-				hasOnlyKeys(entry, ['name', 'slug', 'lastSeen', 'imageUrl']) &&
+				hasOnlyKeys(entry, [
+					'name',
+					'slug',
+					'lastSeen',
+					'imageUrl',
+					'surface',
+					'imageKind',
+					'locale',
+				]) &&
 				// Touch-only observations intentionally create a canonical placeholder
 				// before title/slug metadata arrives. Preserve empty strings losslessly.
 				typeof entry.name === 'string' &&
 				typeof entry.slug === 'string' &&
 				isFiniteNumber(entry.lastSeen) &&
-				(!('imageUrl' in entry) || isNonEmptyString(entry.imageUrl)),
+				(!('imageUrl' in entry) || isNonEmptyString(entry.imageUrl)) &&
+				(!('surface' in entry) ||
+					entry.surface === 'xbox-play' ||
+					entry.surface === 'play-preview') &&
+				(!('imageKind' in entry) ||
+					entry.imageKind === 'poster' ||
+					entry.imageKind === 'tile' ||
+					entry.imageKind === 'hero') &&
+				seenGameImageImportValid(entry) &&
+				seenGameLocaleImportValid(entry),
 		)
 	);
 }

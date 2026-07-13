@@ -13,6 +13,7 @@ let localStore: Store;
 let messageListener: MessageListener | undefined;
 let finishLocalSet: (() => void) | undefined;
 let sessionSetAccessLevel: ReturnType<typeof vi.fn>;
+let sessionGet: ReturnType<typeof vi.fn>;
 
 const contentSender = {
 	id: 'test',
@@ -47,6 +48,9 @@ function installChrome(state: ProfilesState): void {
 	sessionSetAccessLevel = vi.fn(() => Promise.resolve());
 	const syncStore: Store = {};
 	const sessionStore: Store = {};
+	sessionGet = vi.fn((key: string, cb: (items: Store) => void) => {
+		cb(key in sessionStore ? { [key]: sessionStore[key] } : {});
+	});
 	const local = makeImmediateArea(() => localStore);
 	local.set = (items, cb) => {
 		finishLocalSet = () => {
@@ -74,6 +78,7 @@ function installChrome(state: ProfilesState): void {
 			sync: makeImmediateArea(() => syncStore),
 			session: {
 				...makeImmediateArea(() => sessionStore),
+				get: sessionGet,
 				setAccessLevel: sessionSetAccessLevel,
 			},
 			onChanged: { addListener: vi.fn(), removeListener: vi.fn() },
@@ -81,7 +86,9 @@ function installChrome(state: ProfilesState): void {
 		action: { setIcon: vi.fn(() => Promise.resolve()), setTitle: vi.fn(() => Promise.resolve()) },
 		tabs: {
 			onRemoved: { addListener: vi.fn() },
-			create: vi.fn(() => Promise.resolve()),
+			create: vi.fn((_options, callback: (tab: { id: number }) => void) => callback({ id: 41 })),
+			update: vi.fn((_tabId, _options, callback: () => void) => callback()),
+			remove: vi.fn((_tabId, callback: () => void) => callback()),
 		},
 	};
 }
@@ -234,6 +241,132 @@ describe('service-worker profiles mutation relay', () => {
 		});
 	});
 
+	it('allows destructive game removal only from Options', async () => {
+		const productId = '9N872NBW5XG5';
+		const state = localStore.profiles as ProfilesState;
+		state.seenGames[productId] = { name: 'Call of Duty', slug: 'call-of-duty', lastSeen: 1 };
+		state.gameDefaults[productId] = state.profiles[0].id;
+		await import('../src/background/service-worker');
+
+		const accepted = vi.fn();
+		messageListener?.(
+			{
+				__padmonk: 'profiles-mutation',
+				command: { type: 'remove-seen-game', productId },
+			},
+			optionsSender,
+			accepted,
+		);
+		await flushMicrotasks();
+		expect(finishLocalSet).toBeTypeOf('function');
+		finishLocalSet?.();
+		await flushMicrotasks();
+		expect(accepted).toHaveBeenCalledWith({ ok: true });
+		expect((localStore.profiles as ProfilesState).seenGames[productId]).toBeUndefined();
+		expect((localStore.profiles as ProfilesState).gameDefaults[productId]).toBeUndefined();
+
+		const command = {
+			__padmonk: 'profiles-mutation',
+			command: { type: 'remove-seen-game', productId },
+		};
+		for (const sender of [
+			{ id: 'test', url: 'chrome-extension://test/src/popup/index.html' },
+			contentSender,
+			{ ...contentSender, frameId: 1 },
+			{ id: 'attacker', url: 'https://attacker.example/' },
+		]) {
+			const rejected = vi.fn();
+			messageListener?.(command, sender as chrome.runtime.MessageSender, rejected);
+			expect(rejected).toHaveBeenCalledWith({
+				ok: false,
+				error: 'Unauthorized profiles mutation',
+			});
+		}
+	});
+
+	it('allows clear-all-game-defaults only from top-level Options', async () => {
+		const state = localStore.profiles as ProfilesState;
+		state.gameDefaults.GAME1 = state.profiles[0].id;
+		await import('../src/background/service-worker');
+		const command = {
+			__padmonk: 'profiles-mutation',
+			command: { type: 'clear-all-game-defaults' },
+		};
+
+		const accepted = vi.fn();
+		messageListener?.(command, optionsSender, accepted);
+		await flushMicrotasks();
+		expect(finishLocalSet).toBeTypeOf('function');
+		finishLocalSet?.();
+		await flushMicrotasks();
+		expect(accepted).toHaveBeenCalledWith({ ok: true });
+		expect((localStore.profiles as ProfilesState).gameDefaults).toEqual({});
+
+		for (const sender of [
+			{ id: 'test', url: 'chrome-extension://test/src/popup/index.html' },
+			contentSender,
+			{ ...optionsSender, tab: { id: 7 }, frameId: 1 },
+			{ id: 'attacker', url: 'https://attacker.example/' },
+		]) {
+			const rejected = vi.fn();
+			messageListener?.(command, sender as chrome.runtime.MessageSender, rejected);
+			expect(rejected).toHaveBeenCalledWith({
+				ok: false,
+				error: 'Unauthorized profiles mutation',
+			});
+		}
+	});
+
+	it('ACKs durable removal before slow refresh-tab cleanup, then returns cancellation result', async () => {
+		const productId = '9N872NBW5XG5';
+		const state = localStore.profiles as ProfilesState;
+		state.seenGames[productId] = {
+			name: 'Call of Duty',
+			slug: 'call-of-duty',
+			lastSeen: 1,
+			surface: 'xbox-play',
+		};
+		let finishTabRemove!: () => void;
+		(chrome.tabs.remove as ReturnType<typeof vi.fn>).mockImplementationOnce(
+			(_tabId: number, callback: () => void) => {
+				finishTabRemove = callback;
+			},
+		);
+		await import('../src/background/service-worker');
+
+		const refresh = vi.fn();
+		messageListener?.({ __padmonk: 'refresh-game-metadata', productId }, optionsSender, refresh);
+		await flushMicrotasks();
+		expect(chrome.tabs.create).toHaveBeenCalledOnce();
+
+		const removed = vi.fn();
+		messageListener?.(
+			{
+				__padmonk: 'profiles-mutation',
+				command: { type: 'remove-seen-game', productId },
+			},
+			optionsSender,
+			removed,
+		);
+		await flushMicrotasks();
+		expect(removed).not.toHaveBeenCalled();
+		expect(chrome.tabs.remove).not.toHaveBeenCalled();
+		expect(refresh).not.toHaveBeenCalled();
+
+		finishLocalSet?.();
+		await flushMicrotasks();
+		expect(removed).toHaveBeenCalledTimes(1);
+		expect(removed).toHaveBeenCalledWith({ ok: true });
+		expect((localStore.profiles as ProfilesState).revision).toBe(1);
+		expect(chrome.tabs.remove).toHaveBeenCalledWith(41, expect.any(Function));
+		expect(refresh).not.toHaveBeenCalled();
+
+		finishTabRemove();
+		await flushMicrotasks();
+		expect(refresh).toHaveBeenCalledTimes(1);
+		expect(refresh).toHaveBeenCalledWith({ status: 'failed', message: 'Refresh cancelled' });
+	});
+
 	it('rejects hostile or cross-game content mutation routes before storage writes', async () => {
 		await import('../src/background/service-worker');
 		const profileId = (localStore.profiles as ProfilesState).profiles[0].id;
@@ -277,6 +410,39 @@ describe('service-worker profiles mutation relay', () => {
 		});
 		expect(finishLocalSet).toBeUndefined();
 		expect((localStore.profiles as ProfilesState).globals.enabled).toBe(true);
+	});
+
+	it('authorizes observe-seen-game on declared legacy xbox/cloud/play launch route', async () => {
+		await import('../src/background/service-worker');
+		const sendResponse = vi.fn();
+		const launchUrl = 'https://www.xbox.com/en-US/xbox/cloud/play/launch/9N872NBW5XG5/call-of-duty';
+		const keepChannelOpen = messageListener?.(
+			{
+				__padmonk: 'profiles-mutation',
+				command: {
+					type: 'observe-seen-game',
+					productId: '9N872NBW5XG5',
+					observation: { name: 'Call of Duty', touchLastSeen: true },
+				},
+			},
+			{
+				id: 'test',
+				tab: { id: 7, url: launchUrl },
+				frameId: 0,
+				url: launchUrl,
+			} as chrome.runtime.MessageSender,
+			sendResponse,
+		);
+
+		expect(keepChannelOpen).toBe(true);
+		await flushMicrotasks();
+		expect(finishLocalSet).toBeTypeOf('function');
+		finishLocalSet?.();
+		await flushMicrotasks();
+		expect(sendResponse).toHaveBeenCalledWith({ ok: true });
+		expect((localStore.profiles as ProfilesState).seenGames['9N872NBW5XG5']?.name).toBe(
+			'Call of Duty',
+		);
 	});
 
 	it('accepts Fortnite metadata mutation when sender URL is the exact launch route', async () => {
@@ -489,6 +655,7 @@ describe('service-worker profiles mutation relay', () => {
 			{ id: 'test', tab: { id: 7 }, frameId: 3, url } as chrome.runtime.MessageSender,
 			sendResponse,
 		);
+		await flushMicrotasks();
 		expect(sendResponse).toHaveBeenCalledWith({ tabId: 7, frameId: 3 });
 	});
 
@@ -505,6 +672,147 @@ describe('service-worker profiles mutation relay', () => {
 			{ id: 'test', tab: { id: 7 }, frameId: 3, url } as chrome.runtime.MessageSender,
 			sendResponse,
 		);
+		await flushMicrotasks();
 		expect(sendResponse).toHaveBeenCalledWith({ tabId: null, frameId: null });
+	});
+
+	it('gates Options refresh until startup stale-marker cleanup snapshot completes', async () => {
+		let releaseCleanupSnapshot!: () => void;
+		const chromeSession = (
+			globalThis as unknown as {
+				chrome: {
+					storage: { session: { get: (keys: unknown, callback: (items: Store) => void) => void } };
+				};
+			}
+		).chrome.storage.session;
+		chromeSession.get = vi.fn((_keys: unknown, callback: (items: Store) => void) => {
+			releaseCleanupSnapshot = () => callback({});
+		});
+		(localStore.profiles as ProfilesState).seenGames['9N872NBW5XG5'] = {
+			name: 'Call of Duty',
+			slug: 'call-of-duty',
+			lastSeen: 1,
+			surface: 'xbox-play',
+		};
+		await import('../src/background/service-worker');
+		const response = vi.fn();
+		messageListener?.(
+			{ __padmonk: 'refresh-game-metadata', productId: '9N872NBW5XG5' },
+			optionsSender,
+			response,
+		);
+		await flushMicrotasks();
+		expect(chrome.tabs.create).not.toHaveBeenCalled();
+		releaseCleanupSnapshot();
+		await flushMicrotasks();
+		expect(chrome.tabs.create).toHaveBeenCalledOnce();
+	});
+
+	it('fails refresh after stale-marker snapshot failure and retries cleanup on next request', async () => {
+		(localStore.profiles as ProfilesState).seenGames['9N872NBW5XG5'] = {
+			name: 'Call of Duty',
+			slug: 'call-of-duty',
+			lastSeen: 1,
+			surface: 'xbox-play',
+		};
+		const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+		sessionGet.mockImplementationOnce(() => {
+			throw new Error('session snapshot unavailable');
+		});
+		sessionGet.mockImplementationOnce(() => {
+			throw new Error('session snapshot unavailable');
+		});
+		await import('../src/background/service-worker');
+		await flushMicrotasks();
+		const blocked = vi.fn();
+		messageListener?.(
+			{ __padmonk: 'refresh-game-metadata', productId: '9N872NBW5XG5' },
+			optionsSender,
+			blocked,
+		);
+		await flushMicrotasks();
+		expect(blocked).toHaveBeenCalledWith({
+			status: 'failed',
+			message: 'session snapshot unavailable',
+		});
+		expect(chrome.tabs.create).not.toHaveBeenCalled();
+
+		const retried = vi.fn();
+		messageListener?.(
+			{ __padmonk: 'refresh-game-metadata', productId: '9N872NBW5XG5' },
+			optionsSender,
+			retried,
+		);
+		await flushMicrotasks();
+		expect(chrome.tabs.create).toHaveBeenCalledOnce();
+		warn.mockRestore();
+	});
+
+	it('allows refresh only from Options and exposes refresh context only to its top frame', async () => {
+		await import('../src/background/service-worker');
+		const unauthorized = vi.fn();
+		messageListener?.(
+			{ __padmonk: 'refresh-game-metadata', productId: '9N872NBW5XG5' },
+			{
+				id: 'test',
+				url: 'chrome-extension://test/src/popup/index.html',
+			} as chrome.runtime.MessageSender,
+			unauthorized,
+		);
+		expect(unauthorized).toHaveBeenCalledWith({
+			status: 'failed',
+			message: 'Unauthorized refresh sender',
+		});
+
+		(localStore.profiles as ProfilesState).seenGames['9N872NBW5XG5'] = {
+			name: 'Call of Duty',
+			slug: 'call-of-duty',
+			lastSeen: 1,
+			surface: 'xbox-play',
+		};
+		const accepted = vi.fn();
+		const open = messageListener?.(
+			{ __padmonk: 'refresh-game-metadata', productId: '9n872nbw5xg5' },
+			optionsSender,
+			accepted,
+		);
+		expect(open).toBe(true);
+		await flushMicrotasks();
+
+		const top = vi.fn();
+		messageListener?.(
+			{ __padmonk: 'whoami' },
+			{
+				id: 'test',
+				tab: { id: 41, url: 'https://www.xbox.com/en-US/play/games/call-of-duty/9N872NBW5XG5' },
+				frameId: 0,
+				url: 'https://www.xbox.com/en-US/play/games/call-of-duty/9N872NBW5XG5',
+			} as chrome.runtime.MessageSender,
+			top,
+		);
+		await flushMicrotasks();
+		expect(top).toHaveBeenCalledWith({
+			tabId: 41,
+			frameId: 0,
+			refresh: {
+				jobId: expect.any(String),
+				productId: '9N872NBW5XG5',
+				attemptSurface: 'xbox-play',
+			},
+		});
+
+		const child = vi.fn();
+		messageListener?.(
+			{ __padmonk: 'whoami' },
+			{
+				id: 'test',
+				tab: { id: 41, url: 'https://www.xbox.com/en-US/play/games/call-of-duty/9N872NBW5XG5' },
+				frameId: 1,
+				url: 'https://www.xbox.com/en-US/play/games/call-of-duty/9N872NBW5XG5',
+			} as chrome.runtime.MessageSender,
+			child,
+		);
+		await flushMicrotasks();
+		expect(child).toHaveBeenCalledWith({ tabId: 41, frameId: 1 });
 	});
 });
