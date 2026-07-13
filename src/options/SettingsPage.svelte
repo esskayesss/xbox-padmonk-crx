@@ -62,11 +62,13 @@
 
 	let {
 		active = true,
+		importBlocked = false,
 		onImportPendingChange = () => {},
 		onSavePendingChange = () => {},
 		onStructuralPendingChange = () => {},
 	}: {
 		active?: boolean;
+		importBlocked?: boolean;
 		onImportPendingChange?: (pending: boolean) => void;
 		onSavePendingChange?: (pending: boolean) => void;
 		onStructuralPendingChange?: (pending: boolean) => void;
@@ -124,6 +126,7 @@
 	// Saving blocks authority-changing actions, not local draft edits.
 	const editLocked = $derived(!ready || importPending || structuralPending);
 	const actionLocked = $derived(editLocked || savePending);
+	const importLocked = $derived(actionLocked || importBlocked);
 	let singleProfileImportGeneration = 0;
 	let savedTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -144,12 +147,12 @@
 
 	const profileImporter = new SingleProfileImportController<SingleProfileImportStamp>({
 		begin: () => {
-			if (actionLocked) return null;
+			if (importLocked) return null;
 			singleProfileImportGeneration++;
 			return singleProfileImportStamp();
 		},
 		isCurrent: (stamp) =>
-			!actionLocked && isCurrentSingleProfileImport(stamp, singleProfileImportStamp()),
+			!importLocked && isCurrentSingleProfileImport(stamp, singleProfileImportStamp()),
 		apply: (text) => applyConfigToDraft(profileToConfig(JSON.parse(text))),
 		onInvalidJson: (error) =>
 			alert(
@@ -679,11 +682,11 @@
 	}
 
 	function applyProfileText(text: string): void {
-		profileImporter.importText(text);
+		if (!importLocked) profileImporter.importText(text);
 	}
 
 	function importProfileFile(file: File): Promise<void> {
-		return profileImporter.importFile(file);
+		return importLocked ? Promise.resolve() : profileImporter.importFile(file);
 	}
 
 	function bundleExport(): unknown {
@@ -755,7 +758,7 @@
 	}
 
 	function importBundleFile(file: File): Promise<void> {
-		if (actionLocked) return Promise.resolve();
+		if (importLocked) return Promise.resolve();
 		return bundleImporter.importFile(file);
 	}
 
@@ -984,7 +987,7 @@
 	<ImportExportPanel
 		{locale}
 		{ready}
-		locked={actionLocked}
+		locked={importLocked}
 		{profileExport}
 		{bundleExport}
 		onApplyProfileText={applyProfileText}

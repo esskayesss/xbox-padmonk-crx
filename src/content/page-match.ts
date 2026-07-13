@@ -1,13 +1,19 @@
 // URL/path helpers for Xbox Cloud Gaming surfaces.
 
 import { prettifySlug } from '../core/labels';
+import { playLocaleFromPathname } from '../core/game-locale';
 
 /**
  * True on an active game stream route. Used only to fade the HUD during play,
  * not on dashboards or tester pages.
  */
 export function isActiveGamePath(pathname: string): boolean {
-	return /\/play\/launch\//.test(pathname) || /^\/stream\//.test(pathname);
+	// Active stream only (HUD fade). Preview /products is not in-game.
+	return (
+		/\/play\/launch\//.test(pathname) ||
+		/\/xbox\/cloud\/play\/launch\//.test(pathname) ||
+		/^\/stream\//.test(pathname)
+	);
 }
 
 /**
@@ -18,37 +24,98 @@ export function isActiveGamePath(pathname: string): boolean {
  */
 export const PRODUCT_ID_RE = /^(?=[0-9A-Z]{12}$)(?=.*[0-9])[0-9A-Z]{12}$/;
 
+const PRODUCT_ID_LENIENT_RE = /^(?=[0-9A-Za-z]{12}$)(?=.*[0-9])[0-9A-Za-z]{12}$/;
+
+/** Normalize a path segment to canonical uppercase product id, or null. */
+export function normalizeProductIdSegment(segment: string): string | null {
+	const s = segment.trim();
+	if (!PRODUCT_ID_LENIENT_RE.test(s)) return null;
+	const upper = s.toUpperCase();
+	return PRODUCT_ID_RE.test(upper) ? upper : null;
+}
+
 /** A game's permanent product id plus its (localized, label-only) slug. */
 export interface GameRef {
 	productId: string;
 	slug: string;
 }
 
+const SAFE_SLUG_SEGMENT_RE = /^[a-zA-Z0-9][a-zA-Z0-9._~-]*$/;
+
+/** Preserve a localized slug path segment when URL-safe; otherwise omit. */
+export function safeSlugFromPathSegment(segment: string | undefined): string {
+	if (!segment || !segment.trim()) return '';
+	const trimmed = segment.trim();
+	if (PRODUCT_ID_LENIENT_RE.test(trimmed)) return '';
+	return SAFE_SLUG_SEGMENT_RE.test(trimmed) ? trimmed : '';
+}
+
+function segments(pathname: string): string[] {
+	return pathname.split('/').filter((s) => s.length > 0);
+}
+
+function refFromPlayPreviewPath(pathname: string): GameRef | null {
+	const segs = segments(pathname);
+	if (segs[0] === 'products' || segs[0] === 'stream') {
+		const productId = normalizeProductIdSegment(segs[1] ?? '');
+		if (!productId) return null;
+		if (segs[3] !== undefined) return null;
+		return { productId, slug: safeSlugFromPathSegment(segs[2]) };
+	}
+	return null;
+}
+
+/** Index of the `play` segment for www.xbox.com routes (root /play or legacy /xbox/cloud/play). */
+function xboxPlaySegmentIndex(pathname: string, segs: string[]): number {
+	const locale = playLocaleFromPathname(pathname);
+	const start = locale ? 1 : 0;
+	if (segs[start] === 'play') return start;
+	if (segs[start] === 'xbox' && segs[start + 1] === 'cloud' && segs[start + 2] === 'play') {
+		return start + 2;
+	}
+	return -1;
+}
+
+function refFromXboxPlayPath(pathname: string): GameRef | null {
+	const segs = segments(pathname);
+	const playIdx = xboxPlaySegmentIndex(pathname, segs);
+	if (playIdx < 0) return null;
+	const kind = segs[playIdx + 1];
+	if (kind === 'games') {
+		const slugSeg = segs[playIdx + 2];
+		const idSeg = segs[playIdx + 3];
+		const productId = normalizeProductIdSegment(idSeg ?? '');
+		if (!productId) return null;
+		if (segs[playIdx + 4] !== undefined) return null;
+		return { productId, slug: safeSlugFromPathSegment(slugSeg) };
+	}
+	if (kind === 'launch') {
+		// Explicit launch templates only:
+		//   .../play/launch/<id>[/<slug>]
+		//   .../play/launch/<slug>/<id>  (observed Xbox SPA order, e.g. Fortnite)
+		if (segs[playIdx + 4] !== undefined) return null;
+		const a = segs[playIdx + 2];
+		const b = segs[playIdx + 3];
+		const idFirst = normalizeProductIdSegment(a ?? '');
+		if (idFirst) {
+			return { productId: idFirst, slug: safeSlugFromPathSegment(b) };
+		}
+		const idSecond = normalizeProductIdSegment(b ?? '');
+		if (idSecond) {
+			return { productId: idSecond, slug: safeSlugFromPathSegment(a) };
+		}
+		return null;
+	}
+	return null;
+}
+
 /**
- * Extract the product id + slug from a pathname, position-agnostically (plan §2).
- * The id position differs per surface:
- *   - legacy detail `/<loc>/play/games/<slug>/<id>` (slug BEFORE id)
- *   - legacy launch `/<loc>/play/launch/<id>/<slug>` (slug AFTER id)
- *   - new          `/stream/<id>/<slug>`             (slug AFTER id)
- *
- * Strategy: split on '/', find the first segment matching PRODUCT_ID_RE. The
- * slug is the segment immediately AFTER the id when it's a non-empty,
- * non-product-id segment; otherwise the segment immediately BEFORE. Returns null
- * when no segment matches the Big-ID shape.
+ * Extract product id + optional slug only from explicit Xbox game routes
+ * (preview /products, legacy /stream, localized or root /play/games|launch,
+ * and declared legacy /{locale}/xbox/cloud/play/games|launch).
  */
 export function gameRefFromPath(pathname: string): GameRef | null {
-	const segments = pathname.split('/').filter((s) => s.length > 0);
-	const idx = segments.findIndex((s) => PRODUCT_ID_RE.test(s));
-	if (idx === -1) return null;
-	const productId = segments[idx];
-
-	const after = segments[idx + 1];
-	const before = segments[idx - 1];
-	const pickable = (s: string | undefined): s is string =>
-		typeof s === 'string' && s.length > 0 && !PRODUCT_ID_RE.test(s);
-
-	const slug = pickable(after) ? after : pickable(before) ? before : '';
-	return { productId, slug };
+	return refFromPlayPreviewPath(pathname) ?? refFromXboxPlayPath(pathname);
 }
 
 /**

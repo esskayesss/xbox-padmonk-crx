@@ -4,6 +4,7 @@ import {
 	SCHEMA_VERSION,
 	addProfile,
 	applyProfilesMutation,
+	clearAllGameDefaults,
 	clearGameDefault,
 	createProfile,
 	deleteProfile,
@@ -11,6 +12,7 @@ import {
 	isCanonicalProfilesState,
 	normalizeProfilesState,
 	projectProfileConfig,
+	removeSeenGame,
 	renameProfile,
 	resolveProfileId,
 	setGameDefault,
@@ -317,6 +319,67 @@ describe('setGlobalDefault / setGameDefault / clearGameDefault', () => {
 		s = clearGameDefault(s, 'GAME1');
 		expect(s.gameDefaults).toEqual({});
 	});
+
+	it('clears all game defaults without changing other durable state', () => {
+		const state = normalizeProfilesState({
+			gameDefaults: { GAME1: 'a', GAME2: 'b' },
+			seenGames: { GAME1: { name: 'Halo', slug: 'halo', lastSeen: 17 } },
+			globals: { enabled: false },
+			globalDefaultProfileId: 'a',
+			profiles: [
+				{ id: 'a', name: 'Alpha' },
+				{ id: 'b', name: 'Beta' },
+			],
+		});
+		const next = applyProfilesMutation(state, { type: 'clear-all-game-defaults' });
+
+		expect(next.gameDefaults).toEqual({});
+		expect(next.seenGames).toEqual(state.seenGames);
+		expect(next.profiles).toEqual(state.profiles);
+		expect(next.globals).toEqual(state.globals);
+		expect(next.globalDefaultProfileId).toBe(state.globalDefaultProfileId);
+		expect(next.seenGames.GAME1.lastSeen).toBe(17);
+	});
+
+	it('is identity no-op when game defaults already empty', () => {
+		const state = twoProfileState();
+		expect(clearAllGameDefaults(state)).toBe(state);
+		expect(applyProfilesMutation(state, { type: 'clear-all-game-defaults' })).toBe(state);
+	});
+});
+
+describe('removeSeenGame', () => {
+	it('atomically removes listing and assignment while preserving unrelated authority', () => {
+		const state = normalizeProfilesState({
+			profiles: [
+				{ id: 'a', name: 'Alpha' },
+				{ id: 'b', name: 'Beta' },
+			],
+			globalDefaultProfileId: 'b',
+			gameDefaults: { GAME1: 'a', GAME2: 'b' },
+			seenGames: {
+				GAME1: { name: 'Halo', slug: 'halo', lastSeen: 1 },
+				GAME2: { name: 'Doom', slug: 'doom', lastSeen: 2 },
+			},
+			globals: { enabled: false },
+		});
+
+		const next = removeSeenGame(state, 'GAME1');
+		expect(next.seenGames.GAME1).toBeUndefined();
+		expect(next.gameDefaults.GAME1).toBeUndefined();
+		expect(next.seenGames.GAME2).toEqual(state.seenGames.GAME2);
+		expect(next.gameDefaults.GAME2).toBe('b');
+		expect(next.globalDefaultProfileId).toBe('b');
+		expect(next.globals.enabled).toBe(false);
+	});
+
+	it('removes an unmapped listing and treats unknown product as an identity no-op', () => {
+		const state = normalizeProfilesState({
+			seenGames: { GAME1: { name: 'Halo', slug: 'halo', lastSeen: 1 } },
+		});
+		expect(removeSeenGame(state, 'GAME1').seenGames.GAME1).toBeUndefined();
+		expect(removeSeenGame(state, 'GAME2')).toBe(state);
+	});
 });
 
 describe('observeSeenGame', () => {
@@ -337,13 +400,13 @@ describe('observeSeenGame', () => {
 		const firstSeen = s.seenGames.GAME1.lastSeen;
 		s = observeSeenGame(s, 'GAME1', {
 			name: 'Halo',
-			imageUrl: 'https://image/late.jpg',
+			imageUrl: 'https://store-images.s-microsoft.com/image/apps.1.2.late.png',
 			touchLastSeen: false,
 		});
 		expect(s.seenGames.GAME1).toMatchObject({
 			name: 'Halo',
 			slug: 'halo-infinite',
-			imageUrl: 'https://image/late.jpg',
+			imageUrl: 'https://store-images.s-microsoft.com/image/apps.1.2.late.png',
 			lastSeen: firstSeen,
 		});
 		now.mockRestore();
@@ -354,7 +417,7 @@ describe('observeSeenGame', () => {
 		s = observeSeenGame(s, 'GAME1', {
 			name: 'Halo Infinite',
 			slug: 'halo-infinite',
-			imageUrl: 'https://image/rich.jpg',
+			imageUrl: 'https://store-images.s-microsoft.com/image/apps.1.2.rich.png',
 			touchLastSeen: true,
 		});
 		const firstSeen = s.seenGames.GAME1.lastSeen;
@@ -366,7 +429,7 @@ describe('observeSeenGame', () => {
 		expect(s.seenGames.GAME1).toMatchObject({
 			name: 'Halo Infinite',
 			slug: 'halo-infinite',
-			imageUrl: 'https://image/rich.jpg',
+			imageUrl: 'https://store-images.s-microsoft.com/image/apps.1.2.rich.png',
 			lastSeen: firstSeen,
 		});
 	});

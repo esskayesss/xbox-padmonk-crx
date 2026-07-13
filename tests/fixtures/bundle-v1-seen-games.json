@@ -1,0 +1,33 @@
+{
+	"kind": "padmonk-bundle",
+	"version": 1,
+	"profiles": [
+		{
+			"id": "legacy",
+			"name": "Legacy",
+			"bindings": { "KeyW": { "t": "a", "a": 1, "v": -1 } },
+			"sensitivity": 80,
+			"smoothing": 12,
+			"aimMin": 12,
+			"aimCurve": 25,
+			"invertY": false,
+			"lockPointerOnClick": false
+		}
+	],
+	"globalDefaultProfileId": "legacy",
+	"gameDefaults": { "GAME-OLD": "legacy" },
+	"seenGames": {
+		"GAME-OLD": {
+			"name": "Halo Infinite",
+			"slug": "halo-infinite",
+			"lastSeen": 1700000000000,
+			"imageUrl": "https://store-images.s-microsoft.com/image/apps.123/halo"
+		}
+	},
+	"globals": {
+		"enabled": false,
+		"locale": "de",
+		"toggleCombo": { "code": "F7", "ctrl": false, "alt": false, "shift": false, "meta": false },
+		"helpCombo": { "code": "F10", "ctrl": false, "alt": false, "shift": false, "meta": false }
+	}
+}

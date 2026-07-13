@@ -6,6 +6,18 @@ padmonk lets desktop Chromium players use mouse and keyboard on Xbox Cloud Gamin
 
 This repo is for players, tinkerers, and contributors who want xCloud controls to feel less like menu wrestling and more like a proper loadout.
 
+## Chrome Web Store listing
+
+Play Xbox Cloud Gaming with mouse and keyboard through a virtual Xbox controller—no drivers or desktop helper needed.
+
+Map keys, mouse buttons, and wheel input to Xbox controls. Tune stick-style mouse aim with look speed, smoothing, deadzone lift, fine aim boost, and invert Y. Lock your pointer on click, release it with Esc, and keep your preferred bindings ready with named control profiles.
+
+Give each game its own default profile so padmonk loads your preferred setup when you return. Use Mapping to manage detected games, refresh cover art, reset assignments, and launch directly into Xbox Cloud Gaming.
+
+Your controls stay in browser storage. No account. No telemetry.
+
+Desktop Chrome or Edge required. Xbox Cloud Gaming availability, subscription, and game support remain subject to Xbox and regional availability.
+
 ## What it does
 
 - Maps WASD to left stick movement.

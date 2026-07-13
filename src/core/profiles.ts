@@ -47,6 +47,9 @@ import {
 import { CONTROLLER_ACTIONS, actionKey, buildDefaultBindings } from './controller-actions';
 import type { Locale } from '../paraglide/runtime.js';
 import type { Action, Bindings, Combo, Config } from './types';
+import { coerceSeenGameImageFields, mergeSeenGameImageFields } from './game-art';
+import { normalizePlayLocale } from './game-locale';
+import type { GameImageKind, GameSurface } from './game-surfaces';
 
 /** Schema marker persisted with the store; bump on a breaking shape change. */
 export const SCHEMA_VERSION = 1;
@@ -123,6 +126,12 @@ export interface SeenGame {
 	 * until art is seen, and never required for resolution — purely cosmetic.
 	 */
 	imageUrl?: string;
+	/** Xbox page surface where metadata was last observed. */
+	surface?: GameSurface;
+	/** Whether imageUrl was classified as box poster or square tile art. */
+	imageKind?: GameImageKind;
+	/** Locale segment from www.xbox.com/play routes when known (e.g. en-US). */
+	locale?: string;
 }
 
 /** The durable store persisted under the `profiles` key. */
@@ -498,11 +507,18 @@ export function normalizeProfilesState(raw: unknown): ProfilesState {
 	if (isRecord(src.seenGames)) {
 		for (const [k, v] of Object.entries(src.seenGames)) {
 			if (!isRecord(v)) continue;
+			const surface =
+				v.surface === 'xbox-play' || v.surface === 'play-preview' ? v.surface : undefined;
+			const image = coerceSeenGameImageFields(v.imageUrl, v.imageKind);
+			const locale = typeof v.locale === 'string' ? normalizePlayLocale(v.locale) : undefined;
 			seenGames[k] = {
 				name: typeof v.name === 'string' ? v.name : '',
 				slug: typeof v.slug === 'string' ? v.slug : '',
 				lastSeen: finiteNum(v.lastSeen, now),
-				...(typeof v.imageUrl === 'string' && v.imageUrl ? { imageUrl: v.imageUrl } : {}),
+				...(image.imageUrl ? { imageUrl: image.imageUrl } : {}),
+				...(image.imageKind ? { imageKind: image.imageKind } : {}),
+				...(surface ? { surface } : {}),
+				...(locale ? { locale } : {}),
 			};
 		}
 	}
@@ -722,6 +738,22 @@ export function clearGameDefault(state: ProfilesState, productId: string): Profi
 	return normalizeProfilesState({ ...state, gameDefaults });
 }
 
+/** Clear every per-game assignment while preserving all other state unchanged. */
+export function clearAllGameDefaults(state: ProfilesState): ProfilesState {
+	if (Object.keys(state.gameDefaults).length === 0) return state;
+	return normalizeProfilesState({ ...state, gameDefaults: {} });
+}
+
+/** Remove a Mapping row and its per-game assignment in one pure state transition. */
+export function removeSeenGame(state: ProfilesState, productId: string): ProfilesState {
+	if (!(productId in state.seenGames) && !(productId in state.gameDefaults)) return state;
+	const seenGames = { ...state.seenGames };
+	const gameDefaults = { ...state.gameDefaults };
+	delete seenGames[productId];
+	delete gameDefaults[productId];
+	return normalizeProfilesState({ ...state, seenGames, gameDefaults });
+}
+
 /**
  * Merge one page observation into a game registry entry. Observations are
  * deliberately partial: callers never send a stale whole record, so concurrent
@@ -731,6 +763,11 @@ export interface SeenGameObservation {
 	name?: string;
 	slug?: string;
 	imageUrl?: string;
+	surface?: GameSurface;
+	imageKind?: GameImageKind;
+	locale?: string;
+	/** Refresh-only guard: mutation is a no-op if user removed entry meanwhile. */
+	requireExisting?: boolean;
 	/** True only for first observation of this product in one page lifetime. */
 	touchLastSeen: boolean;
 }
@@ -741,8 +778,61 @@ function richerText(existing: string, incoming: string | undefined): string {
 	return candidate.length > existing.trim().length ? candidate : existing;
 }
 
-function richerGameName(existing: SeenGame | undefined, incoming: string | undefined): string {
+/**
+ * Name merge: trusted surface observations (identity-bound h1/route) replace the
+ * stored name even when shorter; legacy observations keep richer-name behavior.
+ */
+function mergeObservationName(
+	existing: SeenGame | undefined,
+	observation: SeenGameObservation,
+): string {
+	const incoming = observation.name?.trim() ?? '';
+	if (!incoming) return existing?.name ?? '';
+	if (observation.surface) return incoming;
 	return richerText(existing?.name ?? '', incoming);
+}
+
+/**
+ * Slug merge: validated route slug on a trusted surface replaces; otherwise keep
+ * the richer existing slug.
+ */
+function mergeObservationSlug(
+	existing: SeenGame | undefined,
+	observation: SeenGameObservation,
+): string {
+	const incoming = observation.slug?.trim() ?? '';
+	if (!incoming) return existing?.slug ?? '';
+	if (observation.surface) return incoming;
+	return richerText(existing?.slug ?? '', incoming);
+}
+
+/**
+ * Pure, single-source merge policy for partial live metadata observations.
+ * Empty samples never erase trusted name, slug, image, surface, or locale.
+ */
+export function mergeSeenGameObservation(
+	existing: SeenGame | undefined,
+	observation: SeenGameObservation,
+	now: number,
+): SeenGame {
+	const image = mergeSeenGameImageFields(existing, {
+		imageUrl: observation.imageUrl,
+		imageKind: observation.imageKind,
+	});
+	const surface = observation.surface ?? existing?.surface;
+	const locale =
+		(observation.locale ? normalizePlayLocale(observation.locale) : undefined) ?? existing?.locale;
+	return {
+		name: mergeObservationName(existing, observation),
+		slug: mergeObservationSlug(existing, observation),
+		// Real route visits touch once; later art/title enrichment preserves
+		// this timestamp rather than making sort order churn.
+		lastSeen: observation.touchLastSeen || !existing ? now : existing.lastSeen,
+		...(image.imageUrl ? { imageUrl: image.imageUrl } : {}),
+		...(image.imageKind ? { imageKind: image.imageKind } : {}),
+		...(surface ? { surface } : {}),
+		...(locale ? { locale } : {}),
+	};
 }
 
 /** Atomically merge a partial observation against current worker authority. */
@@ -752,18 +842,7 @@ export function observeSeenGame(
 	observation: SeenGameObservation,
 ): ProfilesState {
 	const existing = state.seenGames[productId];
-	const now = Date.now();
-	const name = richerGameName(existing, observation.name);
-	const slug = richerText(existing?.slug ?? '', observation.slug);
-	const imageUrl = observation.imageUrl?.trim() || existing?.imageUrl;
-	const game: SeenGame = {
-		name,
-		slug,
-		// Bridge permits exactly one touch/page. Later art/title enrichment preserves
-		// this timestamp rather than making sort order churn.
-		lastSeen: observation.touchLastSeen || !existing ? now : existing.lastSeen,
-		...(imageUrl ? { imageUrl } : {}),
-	};
+	const game = mergeSeenGameObservation(existing, observation, Date.now());
 	return normalizeProfilesState({
 		...state,
 		seenGames: { ...state.seenGames, [productId]: game },
@@ -786,6 +865,8 @@ export type ProfilesMutationCommand =
 	| { type: 'set-global-default'; profileId: string }
 	| { type: 'set-game-default'; productId: string; profileId: string }
 	| { type: 'clear-game-default'; productId: string }
+	| { type: 'clear-all-game-defaults' }
+	| { type: 'remove-seen-game'; productId: string }
 	| { type: 'observe-seen-game'; productId: string; observation: SeenGameObservation };
 
 /** Apply one ProfilesMutationCommand without I/O. */
@@ -816,6 +897,10 @@ export function applyProfilesMutation(
 			return setGameDefault(state, command.productId, command.profileId);
 		case 'clear-game-default':
 			return clearGameDefault(state, command.productId);
+		case 'clear-all-game-defaults':
+			return clearAllGameDefaults(state);
+		case 'remove-seen-game':
+			return removeSeenGame(state, command.productId);
 		case 'observe-seen-game':
 			return observeSeenGame(state, command.productId, command.observation);
 		default: {

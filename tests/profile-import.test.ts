@@ -7,10 +7,18 @@ import {
 	bundleFromImport,
 	configToProfile,
 	migrateV0ToV1,
+	migrateV1ToV2,
 	profileToConfig,
 	profilesToBundle,
 } from '../src/core/profile';
-import { normalizeProfilesState, observeSeenGame } from '../src/core/profiles';
+import {
+	normalizeProfilesState,
+	observeSeenGame,
+	updateGlobals,
+	updateProfile,
+} from '../src/core/profiles';
+import { importedDraftValues } from '../src/options/settings-profile-projection';
+import legacyV1SeenGames from './fixtures/bundle-v1-seen-games.json';
 import historicalV2WithToggleKey from './fixtures/profile-v2-with-toggle-key.json';
 
 function bundleFixture() {
@@ -58,8 +66,9 @@ describe('profiles bundle import migrations', () => {
 			bindings: { KeyW: { t: 'a' as const, a: 1 as const, v: -1 as const } },
 		};
 		const wire = migrateV0ToV1(flat);
-		expect(wire.version).toBe(BUNDLE_VERSION);
+		expect(wire.version).toBe(1);
 		expect(wire.document.kind).toBe('padmonk-bundle');
+		expect(migrateV1ToV2(wire.document).version).toBe(BUNDLE_VERSION);
 
 		const state = bundleFromImport(flat);
 		expect(state.profiles[0].name).toBe('Default');
@@ -86,6 +95,24 @@ describe('profiles bundle import migrations', () => {
 		} catch (error) {
 			expect((error as BundleImportError).code).toBe('newer-version');
 		}
+	});
+
+	it('keeps game library untouched when single-profile export/import is saved', () => {
+		const original = normalizeProfilesState({
+			profiles: [{ id: 'fps', name: 'FPS' }],
+			globalDefaultProfileId: 'fps',
+			globals: { enabled: false, locale: 'de' },
+			gameDefaults: { GAME1: 'fps' },
+			seenGames: { GAME1: { name: 'Halo', slug: 'halo', lastSeen: 12 } },
+		});
+		const profile = configToProfile({ ...DEFAULT_CONFIG, sensitivity: 0.02 });
+		expect(profile).not.toHaveProperty('seenGames');
+		expect(profile).not.toHaveProperty('gameDefaults');
+
+		const imported = importedDraftValues(profileToConfig(profile));
+		const saved = updateProfile(updateGlobals(original, imported.globals), 'fps', imported.profile);
+		expect(saved.seenGames).toEqual(original.seenGames);
+		expect(saved.gameDefaults).toEqual(original.gameDefaults);
 	});
 
 	it('accepts frozen exact v2 profile, lets toggleCombo win, and discards obsolete toggleKey', () => {
@@ -125,7 +152,101 @@ describe('profiles bundle import migrations', () => {
 		expect(bundleFromImport(profilesToBundle(state)).seenGames).toEqual(state.seenGames);
 	});
 
-	it('rejects future bundle versions without laundering through v0', () => {
+	it('requires every native v2 seen-game image URL to be a canonical Store URL', () => {
+		const valid = bundleFixture();
+		valid.seenGames.GAME1.imageUrl = 'https://store-images.s-microsoft.com/image/apps.123/halo';
+		expect(() => bundleFromImport(valid)).not.toThrow();
+
+		const unsafeWithoutKind = {
+			...valid,
+			seenGames: {
+				GAME1: { ...valid.seenGames.GAME1, imageUrl: 'https://cdn.example.com/halo.png' },
+			},
+		};
+		expectInvalid(unsafeWithoutKind);
+
+		const unsafeWithKind = {
+			...valid,
+			seenGames: {
+				GAME1: {
+					...valid.seenGames.GAME1,
+					imageUrl: 'https://cdn.example.com/halo.png',
+					imageKind: 'poster' as const,
+				},
+			},
+		};
+		expectInvalid(unsafeWithKind);
+	});
+
+	it('accepts native v2 aim display boundaries and rejects invalid display values', () => {
+		const valid = bundleFixture();
+		valid.profiles[0] = {
+			...valid.profiles[0],
+			sensitivity: 10,
+			smoothing: 95,
+			aimMin: 0,
+			aimCurve: 75,
+		};
+		expect(() => bundleFromImport(valid)).not.toThrow();
+
+		for (const profile of [
+			{ ...valid.profiles[0], sensitivity: 9 },
+			{ ...valid.profiles[0], sensitivity: 281 },
+			{ ...valid.profiles[0], smoothing: 12.5 },
+			{ ...valid.profiles[0], aimMin: 51 },
+			{ ...valid.profiles[0], aimCurve: -101 },
+		]) {
+			expectInvalid({ ...valid, profiles: [profile] });
+		}
+	});
+
+	it('migrates out-of-range v1 aim display values instead of rejecting them', () => {
+		const legacy = { ...bundleFixture(), version: 1 };
+		legacy.profiles[0].sensitivity = 999;
+		expect(bundleFromImport(legacy).profiles[0].sensitivity).toBeCloseTo(0.05, 5);
+	});
+
+	it('migrates legacy unsafe imageUrl without imageKind and drops art on final decode', () => {
+		const bundle = {
+			...bundleFixture(),
+			version: 1,
+			seenGames: {
+				GAME1: {
+					name: 'Halo',
+					slug: 'halo',
+					lastSeen: 12,
+					imageUrl: 'https://cdn.example.com/x.png',
+				},
+			},
+		};
+		const state = bundleFromImport(bundle);
+		expect(state.seenGames.GAME1).toEqual({
+			name: 'Halo',
+			slug: 'halo',
+			lastSeen: 12,
+		});
+	});
+
+	it('migrates v1 fixture to v2 while preserving profiles, globals, defaults, and cover-only games', () => {
+		const wire = migrateV1ToV2(legacyV1SeenGames);
+		expect(wire.version).toBe(BUNDLE_VERSION);
+		expect(wire.document).toMatchObject({
+			version: BUNDLE_VERSION,
+			globals: legacyV1SeenGames.globals,
+			globalDefaultProfileId: 'legacy',
+			gameDefaults: { 'GAME-OLD': 'legacy' },
+			seenGames: legacyV1SeenGames.seenGames,
+		});
+
+		const imported = bundleFromImport(legacyV1SeenGames);
+		expect(imported.profiles.map((profile) => profile.id)).toEqual(['legacy']);
+		expect(imported.globals).toEqual(legacyV1SeenGames.globals);
+		expect(imported.globalDefaultProfileId).toBe('legacy');
+		expect(imported.gameDefaults).toEqual({ 'GAME-OLD': 'legacy' });
+		expect(imported.seenGames['GAME-OLD']).toEqual(legacyV1SeenGames.seenGames['GAME-OLD']);
+	});
+
+	it('rejects future v3 bundle versions without laundering through v0', () => {
 		try {
 			bundleFromImport({ ...bundleFixture(), version: BUNDLE_VERSION + 1 });
 			expect.unreachable('future bundle must reject');
@@ -165,6 +286,25 @@ describe('profiles bundle import migrations', () => {
 			{ ...valid, gameDefaults: { GAME1: 'missing' } },
 			{ ...valid, seenGames: { GAME1: { name: 42, slug: 'halo', lastSeen: 1 } } },
 			{ ...valid, seenGames: { GAME1: { name: 'Halo', slug: 'halo', lastSeen: Infinity } } },
+			{
+				...valid,
+				seenGames: {
+					GAME1: {
+						name: 'Halo',
+						slug: 'halo',
+						lastSeen: 1,
+						imageUrl: 'https://store-images.s-microsoft.com/image/apps.123/halo',
+						imageKind: 'cover',
+					},
+				},
+			},
+
+			{
+				...valid,
+				seenGames: {
+					GAME1: { name: 'Halo', slug: 'halo', lastSeen: 1, locale: 'not-real' },
+				},
+			},
 		];
 		for (const document of corrupt) expectInvalid(document);
 	});
