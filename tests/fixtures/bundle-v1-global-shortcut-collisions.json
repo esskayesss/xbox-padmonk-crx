@@ -15,7 +15,8 @@
 			"aimMin": 12,
 			"aimCurve": 25,
 			"invertY": false,
-			"lockPointerOnClick": false
+			"lockPointerOnClick": false,
+			"mouseLStickInput": "F7"
 		}
 	],
 	"globalDefaultProfileId": "legacy",

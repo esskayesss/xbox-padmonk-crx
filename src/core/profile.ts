@@ -3,6 +3,7 @@
 
 import { AIM_CONTROLS, type AimSettingKey, aimControlFor } from './aim-settings';
 import { normalizeConfig } from './config';
+import { normalizeStoreImageUrl } from './game-art';
 import {
 	hasOnlyKeys,
 	isBindings,
@@ -26,7 +27,7 @@ import type { Bindings, Config } from './types';
 /** Current marked single-profile format. This is independent of bundle version. */
 export const PROFILE_VERSION = 2;
 /** Current multi-profile bundle wire version. This is independent of SCHEMA_VERSION. */
-export const BUNDLE_VERSION = 1;
+export const BUNDLE_VERSION = 2;
 
 const AIM_KEYS: readonly AimSettingKey[] = AIM_CONTROLS.map((control) => control.key);
 /** Keys always required on marked single-profile exports. */
@@ -255,7 +256,14 @@ export function profilesToBundle(state: ProfilesState): ProfileBundle {
 	};
 }
 
-function isBundleProfile(value: unknown): value is Record<string, unknown> {
+function isAimDisplayValue(key: AimSettingKey, value: unknown): boolean {
+	if (!isFiniteNumber(value)) return false;
+	const control = aimControlFor(key);
+	const precision = 10 ** control.dp;
+	return value >= control.min && value <= control.max && Number.isInteger(value * precision);
+}
+
+function isBundleProfile(value: unknown, strictAim: boolean): value is Record<string, unknown> {
 	return (
 		isRecord(value) &&
 		hasOnlyKeys(value, [
@@ -274,10 +282,9 @@ function isBundleProfile(value: unknown): value is Record<string, unknown> {
 		isNonEmptyString(value.id) &&
 		isNonEmptyString(value.name) &&
 		isBindings(value.bindings) &&
-		isFiniteNumber(value.sensitivity) &&
-		isFiniteNumber(value.smoothing) &&
-		isFiniteNumber(value.aimMin) &&
-		isFiniteNumber(value.aimCurve) &&
+		(strictAim
+			? AIM_KEYS.every((key) => isAimDisplayValue(key, value[key]))
+			: AIM_KEYS.every((key) => isFiniteNumber(value[key]))) &&
 		typeof value.invertY === 'boolean' &&
 		typeof value.lockPointerOnClick === 'boolean' &&
 		(!('mouseLStickInput' in value) || isMouseLStickInputValue(value.mouseLStickInput)) &&
@@ -296,28 +303,69 @@ function isGlobals(value: unknown): value is Record<string, unknown> {
 	);
 }
 
-function isV1Bundle(raw: unknown): raw is Record<string, unknown> {
+const BUNDLE_KEYS = [
+	'version',
+	'kind',
+	'profiles',
+	'globals',
+	'globalDefaultProfileId',
+	'gameDefaults',
+	'seenGames',
+	'appVersion',
+] as const;
+const V1_SEEN_GAME_KEYS = ['name', 'slug', 'lastSeen', 'imageUrl'] as const;
+
+/** v1 had only title, route slug, timestamp, and optional untrusted cover URL. */
+function isV1SeenGames(value: unknown): boolean {
+	return (
+		isRecord(value) &&
+		Object.entries(value).every(([productId, entry]) => {
+			return (
+				isNonEmptyString(productId) &&
+				isRecord(entry) &&
+				hasOnlyKeys(entry, V1_SEEN_GAME_KEYS) &&
+				typeof entry.name === 'string' &&
+				typeof entry.slug === 'string' &&
+				isFiniteNumber(entry.lastSeen) &&
+				(!('imageUrl' in entry) || isNonEmptyString(entry.imageUrl))
+			);
+		})
+	);
+}
+
+function hasGlobalShortcutCollisions(
+	profiles: readonly Record<string, unknown>[],
+	globals: Globals,
+): boolean {
+	return profiles.some((profile) => {
+		const bindings = profile.bindings as Record<string, unknown>;
+		return (
+			Object.keys(bindings).some((inputId) => globalCollision(globals, inputId)) ||
+			(typeof profile.mouseLStickInput === 'string' &&
+				globalCollision(globals, profile.mouseLStickInput))
+		);
+	});
+}
+
+function isBundle(
+	raw: unknown,
+	version: number,
+	seenGames: (value: unknown) => boolean,
+	strictAim: boolean,
+	rejectGlobalShortcutCollisions: boolean,
+): raw is Record<string, unknown> {
 	if (
 		!isRecord(raw) ||
-		!hasOnlyKeys(raw, [
-			'version',
-			'kind',
-			'profiles',
-			'globals',
-			'globalDefaultProfileId',
-			'gameDefaults',
-			'seenGames',
-			'appVersion',
-		]) ||
+		!hasOnlyKeys(raw, BUNDLE_KEYS) ||
 		raw.kind !== 'padmonk-bundle' ||
-		raw.version !== BUNDLE_VERSION ||
+		raw.version !== version ||
 		!Array.isArray(raw.profiles) ||
 		raw.profiles.length === 0 ||
-		!raw.profiles.every(isBundleProfile) ||
+		!raw.profiles.every((profile) => isBundleProfile(profile, strictAim)) ||
 		!isGlobals(raw.globals) ||
 		!isNonEmptyString(raw.globalDefaultProfileId) ||
 		!isNonEmptyStringMap(raw.gameDefaults) ||
-		!isSeenGames(raw.seenGames) ||
+		!seenGames(raw.seenGames) ||
 		('appVersion' in raw && typeof raw.appVersion !== 'string')
 	) {
 		return false;
@@ -332,7 +380,19 @@ function isV1Bundle(raw: unknown): raw is Record<string, unknown> {
 	) {
 		return false;
 	}
-	return Object.values(raw.gameDefaults as Record<string, string>).every((id) => ids.has(id));
+	return (
+		Object.values(raw.gameDefaults as Record<string, string>).every((id) => ids.has(id)) &&
+		(!rejectGlobalShortcutCollisions ||
+			!hasGlobalShortcutCollisions(profiles, raw.globals as unknown as Globals))
+	);
+}
+
+function isV1Bundle(raw: unknown): raw is Record<string, unknown> {
+	return isBundle(raw, 1, isV1SeenGames, false, false);
+}
+
+function isV2Bundle(raw: unknown): raw is Record<string, unknown> {
+	return isBundle(raw, BUNDLE_VERSION, isSeenGames, true, true);
 }
 
 export interface ImportWireEnvelope {
@@ -378,8 +438,48 @@ export function migrateV0ToV1(raw: Record<string, unknown>): ImportWireEnvelope 
 	};
 }
 
+/** Validate v1, then canonicalize legacy fields before advancing its wire marker. */
+export function migrateV1ToV2(raw: Record<string, unknown>): ImportWireEnvelope {
+	if (!isV1Bundle(raw)) invalidBundle('Invalid v1 profiles bundle');
+	const { version: _version, ...document } = raw;
+	const globals = raw.globals as Globals;
+	const profiles = (raw.profiles as Record<string, unknown>[]).map((profile) => {
+		const bindings = Object.fromEntries(
+			Object.entries(profile.bindings as Record<string, unknown>).filter(
+				([inputId]) => !globalCollision(globals, inputId),
+			),
+		);
+		const { mouseLStickInput, ...profileFields } = profile;
+		const migrated: Record<string, unknown> = { ...profileFields, bindings };
+		if ('mouseLStickInput' in profile) {
+			migrated.mouseLStickInput =
+				typeof mouseLStickInput === 'string' && globalCollision(globals, mouseLStickInput)
+					? null
+					: mouseLStickInput;
+		}
+		for (const key of AIM_KEYS) {
+			migrated[key] = encodeAim(key, aimControlFor(key).toConfig(profile[key] as number));
+		}
+		return migrated;
+	});
+	const seenGames = Object.fromEntries(
+		Object.entries(raw.seenGames as Record<string, Record<string, unknown>>).map(
+			([productId, game]) => {
+				const { imageUrl, ...fields } = game;
+				const canonicalImageUrl =
+					typeof imageUrl === 'string' ? normalizeStoreImageUrl(imageUrl) : null;
+				return [productId, canonicalImageUrl ? { ...fields, imageUrl: canonicalImageUrl } : fields];
+			},
+		),
+	);
+	return { version: 2, document: { ...document, version: 2, profiles, seenGames } };
+}
+
 type ImportMigration = (document: Record<string, unknown>) => ImportWireEnvelope;
-const IMPORT_MIGRATIONS: Readonly<Record<number, ImportMigration>> = { 0: migrateV0ToV1 };
+const IMPORT_MIGRATIONS: Readonly<Record<number, ImportMigration>> = {
+	0: migrateV0ToV1,
+	1: migrateV1ToV2,
+};
 
 function detectImportDocument(raw: unknown): ImportWireEnvelope {
 	if (!isRecord(raw)) invalidBundle();
@@ -388,7 +488,9 @@ function detectImportDocument(raw: unknown): ImportWireEnvelope {
 			invalidBundle('Invalid profiles bundle version');
 		}
 		if ((raw.version as number) > BUNDLE_VERSION) newerVersion();
-		if (raw.version !== BUNDLE_VERSION) invalidBundle('Unsupported profiles bundle version');
+		if (raw.version !== 1 && raw.version !== BUNDLE_VERSION) {
+			invalidBundle('Unsupported profiles bundle version');
+		}
 		return { version: raw.version as number, document: raw };
 	}
 	if ('version' in raw) {
@@ -407,25 +509,11 @@ function detectImportDocument(raw: unknown): ImportWireEnvelope {
 	invalidBundle();
 }
 
-function decodeV1Bundle(raw: Record<string, unknown>): ProfilesState {
-	if (!isV1Bundle(raw)) invalidBundle();
+function decodeV2Bundle(raw: Record<string, unknown>): ProfilesState {
+	if (!isV2Bundle(raw)) invalidBundle();
 	const globals = raw.globals as unknown as Globals;
 	const profiles = (raw.profiles as Record<string, unknown>[]).map((profile) => {
 		const decoded = { ...profile };
-		// v1 historically stripped bindings colliding with global shortcuts. Keep
-		// that migration behavior; rejecting old exports would redefine v1.
-		// Same safe policy for mouse→LStick activation (not a Bindings entry).
-		decoded.bindings = Object.fromEntries(
-			Object.entries(decoded.bindings as Record<string, unknown>).filter(
-				([inputId]) => !globalCollision(globals, inputId),
-			),
-		);
-		if (
-			typeof decoded.mouseLStickInput === 'string' &&
-			globalCollision(globals, decoded.mouseLStickInput)
-		) {
-			decoded.mouseLStickInput = null;
-		}
 		decodeAimFields(decoded);
 		return decoded;
 	});
@@ -451,5 +539,5 @@ export function bundleFromImport(raw: unknown): ProfilesState {
 		envelope = next;
 	}
 	if (envelope.version > BUNDLE_VERSION) newerVersion();
-	return decodeV1Bundle(envelope.document);
+	return decodeV2Bundle(envelope.document);
 }
