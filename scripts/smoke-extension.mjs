@@ -21,7 +21,7 @@ const mappingGameTitle = 'Padmonk Smoke Game';
 const mappingGameSlug = 'padmonk-smoke-game';
 const mappingStableUrl = `${XBOX_ORIGIN}/en-US/play/games/${mappingGameSlug}/${mappingProductId}`;
 const mappingPreviewDetailsUrl = `https://play.xbox.com/products/${mappingProductId}/${mappingGameSlug}`;
-const mappingLaunchUrl = `${XBOX_ORIGIN}/en-US/play/launch/${mappingProductId}/${mappingGameSlug}`;
+const mappingLaunchUrl = `${XBOX_ORIGIN}/en-US/play/launch/${mappingGameSlug}/${mappingProductId}`;
 const mappingLongProductId = '9P1ABCDEF234';
 const mappingLongTitle = `Padmonk ${'very-long-game-title '.repeat(24)}`.trim();
 const mappingThirdProductId = '9Q2ABCDEF345';
@@ -697,6 +697,14 @@ try {
 		name: `Reset ${mappingGameTitle} to the global default`,
 	});
 	const refreshMapping = mappingRow.getByRole('button', { name: `Refresh ${mappingGameTitle}` });
+	const refreshMorphIcon = refreshMapping.locator('[data-refresh-morph-icon]');
+	const iconEndpoints = await refreshMorphIcon.evaluate((icon) => ({
+		refresh: [...icon.querySelectorAll('[data-refresh-glyph] path')].map((path) =>
+			path.getAttribute('d'),
+		),
+		circleRadius: icon.querySelector('[data-check-circle]').getAttribute('r'),
+		check: icon.querySelector('[data-check-mark]').getAttribute('d'),
+	}));
 	const removeMapping = mappingRow.getByRole('button', { name: `Remove ${mappingGameTitle}` });
 	await Promise.all([
 		resetMapping.waitFor({ state: 'visible', timeout }),
@@ -710,9 +718,9 @@ try {
 		actionsCell &&
 			actionsSlots &&
 			actionsSlots.width >= 68 &&
-			actionsSlots.x >= actionsCell.x + 4 &&
-			actionsSlots.x + actionsSlots.width <= actionsCell.x + actionsCell.width - 4,
-		'Mapping action slots did not fit two 2rem controls inside narrow-cell padding',
+			actionsSlots.x + actionsSlots.width >= actionsCell.x + actionsCell.width - 8 &&
+			actionsSlots.x + actionsSlots.width <= actionsCell.x + actionsCell.width - 8,
+		'Mapping action slots were not right-aligned with intended right inset',
 	);
 	const bulkReset = mapping.getByRole('button', { name: 'Reset all to Global' });
 	await bulkReset.click();
@@ -788,6 +796,17 @@ try {
 			(await mappingRow.getAttribute('class'))?.includes('pad-mapping-row-refreshing'),
 			'Mapping refreshing row lacked transient visual class',
 		);
+		assert(
+			await refreshMorphIcon.evaluate((icon) => {
+				const style = getComputedStyle(icon);
+				return (
+					icon.getAttribute('data-state') === 'refreshing' &&
+					style.animationName.includes('pad-refresh-spin') &&
+					style.animationIterationCount.includes('infinite')
+				);
+			}),
+			'Mapping refresh icon did not spin while metadata refresh was active',
+		);
 		await waitFor(() => refreshTab !== null, 'worker did not create refresh-owned temporary tab');
 		await waitFor(
 			() => mappingRow.getAttribute('data-refresh-state').then((state) => state === 'updated'),
@@ -808,17 +827,119 @@ try {
 			);
 		}
 		assert(
-			await mappingRow.evaluate((element) => {
-				const style = getComputedStyle(element);
-				return (
-					style.animationName.includes('pad-mapping-row-success') &&
-					style.animationDuration.includes('2s') &&
-					style.animationIterationCount.includes('1') &&
-					style.animationFillMode === 'none'
-				);
-			}),
-			'Mapping success row lacked one-shot 2s visual feedback animation without fill mode',
+			await mappingRow.evaluate((element) => getComputedStyle(element).animationName === 'none'),
+			'Mapping success still animated the full row instead of its refresh action',
 		);
+		const morphSamples = await refreshMorphIcon.evaluate((icon) => {
+			const refresh = icon.querySelector('[data-refresh-glyph]');
+			const check = icon.querySelector('[data-check-glyph]');
+			const circle = icon.querySelector('[data-check-circle]');
+			const mark = icon.querySelector('[data-check-mark]');
+			const animations = icon.getAnimations({ subtree: true });
+			const sampleAt = (time) => {
+				for (const animation of animations) {
+					animation.pause();
+					animation.currentTime = time;
+				}
+				return {
+					refreshOpacity: getComputedStyle(refresh).opacity,
+					checkOpacity: getComputedStyle(check).opacity,
+					circleOffset: getComputedStyle(circle).strokeDashoffset,
+					markOffset: getComputedStyle(mark).strokeDashoffset,
+					color: getComputedStyle(icon).color,
+				};
+			};
+			return {
+				state: icon.getAttribute('data-state'),
+				animationNames: animations.map((animation) => animation.animationName),
+				animationDurations: animations.map((animation) => animation.effect?.getTiming().duration),
+				refreshAtStart: sampleAt(0),
+				midMorph: sampleAt(200),
+				circleCheck: sampleAt(500),
+				heldCircleCheck: sampleAt(5_200),
+				returnedRefresh: sampleAt(5_800),
+			};
+		});
+		await mapping.mouse.move(0, 0);
+		const returnedIdleColor = await refreshMorphIcon.evaluate(
+			(icon) => getComputedStyle(icon).color,
+		);
+		assert(
+			iconEndpoints.refresh.join('|') ===
+				'M3 12a9 9 0 0 1 9-9a9.75 9.75 0 0 1 6.74 2.74L21 8|M21 3v5h-5m5 4a9 9 0 0 1-9 9a9.75 9.75 0 0 1-6.74-2.74L3 16|M8 16H3v5' &&
+				iconEndpoints.circleRadius === '10' &&
+				iconEndpoints.check === 'm9 12l2 2l4-4' &&
+				morphSamples.state === 'success' &&
+				morphSamples.animationNames.some((name) => name.includes('pad-refresh-glyph-out')) &&
+				morphSamples.animationNames.some((name) => name.includes('pad-refresh-circle-draw')) &&
+				morphSamples.animationNames.some((name) => name.includes('pad-refresh-check-draw')) &&
+				morphSamples.animationDurations.every((duration) => duration === 5_800) &&
+				morphSamples.refreshAtStart.refreshOpacity === '1' &&
+				morphSamples.refreshAtStart.checkOpacity === '0' &&
+				morphSamples.midMorph.refreshOpacity !== morphSamples.refreshAtStart.refreshOpacity &&
+				morphSamples.midMorph.checkOpacity !== morphSamples.refreshAtStart.checkOpacity &&
+				morphSamples.circleCheck.refreshOpacity === '0' &&
+				morphSamples.circleCheck.checkOpacity === '1' &&
+				morphSamples.circleCheck.circleOffset === '0px' &&
+				morphSamples.circleCheck.markOffset === '0px' &&
+				morphSamples.circleCheck.color !== morphSamples.refreshAtStart.color &&
+				morphSamples.heldCircleCheck.checkOpacity === '1' &&
+				morphSamples.heldCircleCheck.circleOffset === '0px' &&
+				morphSamples.returnedRefresh.refreshOpacity === '1' &&
+				morphSamples.returnedRefresh.checkOpacity === '0' &&
+				returnedIdleColor === morphSamples.refreshAtStart.color,
+			'Mapping success icon did not animate exact refresh-cw into exact circle-check and back',
+		);
+
+		await mapping.emulateMedia({ reducedMotion: 'reduce' });
+		try {
+			await sleep(50);
+			const reducedMorphSamples = await refreshMorphIcon.evaluate((icon) => {
+				const refresh = icon.querySelector('[data-refresh-glyph]');
+				const check = icon.querySelector('[data-check-glyph]');
+				const circle = icon.querySelector('[data-check-circle]');
+				const mark = icon.querySelector('[data-check-mark]');
+				const animations = icon.getAnimations({ subtree: true });
+				const sampleAt = (time) => {
+					for (const animation of animations) {
+						animation.pause();
+						animation.currentTime = time;
+					}
+					return {
+						refreshOpacity: getComputedStyle(refresh).opacity,
+						checkOpacity: getComputedStyle(check).opacity,
+						circleOffset: getComputedStyle(circle).strokeDashoffset,
+						markOffset: getComputedStyle(mark).strokeDashoffset,
+					};
+				};
+				return {
+					animationNames: animations.map((animation) => animation.animationName),
+					animationDurations: animations.map((animation) => animation.effect?.getTiming().duration),
+					circleCheck: sampleAt(1),
+					heldCircleCheck: sampleAt(4_999),
+					returnedRefresh: sampleAt(5_000),
+				};
+			});
+			assert(
+				reducedMorphSamples.animationNames.some((name) =>
+					name.includes('pad-refresh-check-glyph-in-static'),
+				) &&
+					reducedMorphSamples.animationNames.some((name) =>
+						name.includes('pad-refresh-circle-draw-static'),
+					) &&
+					reducedMorphSamples.animationDurations.every((duration) => duration === 5_000) &&
+					reducedMorphSamples.circleCheck.refreshOpacity === '0' &&
+					reducedMorphSamples.circleCheck.checkOpacity === '1' &&
+					reducedMorphSamples.circleCheck.circleOffset === '0px' &&
+					reducedMorphSamples.circleCheck.markOffset === '0px' &&
+					reducedMorphSamples.heldCircleCheck.checkOpacity === '1' &&
+					reducedMorphSamples.returnedRefresh.refreshOpacity === '1' &&
+					reducedMorphSamples.returnedRefresh.checkOpacity === '0',
+				'Mapping reduced-motion success did not swap to exact circle-check and back',
+			);
+		} finally {
+			await mapping.emulateMedia({ reducedMotion: 'no-preference' });
+		}
 		await waitFor(
 			() =>
 				worker.evaluate(
@@ -848,14 +969,6 @@ try {
 	} finally {
 		context.off('page', captureRefreshTab);
 	}
-	await sleep(2_100);
-	assert(
-		await mappingRow.evaluate((element) => {
-			const style = getComputedStyle(element);
-			return style.boxShadow === 'none' && style.backgroundColor === 'rgba(0, 0, 0, 0)';
-		}),
-		'Mapping success row did not return neutral background and box-shadow after 2s',
-	);
 
 	// Closing an owned refresh tab yields one-shot error feedback while terminal state remains sr-only.
 	const pagesBeforeFailedRefresh = new Set(context.pages());
@@ -969,6 +1082,63 @@ try {
 		(await thirdMappingRow.locator('[aria-live="polite"]').textContent())?.trim() === '',
 		'Cancelled unscheduled third refresh did not retain its prior row state',
 	);
+
+	// A second unchanged individual refresh reaches `current` and restarts its completed morph.
+	const pagesBeforeCurrentRefresh = new Set(context.pages());
+	let currentRefreshTab = null;
+	const captureCurrentRefreshTab = (page) => {
+		if (!pagesBeforeCurrentRefresh.has(page) && currentRefreshTab === null)
+			currentRefreshTab = page;
+	};
+	context.on('page', captureCurrentRefreshTab);
+	try {
+		await refreshMapping.click();
+		await waitFor(
+			() => refreshMorphIcon.getAttribute('data-state').then((state) => state === 'refreshing'),
+			'Mapping repeated refresh did not replace completed success icon with spinner',
+		);
+		await waitFor(
+			() => currentRefreshTab !== null,
+			'worker did not create temporary tab for repeated Mapping refresh',
+		);
+		await waitFor(
+			() => mappingRow.getAttribute('data-refresh-state').then((state) => state === 'current'),
+			'Mapping repeated unchanged refresh did not enter current state',
+		);
+		const repeatedMorph = await refreshMorphIcon.evaluate((icon) => {
+			const refresh = icon.querySelector('[data-refresh-glyph]');
+			const check = icon.querySelector('[data-check-glyph]');
+			const circle = icon.querySelector('[data-check-circle]');
+			const mark = icon.querySelector('[data-check-mark]');
+			const animations = icon.getAnimations({ subtree: true });
+			for (const animation of animations) {
+				animation.pause();
+				animation.currentTime = 500;
+			}
+			return {
+				animationNames: animations.map((animation) => animation.animationName),
+				refreshOpacity: getComputedStyle(refresh).opacity,
+				checkOpacity: getComputedStyle(check).opacity,
+				circleOffset: getComputedStyle(circle).strokeDashoffset,
+				markOffset: getComputedStyle(mark).strokeDashoffset,
+			};
+		});
+		assert(
+			repeatedMorph.animationNames.some((name) => name.includes('pad-refresh-glyph-out')) &&
+				repeatedMorph.animationNames.some((name) => name.includes('pad-refresh-circle-draw')) &&
+				repeatedMorph.refreshOpacity === '0' &&
+				repeatedMorph.checkOpacity === '1' &&
+				repeatedMorph.circleOffset === '0px' &&
+				repeatedMorph.markOffset === '0px',
+			'Mapping current-state success did not restart exact refresh-to-check animation',
+		);
+		await waitFor(
+			() => currentRefreshTab?.isClosed() === true,
+			'worker-owned repeated refresh temporary tab did not close',
+		);
+	} finally {
+		context.off('page', captureCurrentRefreshTab);
+	}
 
 	await removeMapping.click();
 	const removeDialog = mapping.getByRole('alertdialog', { name: `Remove ${mappingGameTitle}?` });

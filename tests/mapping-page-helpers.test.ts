@@ -34,9 +34,9 @@ describe('mapping row helpers', () => {
 				surface: 'play-preview',
 				locale: 'fr-FR',
 			}),
-		).toBe('https://www.xbox.com/fr-FR/play/launch/9N872NBW5XG5/call-of-duty');
+		).toBe('https://www.xbox.com/fr-FR/play/launch/call-of-duty/9N872NBW5XG5');
 		expect(gameLaunchUrl(PRODUCT_ID, game)).toBe(
-			'https://www.xbox.com/en-US/play/launch/9N872NBW5XG5/call-of-duty',
+			'https://www.xbox.com/en-US/play/launch/call-of-duty/9N872NBW5XG5',
 		);
 	});
 

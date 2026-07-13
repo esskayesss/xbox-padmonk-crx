@@ -166,9 +166,12 @@ describe('buildGameLaunchUrl', () => {
 	it('builds canonical launch URLs on both supported surfaces', () => {
 		expect(
 			buildGameLaunchUrl('xbox-play', COD_ID, { slug: 'Call Of Duty!', locale: 'en-GB' }),
-		).toBe(`https://www.xbox.com/en-GB/play/launch/${COD_ID}/call-of-duty`);
+		).toBe(`https://www.xbox.com/en-GB/play/launch/call-of-duty/${COD_ID}`);
 		expect(buildGameLaunchUrl('play-preview', COD_ID, { slug: 'Call Of Duty!' })).toBe(
 			`https://play.xbox.com/stream/${COD_ID}/call-of-duty`,
+		);
+		expect(buildGameLaunchUrl('xbox-play', 'BT5P2X999VH2', { slug: 'fortnite' })).toBe(
+			'https://www.xbox.com/en-US/play/launch/fortnite/BT5P2X999VH2',
 		);
 	});
 

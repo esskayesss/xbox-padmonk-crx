@@ -135,7 +135,8 @@ export function buildGameLaunchUrl(
 		return `https://play.xbox.com/stream/${productId}${suffix}`;
 	}
 	const locale = options?.locale ? normalizePlayLocale(options.locale) : undefined;
-	return `https://www.xbox.com/${locale ?? 'en-US'}/play/launch/${productId}${suffix}`;
+	const launchPath = slug ? `${suffix}/${productId}` : `/${productId}`;
+	return `https://www.xbox.com/${locale ?? 'en-US'}/play/launch${launchPath}`;
 }
 
 /**
