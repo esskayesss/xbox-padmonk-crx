@@ -1,7 +1,7 @@
 {
 	"$schema": "https://inlang.com/schema/inlang-message-format",
 	"ext_name": "padmonk: 适用于 Xbox Cloud Gaming 的鼠标和键盘",
-	"ext_description": "用鼠标和键盘畅玩 Xbox Cloud Gaming。本地调整瞄准和按键绑定，无需驱动程序，无遥测。",
+	"ext_description": "适用于 Xbox Cloud Gaming 的鼠标和键盘控制：瞄准调整、按键重映射、命名配置文件和游戏默认设置。无遥测。",
 	"action_title": "padmonk",
 	"input_mouse_left": "左键单击",
 	"input_mouse_middle": "中键单击",

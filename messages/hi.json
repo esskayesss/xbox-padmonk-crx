@@ -1,7 +1,7 @@
 {
 	"$schema": "https://inlang.com/schema/inlang-message-format",
 	"ext_name": "padmonk: Xbox Cloud Gaming के लिए माउस और कीबोर्ड",
-	"ext_description": "Xbox Cloud Gaming को माउस और कीबोर्ड से खेलें। लक्ष्य और की-बाइंड स्थानीय रूप से बदलें। कोई ड्राइवर या टेलीमेट्री नहीं।",
+	"ext_description": "Xbox Cloud Gaming के लिए माउस और कीबोर्ड नियंत्रण: लक्ष्य समायोजन, रीमैपिंग, नामित प्रोफ़ाइल और प्रति-गेम डिफ़ॉल्ट। टेलीमेट्री नहीं।",
 	"action_title": "padmonk",
 	"input_mouse_left": "बायाँ क्लिक",
 	"input_mouse_middle": "मध्य क्लिक",

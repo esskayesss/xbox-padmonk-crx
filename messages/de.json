@@ -1,7 +1,7 @@
 {
 	"$schema": "https://inlang.com/schema/inlang-message-format",
 	"ext_name": "padmonk: Maus & Tastatur für Xbox Cloud Gaming",
-	"ext_description": "Spiele Xbox Cloud Gaming mit Maus und Tastatur. Zielverhalten und Tasten lokal anpassen, ohne Treiber oder Telemetrie.",
+	"ext_description": "Maus- und Tastatursteuerung für Xbox Cloud Gaming: Zielanpassung, Remapping, Profile und Spiel-Standards. Keine Telemetrie.",
 	"action_title": "padmonk",
 	"input_mouse_left": "Linksklick",
 	"input_mouse_middle": "Mittelklick",

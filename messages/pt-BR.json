@@ -1,7 +1,7 @@
 {
 	"$schema": "https://inlang.com/schema/inlang-message-format",
 	"ext_name": "padmonk: mouse e teclado para Xbox Cloud Gaming",
-	"ext_description": "Jogue Xbox Cloud Gaming com mouse e teclado. Ajuste mira e teclas localmente, sem drivers nem telemetria.",
+	"ext_description": "Controles de mouse e teclado para Xbox Cloud Gaming: mira, remapeamento, perfis e padrões por jogo. Sem telemetria.",
 	"action_title": "padmonk",
 	"input_mouse_left": "Clique esquerdo",
 	"input_mouse_middle": "Clique do meio",

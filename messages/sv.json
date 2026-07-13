@@ -1,7 +1,7 @@
 {
 	"$schema": "https://inlang.com/schema/inlang-message-format",
 	"ext_name": "padmonk: mus och tangentbord för Xbox Cloud Gaming",
-	"ext_description": "Spela Xbox Cloud Gaming med mus och tangentbord. Justera sikte och tangenter lokalt, utan drivrutiner eller telemetri.",
+	"ext_description": "Mus- och tangentbordsstyrning för Xbox Cloud Gaming: siktjustering, omtilldelning, profiler och spelstandarder. Ingen telemetri.",
 	"action_title": "padmonk",
 	"input_mouse_left": "Vänsterklick",
 	"input_mouse_middle": "Mittenklick",

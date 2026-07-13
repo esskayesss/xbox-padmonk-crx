@@ -1,7 +1,7 @@
 {
 	"$schema": "https://inlang.com/schema/inlang-message-format",
 	"ext_name": "padmonk: Xbox Cloud Gaming 用のマウスとキーボード",
-	"ext_description": "Xbox Cloud Gaming をマウスとキーボードでプレイ。照準とキー割り当てをローカル調整。ドライバー不要、テレメトリなし。",
+	"ext_description": "Xbox Cloud Gaming向けマウス・キーボード操作。照準調整、再割り当て、名前付きプロファイル、ゲーム別既定設定。テレメトリなし。",
 	"action_title": "padmonk",
 	"input_mouse_left": "左クリック",
 	"input_mouse_middle": "中クリック",

@@ -1,7 +1,7 @@
 {
 	"$schema": "https://inlang.com/schema/inlang-message-format",
 	"ext_name": "padmonk: muis en toetsenbord voor Xbox Cloud Gaming",
-	"ext_description": "Speel Xbox Cloud Gaming met muis en toetsenbord. Stel richten en toetsen lokaal in, zonder drivers of telemetrie.",
+	"ext_description": "Muis- en toetsenbordbediening voor Xbox Cloud Gaming: richten, remapping, profielen en spelstandaarden. Geen telemetrie.",
 	"action_title": "padmonk",
 	"input_mouse_left": "Linkerklik",
 	"input_mouse_middle": "Middenklik",
