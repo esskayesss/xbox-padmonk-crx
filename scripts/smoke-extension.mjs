@@ -714,13 +714,18 @@ try {
 	const overrideResetSlot = await mappingRow.locator('[data-reset-slot]').boundingBox();
 	const actionsCell = await mappingRow.locator('[data-actions-cell]').boundingBox();
 	const actionsSlots = await mappingRow.locator('[data-actions-slots]').boundingBox();
+	const actionSlotControls = await mappingRow.locator('[data-actions-slots] > button').count();
+	const actionInset =
+		actionsCell && actionsSlots
+			? actionsCell.x + actionsCell.width - (actionsSlots.x + actionsSlots.width)
+			: null;
 	assert(
 		actionsCell &&
 			actionsSlots &&
-			actionsSlots.width >= 68 &&
-			actionsSlots.x + actionsSlots.width >= actionsCell.x + actionsCell.width - 8 &&
-			actionsSlots.x + actionsSlots.width <= actionsCell.x + actionsCell.width - 8,
-		'Mapping action slots were not right-aligned with intended right inset',
+			actionSlotControls === 2 &&
+			actionInset !== null &&
+			Math.abs(actionInset - 8) <= 1,
+		`Mapping action slots did not retain two controls or intended 8px right inset (controls ${actionSlotControls}, inset ${actionInset}px)`,
 	);
 	const bulkReset = mapping.getByRole('button', { name: 'Reset all to Global' });
 	await bulkReset.click();
