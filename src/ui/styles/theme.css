@@ -187,27 +187,108 @@
 		background: color-mix(in srgb, var(--color-pad-green) 18%, transparent);
 	}
 
-	/* Mapping feedback paints inside row: zero geometry change. Terminal states stay semantic-only
-	 * after one-shot animation, avoiding background-tab timer throttling and stale reset races. */
+	/* Mapping feedback paints inside row: zero geometry change. Success lives at its action icon;
+	 * failures retain stronger row-level feedback. */
 	.pad-mapping-row-refreshing {
 		background: color-mix(in srgb, var(--color-pad-green) 10%, transparent);
 		box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--color-pad-accent) 58%, transparent);
-	}
-	.pad-mapping-row-success {
-		animation: pad-mapping-row-success 2s ease-out;
 	}
 	.pad-mapping-row-error {
 		animation: pad-mapping-row-error 3s ease-out;
 	}
 
-	@keyframes pad-mapping-row-success {
-		0% {
-			background: color-mix(in srgb, var(--color-pad-green) 13%, transparent);
-			box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--color-pad-accent) 72%, transparent);
+	.pad-refresh-morph-icon {
+		overflow: visible;
+		transform-origin: center;
+	}
+	.pad-refresh-morph-icon[data-state='refreshing'] {
+		animation: pad-refresh-spin 700ms linear infinite;
+	}
+	.pad-refresh-morph-icon [data-check-glyph] {
+		opacity: 0;
+	}
+	.pad-refresh-morph-icon[data-state='success'] {
+		animation: pad-refresh-success-color 5.8s ease-in-out;
+	}
+	.pad-refresh-morph-icon[data-state='success'] [data-refresh-glyph] {
+		animation: pad-refresh-glyph-out 5.8s ease-in-out;
+	}
+	.pad-refresh-morph-icon[data-state='success'] [data-check-glyph] {
+		animation: pad-refresh-check-glyph-in 5.8s ease-in-out;
+	}
+	.pad-refresh-morph-icon[data-state='success'] [data-check-circle] {
+		stroke-dasharray: 62.84;
+		animation: pad-refresh-circle-draw 5.8s ease-in-out;
+	}
+	.pad-refresh-morph-icon[data-state='success'] [data-check-mark] {
+		stroke-dasharray: 11.32;
+		animation: pad-refresh-check-draw 5.8s ease-in-out;
+	}
+
+	@keyframes pad-refresh-spin {
+		to {
+			transform: rotate(360deg);
 		}
+	}
+
+	@keyframes pad-refresh-success-color {
+		0%,
 		100% {
-			background: transparent;
-			box-shadow: none;
+			color: var(--color-pad-muted);
+		}
+		6.9%,
+		93.1% {
+			color: var(--color-pad-accent);
+		}
+	}
+
+	@keyframes pad-refresh-glyph-out {
+		0%,
+		100% {
+			opacity: 1;
+			transform: scale(1) rotate(0deg);
+		}
+		6.9%,
+		93.1% {
+			opacity: 0;
+			transform: scale(0.72) rotate(90deg);
+		}
+	}
+
+	@keyframes pad-refresh-check-glyph-in {
+		0%,
+		100% {
+			opacity: 0;
+			transform: scale(0.72);
+		}
+		6.9%,
+		93.1% {
+			opacity: 1;
+			transform: scale(1);
+		}
+	}
+
+	@keyframes pad-refresh-circle-draw {
+		0%,
+		100% {
+			stroke-dashoffset: 62.84;
+		}
+		6.9%,
+		93.1% {
+			stroke-dashoffset: 0;
+		}
+	}
+
+	@keyframes pad-refresh-check-draw {
+		0%,
+		3.45%,
+		96.55%,
+		100% {
+			stroke-dashoffset: 11.32;
+		}
+		6.9%,
+		93.1% {
+			stroke-dashoffset: 0;
 		}
 	}
 
@@ -225,23 +306,76 @@
 	}
 
 	@media (prefers-reduced-motion: reduce) {
-		.pad-mapping-row-success {
-			animation: pad-mapping-row-success-static 2s steps(1, end);
+		.pad-refresh-morph-icon[data-state='refreshing'] {
+			animation: none;
+		}
+		.pad-refresh-morph-icon[data-state='success'] {
+			animation: pad-refresh-success-color-static 5s steps(1, end);
+		}
+		.pad-refresh-morph-icon[data-state='success'] [data-refresh-glyph] {
+			animation: pad-refresh-glyph-out-static 5s steps(1, end);
+		}
+		.pad-refresh-morph-icon[data-state='success'] [data-check-glyph] {
+			animation: pad-refresh-check-glyph-in-static 5s steps(1, end);
+		}
+		.pad-refresh-morph-icon[data-state='success'] [data-check-circle] {
+			animation: pad-refresh-circle-draw-static 5s steps(1, end);
+		}
+		.pad-refresh-morph-icon[data-state='success'] [data-check-mark] {
+			animation: pad-refresh-check-draw-static 5s steps(1, end);
 		}
 		.pad-mapping-row-error {
 			animation: pad-mapping-row-error-static 3s steps(1, end);
 		}
 	}
 
-	@keyframes pad-mapping-row-success-static {
+	@keyframes pad-refresh-success-color-static {
 		0%,
 		99.999% {
-			background: color-mix(in srgb, var(--color-pad-green) 13%, transparent);
-			box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--color-pad-accent) 72%, transparent);
+			color: var(--color-pad-accent);
 		}
 		100% {
-			background: transparent;
-			box-shadow: none;
+			color: var(--color-pad-muted);
+		}
+	}
+
+	@keyframes pad-refresh-glyph-out-static {
+		0%,
+		99.999% {
+			opacity: 0;
+		}
+		100% {
+			opacity: 1;
+		}
+	}
+
+	@keyframes pad-refresh-check-glyph-in-static {
+		0%,
+		99.999% {
+			opacity: 1;
+		}
+		100% {
+			opacity: 0;
+		}
+	}
+
+	@keyframes pad-refresh-circle-draw-static {
+		0%,
+		99.999% {
+			stroke-dashoffset: 0;
+		}
+		100% {
+			stroke-dashoffset: 62.84;
+		}
+	}
+
+	@keyframes pad-refresh-check-draw-static {
+		0%,
+		99.999% {
+			stroke-dashoffset: 0;
+		}
+		100% {
+			stroke-dashoffset: 11.32;
 		}
 	}
 

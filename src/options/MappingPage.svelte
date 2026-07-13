@@ -21,6 +21,7 @@
 		type RefreshUiState,
 	} from './mapping-page-helpers';
 	import { invalidateRefreshEntry } from './mapping-page-refresh';
+	import RefreshMorphIcon from './RefreshMorphIcon.svelte';
 	import RemoveGameDialog from './RemoveGameDialog.svelte';
 	import ResetAllMappingsDialog from './ResetAllMappingsDialog.svelte';
 
@@ -130,7 +131,7 @@
 				return 'pad-mapping-row-refreshing motion-safe:animate-pulse';
 			case 'updated':
 			case 'current':
-				return 'pad-mapping-row-success';
+				return '';
 			case 'no-cover':
 			case 'timeout':
 			case 'failed':
@@ -467,7 +468,9 @@
 				<th class="px-2 py-2.5 font-normal tracking-widest uppercase sm:px-4"
 					>{m.opt_mapping_col_profile({}, { locale })}</th
 				>
-				<th class="px-1 py-2.5 text-left font-normal tracking-widest uppercase sm:px-2">
+				<th
+					class="pb-2.5 pl-1 pr-2 pt-2.5 text-right font-normal tracking-widest uppercase sm:pl-2 sm:pr-2"
+				>
 					<span class="sr-only sm:not-sr-only">{m.opt_mapping_col_actions({}, { locale })}</span>
 				</th>
 			</tr>
@@ -490,7 +493,7 @@
 						{#each profiles as p (p.id)}<option value={p.id}>{p.name}</option>{/each}
 					</select>
 				</td>
-				<td class="px-1 py-2.5 sm:px-2"></td>
+				<td class="pb-2.5 pl-1 pr-2 pt-2.5 sm:pl-2 sm:pr-2"></td>
 			</tr>
 			{#each rows as row (row.productId)}
 				<tr
@@ -609,9 +612,9 @@
 							{/if}
 						</div>
 					</td>
-					<td class="px-1 py-2.5 sm:px-2" data-actions-cell>
+					<td class="pb-2.5 pl-1 pr-2 pt-2.5 sm:pl-2 sm:pr-2" data-actions-cell>
 						<div
-							class="grid grid-cols-[2rem_2rem] items-center justify-start gap-1"
+							class="grid grid-cols-[2rem_2rem] items-center justify-end gap-1"
 							data-actions-slots
 						>
 							{#if row.refreshable}
@@ -623,17 +626,7 @@
 									disabled={rowMutationsDisabled || refreshStates[row.productId] === 'refreshing'}
 									onclick={() => onRefresh(row.productId)}
 								>
-									<svg
-										viewBox="0 0 24 24"
-										fill="none"
-										stroke="currentColor"
-										stroke-width="2"
-										class="h-4 w-4"
-										aria-hidden="true"
-										><path
-											d="M21 12a9 9 0 0 1-15.3 6.5L3 16m0 5v-5h5M3 12A9 9 0 0 1 18.3 5.5L21 8m0-5v5h-5"
-										/></svg
-									>
+									<RefreshMorphIcon state={refreshStates[row.productId] ?? 'idle'} />
 								</button>
 							{:else}
 								<span class="invisible h-8 w-8" aria-hidden="true"></span>
@@ -653,7 +646,9 @@
 									stroke-width="2"
 									class="h-4 w-4"
 									aria-hidden="true"
-									><path d="M3 6h18M8 6V4h8v2m-9 0 1 14h8l1-14M10 11v5m4-5v5" /></svg
+									><path
+										d="M10 11v6m4-6v6m5-11v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"
+									/></svg
 								>
 							</button>
 						</div>
