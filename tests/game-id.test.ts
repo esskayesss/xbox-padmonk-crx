@@ -12,7 +12,7 @@ describe('gameRefFromPath', () => {
 		expect(ref).toEqual({ productId: '9N872NBW5XG5', slug: 'call-of-duty' });
 	});
 
-	it('Fortnite launch picks slug BEFORE the trailing product id', () => {
+	it('Fortnite launch accepts slug BEFORE product id (explicit launch template)', () => {
 		const ref = gameRefFromPath('/en-US/play/launch/fortnite/BT5P2X999VH2');
 		expect(ref).toEqual({ productId: 'BT5P2X999VH2', slug: 'fortnite' });
 	});
@@ -22,14 +22,31 @@ describe('gameRefFromPath', () => {
 		expect(ref).toEqual({ productId: 'C17GQF31D617', slug: 'halo-infinite' });
 	});
 
-	it('returns null when no segment matches the Big-ID shape', () => {
+	it('returns null when no explicit game route matches', () => {
 		expect(gameRefFromPath('/')).toBeNull();
 		expect(gameRefFromPath('/en-US/play')).toBeNull();
 		expect(gameRefFromPath('/gallery/all-games')).toBeNull();
+		// Bare product id is not an explicit game route.
+		expect(gameRefFromPath('/9NKX70BBCDRN')).toBeNull();
+		expect(gameRefFromPath('/gallery/9NKX70BBCDRN/x')).toBeNull();
 	});
 
-	it('returns a GameRef with empty slug when the id has no adjacent human segment', () => {
-		expect(gameRefFromPath('/9NKX70BBCDRN')).toEqual({ productId: '9NKX70BBCDRN', slug: '' });
+	it('returns a GameRef with empty slug when launch has only the product id', () => {
+		expect(gameRefFromPath('/en-US/play/launch/9NKX70BBCDRN')).toEqual({
+			productId: '9NKX70BBCDRN',
+			slug: '',
+		});
+	});
+
+	it('parses legacy xbox/cloud/play launch with id-first and slug-first order', () => {
+		expect(gameRefFromPath('/en-US/xbox/cloud/play/launch/9N872NBW5XG5/some-game')).toEqual({
+			productId: '9N872NBW5XG5',
+			slug: 'some-game',
+		});
+		expect(gameRefFromPath('/en-US/xbox/cloud/play/launch/some-game/9N872NBW5XG5')).toEqual({
+			productId: '9N872NBW5XG5',
+			slug: 'some-game',
+		});
 	});
 });
 
