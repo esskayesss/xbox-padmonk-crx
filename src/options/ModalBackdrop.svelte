@@ -10,10 +10,11 @@
 		onClose: () => void;
 		ariaRole?: 'dialog' | 'alertdialog';
 		ariaLabel: string;
+		onKeydown?: (event: KeyboardEvent) => void;
 		children: Snippet;
 	}
 
-	let { onClose, ariaRole = 'dialog', ariaLabel, children }: Props = $props();
+	let { onClose, ariaRole = 'dialog', ariaLabel, onKeydown, children }: Props = $props();
 </script>
 
 <!-- Backdrop: click outside the card closes; Escape closes. -->
@@ -27,6 +28,7 @@
 		if (e.target === e.currentTarget) onClose();
 	}}
 	onkeydown={(e) => {
+		onKeydown?.(e);
 		if (e.key === 'Escape') {
 			e.preventDefault();
 			onClose();

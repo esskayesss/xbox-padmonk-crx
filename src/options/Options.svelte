@@ -38,12 +38,18 @@
 	let importPending = $state(false);
 	let savePending = $state(false);
 	let structuralPending = $state(false);
+	let mappingPending = $state(false);
 	let observedAuthority = $state<ProfilesState | null>(null);
-	const authorityActionPending = $derived(importPending || savePending || structuralPending);
+	const otherAuthorityActionPending = $derived(importPending || savePending || structuralPending);
+	const authorityActionPending = $derived(otherAuthorityActionPending || mappingPending);
 
 	function go(next: Page): void {
 		if (authorityActionPending) return;
 		location.hash = `#/${next}`;
+	}
+
+	function onMappingPendingChange(pending: boolean): void {
+		if (mappingPending !== pending) mappingPending = pending;
 	}
 
 	function adoptAuthority(state: ProfilesState): void {
@@ -83,7 +89,7 @@
 </script>
 
 <div
-	class="text-pad-text mx-auto min-h-screen max-w-3xl px-5 pt-7 pb-16 font-sans text-sm leading-relaxed"
+	class="text-pad-text mx-auto min-h-screen max-w-5xl px-5 pt-7 pb-16 font-sans text-sm leading-relaxed"
 >
 	<section
 		class="bg-pad-sponsor text-pad-sponsor-soft border-pad-sponsor-strong mb-4 flex flex-col gap-3 rounded-md border px-4 py-3 shadow-pad-hud sm:flex-row sm:items-center sm:justify-between"
@@ -147,13 +153,18 @@
 	<div class:hidden={page !== 'settings'}>
 		<SettingsPage
 			active={page === 'settings'}
+			importBlocked={mappingPending}
 			onImportPendingChange={(pending) => (importPending = pending)}
 			onSavePendingChange={(pending) => (savePending = pending)}
 			onStructuralPendingChange={(pending) => (structuralPending = pending)}
 		/>
 	</div>
 	<div class:hidden={page !== 'mapping'}>
-		<MappingPage disabled={authorityActionPending} {importPending} />
+		<MappingPage
+			disabled={otherAuthorityActionPending}
+			{importPending}
+			onPendingChange={onMappingPendingChange}
+		/>
 	</div>
 
 	<footer

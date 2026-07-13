@@ -68,6 +68,7 @@
 		minmax(11.25rem, 0.75fr);
 	--grid-template-columns-field: 8.75rem 1fr;
 	--grid-template-columns-aim-field: minmax(16rem, 22rem) minmax(24rem, 1fr);
+	--grid-template-columns-mapping-game: 4rem 1.875rem minmax(0, 1fr);
 
 	/* Named breakpoint for the binds-overlay reflow (was max-[900px]). */
 	--breakpoint-binds: 900px;
@@ -184,6 +185,78 @@
 	}
 	.pad-aim-bg {
 		background: color-mix(in srgb, var(--color-pad-green) 18%, transparent);
+	}
+
+	/* Mapping feedback paints inside row: zero geometry change. Terminal states stay semantic-only
+	 * after one-shot animation, avoiding background-tab timer throttling and stale reset races. */
+	.pad-mapping-row-refreshing {
+		background: color-mix(in srgb, var(--color-pad-green) 10%, transparent);
+		box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--color-pad-accent) 58%, transparent);
+	}
+	.pad-mapping-row-success {
+		animation: pad-mapping-row-success 2s ease-out;
+	}
+	.pad-mapping-row-error {
+		animation: pad-mapping-row-error 3s ease-out;
+	}
+
+	@keyframes pad-mapping-row-success {
+		0% {
+			background: color-mix(in srgb, var(--color-pad-green) 13%, transparent);
+			box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--color-pad-accent) 72%, transparent);
+		}
+		100% {
+			background: transparent;
+			box-shadow: none;
+		}
+	}
+
+	@keyframes pad-mapping-row-error {
+		0% {
+			background: color-mix(in srgb, var(--color-pad-danger-border) 24%, transparent);
+			box-shadow:
+				inset 0 0 0 2px color-mix(in srgb, var(--color-pad-danger) 74%, transparent),
+				inset 4px 0 0 color-mix(in srgb, var(--color-pad-danger) 88%, transparent);
+		}
+		100% {
+			background: transparent;
+			box-shadow: none;
+		}
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.pad-mapping-row-success {
+			animation: pad-mapping-row-success-static 2s steps(1, end);
+		}
+		.pad-mapping-row-error {
+			animation: pad-mapping-row-error-static 3s steps(1, end);
+		}
+	}
+
+	@keyframes pad-mapping-row-success-static {
+		0%,
+		99.999% {
+			background: color-mix(in srgb, var(--color-pad-green) 13%, transparent);
+			box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--color-pad-accent) 72%, transparent);
+		}
+		100% {
+			background: transparent;
+			box-shadow: none;
+		}
+	}
+
+	@keyframes pad-mapping-row-error-static {
+		0%,
+		99.999% {
+			background: color-mix(in srgb, var(--color-pad-danger-border) 24%, transparent);
+			box-shadow:
+				inset 0 0 0 2px color-mix(in srgb, var(--color-pad-danger) 74%, transparent),
+				inset 4px 0 0 color-mix(in srgb, var(--color-pad-danger) 88%, transparent);
+		}
+		100% {
+			background: transparent;
+			box-shadow: none;
+		}
 	}
 
 	/* Art + icon glows (filters). */
