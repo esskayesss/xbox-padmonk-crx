@@ -65,7 +65,7 @@ export interface ExtractedGameImage {
 
 /** Pure route-bound catalog candidate. Session performs async load + ratio checks. */
 export interface GameMetadataCatalogCandidate extends ExtractedGameImage {
-	source: 'ssr' | 'dom' | 'dom-background';
+	source: 'ssr' | 'catalog' | 'dom' | 'dom-background';
 	width?: number;
 	height?: number;
 	/** DOM candidates can already be loaded; SSR URLs require a loader. */

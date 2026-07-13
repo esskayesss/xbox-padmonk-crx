@@ -12,13 +12,26 @@ import {
 } from '../core/profiles';
 import {
 	buildGameMetadataDom,
+	buildGameRouteUrl,
 	extractGameMetadataFromDom,
 	normalizeGameTitle,
 	type ExtractedGameMetadata,
 	type GameMetadataCatalogCandidate,
 	type GameMetadataContext,
 	type GameMetadataDom,
+	type SsrGameMetadataRecord,
 } from './game-metadata';
+import {
+	CANONICAL_HTML_MAX_BYTES,
+	DISPLAY_CATALOG_MAX_BYTES,
+	discardRecoveryResponse,
+	displayCatalogRequestUrl,
+	isValidRecoveryResponse,
+	parseDisplayCatalogCandidates,
+	parseSsrLoaderDataFromHtml,
+	readBoundedResponseText,
+	recoveryCandidatesFromSsrRecords,
+} from './game-metadata-recovery';
 
 export interface MetadataSample {
 	generation: number;
@@ -101,6 +114,10 @@ export interface GameMetadataSessionOptions {
 		candidate: GameMetadataCatalogCandidate,
 		signal?: AbortSignal,
 	) => MetadataImageLoadResult | null | Promise<MetadataImageLoadResult | null>;
+	/** Injected in tests; production uses extension-content fetch. */
+	fetchRecovery?: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
+	/** Injectable detached canonical HTML parser; defaults to browser DOMParser path. */
+	parseSsrHtml?: (html: string) => readonly SsrGameMetadataRecord[];
 	schedule?: (callback: () => void, delayMs: number) => unknown;
 	cancel?: (timer: unknown) => void;
 	/** Injectable clock for deterministic transition-grace tests. */
@@ -209,6 +226,11 @@ interface ActiveRoute {
 	maxDurationMs: number;
 	/** True once onComplete has been delivered for this generation. */
 	completedNotified: boolean;
+	/** First local extraction ran; recovery starts only on a subsequent sample. */
+	primarySampleCompleted: boolean;
+	recoveryControllers: Set<AbortController>;
+	htmlRecoveryAttempted: boolean;
+	catalogRecoveryAttempted: boolean;
 }
 
 /**
@@ -285,6 +307,11 @@ export class GameMetadataSession {
 	private readonly now: () => number;
 	private readonly observe: (target: Node, callback: () => void) => { disconnect: () => void };
 	private readonly document: Document;
+	private readonly fetchRecovery: (
+		input: RequestInfo | URL,
+		init?: RequestInit,
+	) => Promise<Response>;
+	private readonly parseSsrHtml: (html: string) => readonly SsrGameMetadataRecord[];
 
 	/**
 	 * Last accepted identity across route generations. Used to detect SPA
@@ -295,6 +322,8 @@ export class GameMetadataSession {
 
 	constructor(options: GameMetadataSessionOptions) {
 		this.document = options.document;
+		this.fetchRecovery = options.fetchRecovery ?? fetch;
+		this.parseSsrHtml = options.parseSsrHtml ?? parseSsrLoaderDataFromHtml;
 		this.buildDom = options.buildDom ?? buildGameMetadataDom;
 		this.extract = options.extract ?? extractGameMetadataFromDom;
 		this.onSample = options.onSample;
@@ -441,6 +470,10 @@ export class GameMetadataSession {
 			maxDurationMs,
 			persistenceSucceeded: false,
 			completedNotified: false,
+			primarySampleCompleted: false,
+			recoveryControllers: new Set(),
+			htmlRecoveryAttempted: false,
+			catalogRecoveryAttempted: false,
 		};
 		this.active = active;
 
@@ -531,6 +564,8 @@ export class GameMetadataSession {
 
 	private teardown(active: ActiveRoute): void {
 		this.abortCandidateLoads(active);
+		for (const controller of active.recoveryControllers) controller.abort();
+		active.recoveryControllers.clear();
 		if (active.debounceTimer != null) this.cancelTimer(active.debounceTimer);
 		active.debounceTimer = null;
 		for (const timer of active.timers) this.cancelTimer(timer);
@@ -663,6 +698,136 @@ export class GameMetadataSession {
 		}
 	}
 
+	/** Settles when route teardown aborts even if an injected fetch ignores its signal. */
+	private fetchRecoveryWithAbort(
+		input: RequestInfo | URL,
+		init: RequestInit,
+		signal: AbortSignal,
+	): Promise<Response | null> {
+		return new Promise((resolve) => {
+			let settled = false;
+			const settle = (response: Response | null): void => {
+				if (settled) return;
+				settled = true;
+				signal.removeEventListener('abort', onAbort);
+				resolve(response);
+			};
+			const onAbort = (): void => settle(null);
+			if (signal.aborted) {
+				settle(null);
+				return;
+			}
+			signal.addEventListener('abort', onAbort, { once: true });
+			try {
+				this.fetchRecovery(input, init).then(settle, () => settle(null));
+			} catch {
+				settle(null);
+			}
+		});
+	}
+
+	private async recoverCandidates(active: ActiveRoute): Promise<ExtractedGameMetadata | null> {
+		if (!this.isLive(active) || active.closing || active.surface !== 'play-preview') return null;
+		const canonicalUrl = buildGameRouteUrl('play-preview', active.productId, { slug: active.slug });
+		if (canonicalUrl && !active.htmlRecoveryAttempted) {
+			active.htmlRecoveryAttempted = true;
+			const controller = new AbortController();
+			active.recoveryControllers.add(controller);
+			try {
+				const response = await this.fetchRecoveryWithAbort(
+					canonicalUrl,
+					{
+						credentials: 'same-origin',
+						cache: 'no-store',
+						redirect: 'manual',
+						signal: controller.signal,
+					},
+					controller.signal,
+				);
+				if (controller.signal.aborted || !this.isLive(active) || active.closing) {
+					discardRecoveryResponse(response);
+					return null;
+				}
+				if (response && !isValidRecoveryResponse(response, canonicalUrl, 'html')) {
+					discardRecoveryResponse(response);
+				} else if (response) {
+					const html = await readBoundedResponseText(
+						response,
+						CANONICAL_HTML_MAX_BYTES,
+						controller.signal,
+					);
+					if (controller.signal.aborted || !this.isLive(active) || active.closing) return null;
+					const recovered = recoveryCandidatesFromSsrRecords(
+						this.parseSsrHtml(html ?? ''),
+						active.productId,
+						'ssr',
+					);
+					if (recovered.candidates.length)
+						return {
+							name: recovered.name,
+							surface: active.surface,
+							locale: active.locale,
+							image: null,
+							candidates: recovered.candidates,
+						};
+				}
+			} catch {
+				/* bounded recovery failure falls through */
+			} finally {
+				active.recoveryControllers.delete(controller);
+			}
+		}
+		if (active.catalogRecoveryAttempted) return null;
+		active.catalogRecoveryAttempted = true;
+		const catalogUrl = displayCatalogRequestUrl(active.productId, active.locale);
+		if (!catalogUrl) return null;
+		const controller = new AbortController();
+		active.recoveryControllers.add(controller);
+		try {
+			const response = await this.fetchRecoveryWithAbort(
+				catalogUrl,
+				{
+					credentials: 'omit',
+					cache: 'no-store',
+					redirect: 'manual',
+					signal: controller.signal,
+				},
+				controller.signal,
+			);
+			if (!response || controller.signal.aborted) {
+				discardRecoveryResponse(response);
+				return null;
+			}
+			if (!isValidRecoveryResponse(response, catalogUrl, 'json')) {
+				discardRecoveryResponse(response);
+				return null;
+			}
+			const payload = await readBoundedResponseText(
+				response,
+				DISPLAY_CATALOG_MAX_BYTES,
+				controller.signal,
+			);
+			const recovered = parseDisplayCatalogCandidates(
+				payload ?? '',
+				active.productId,
+				active.locale,
+			);
+			return recovered.candidates.length
+				? {
+						name: recovered.name,
+						surface: active.surface,
+						locale: active.locale,
+						image: null,
+						candidates: recovered.candidates,
+					}
+				: null;
+		} catch {
+			return null;
+		} finally {
+			active.recoveryControllers.delete(controller);
+		}
+	}
+
 	/**
 	 * Run one serialized sample for `active`. Awaits image candidates then onSample.
 	 * Poster early-completes only after explicit successful persistence.
@@ -690,6 +855,16 @@ export class GameMetadataSession {
 		if (requiresLoader) {
 			extracted = await this.resolveCandidateImage(active, extracted, candidateTimeoutMs);
 			if (!this.isLive(active) || (active.closing && !allowClosing)) return;
+		}
+		// Initial document_start extraction gets first claim on local DOM/SSR.
+		// Recovery is a later observer/fallback sample, never first empty paint.
+		if (!extracted.image && !active.closing && active.primarySampleCompleted) {
+			const recovered = await this.recoverCandidates(active);
+			if (!this.isLive(active) || (active.closing && !allowClosing)) return;
+			if (recovered) {
+				extracted = await this.resolveCandidateImage(active, recovered, candidateTimeoutMs);
+				if (!this.isLive(active) || (active.closing && !allowClosing)) return;
+			}
 		}
 
 		const nameNorm = normalizeGameTitle(extracted.name);
@@ -719,6 +894,9 @@ export class GameMetadataSession {
 				imageUrl: imageUrl || sameProductPrior?.imageUrl || '',
 			};
 		}
+
+		// Any later coalesced rerun may recover only after this local extraction ran.
+		active.primarySampleCompleted = true;
 
 		let persisted = false;
 		try {

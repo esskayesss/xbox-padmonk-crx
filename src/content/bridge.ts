@@ -24,6 +24,7 @@ import {
 	type MetadataSessionCompleteInfo,
 } from './game-metadata-session';
 import { imageKindRank } from '../core/game-art';
+import { resolvePlayPreviewLocale } from '../core/game-locale';
 import type { GameImageKind } from '../core/game-surfaces';
 import type { SeenGame } from '../core/profiles';
 import {
@@ -362,7 +363,11 @@ function syncMetadataSession(pathname: string, productId: string | null): void {
 	const ctx = gameContextFromUrl(location.href);
 	// Prefer stamped slug when context still matches the stamp product.
 	const slug = ctx?.productId === productId ? (ctx.slug ?? '') : '';
-	const locale = ctx?.productId === productId ? ctx.locale : undefined;
+	const pathLocale = ctx?.productId === productId ? ctx.locale : undefined;
+	const locale =
+		surface === 'play-preview'
+			? resolvePlayPreviewLocale(pathLocale, document.documentElement?.lang, navigator.language)
+			: pathLocale;
 	const session = ensureMetadataSession();
 	session.enterRoute({
 		pathname,

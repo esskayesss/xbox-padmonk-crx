@@ -20,6 +20,7 @@ import {
 } from '../src/core/game-art';
 import {
 	normalizePlayLocale,
+	resolvePlayPreviewLocale,
 	seenGameLocaleImportValid,
 	seenGameObservationLocaleValid,
 } from '../src/core/game-locale';
@@ -547,6 +548,9 @@ describe('gameRefFromPath + locale route grammars', () => {
 	it('normalizes locale case-insensitively via shared helper', () => {
 		expect(normalizePlayLocale('en-us')).toBe('en-US');
 		expect(normalizePlayLocale('EN-gb')).toBe('en-GB');
+		expect(resolvePlayPreviewLocale(undefined, 'en-gb', 'fr-FR')).toBe('en-GB');
+		expect(resolvePlayPreviewLocale(undefined, '', 'fr-fr')).toBe('fr-FR');
+		expect(resolvePlayPreviewLocale(undefined, 'invalid', 'also-invalid')).toBe('en-US');
 		expect(localeFromXboxPlayPath('/en-us/play/games/x/id')).toBe('en-US');
 		expect(
 			gameContextFromUrl(`https://www.xbox.com/en-us/play/games/fc-25/${FIFA_ID}`),
