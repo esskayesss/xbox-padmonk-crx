@@ -18,6 +18,20 @@ export function playLocaleFromPathname(pathname: string): string | undefined {
 	return seg ? normalizePlayLocale(seg) : undefined;
 }
 
+/** Play-preview has no locale path segment; prefer document, then browser language. */
+export function resolvePlayPreviewLocale(
+	pathLocale?: string,
+	documentLanguage?: string | null,
+	browserLanguage?: string | null,
+): string {
+	return (
+		normalizePlayLocale(pathLocale ?? '') ??
+		normalizePlayLocale(documentLanguage ?? '') ??
+		normalizePlayLocale(browserLanguage ?? '') ??
+		'en-US'
+	);
+}
+
 export function seenGameLocaleImportValid(entry: Record<string, unknown>): boolean {
 	if (!('locale' in entry) || entry.locale === undefined) return true;
 	return typeof entry.locale === 'string' && normalizePlayLocale(entry.locale) !== undefined;

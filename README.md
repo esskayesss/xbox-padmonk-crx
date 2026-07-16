@@ -14,7 +14,7 @@ Map keys, mouse buttons, and wheel input to Xbox controls. Tune stick-style mous
 
 Give each game its own default profile so padmonk loads your preferred setup when you return. Use Mapping to manage detected games, refresh cover art, reset assignments, and launch directly into Xbox Cloud Gaming.
 
-Your controls stay in browser storage. No account. No telemetry.
+Controls use browser storage; existing best-effort Chrome Sync may back up eligible settings. Route-bound cover recovery on `play.xbox.com` may send active Xbox Store product ID plus locale/market to a first-party Microsoft metadata endpoint. Complete seen-game history remains local. Metadata requests contain no bindings or profile configuration. No telemetry.
 
 Desktop Chrome or Edge required. Xbox Cloud Gaming availability, subscription, and game support remain subject to Xbox and regional availability.
 
@@ -214,7 +214,7 @@ Project page source lives at [`docs/index.html`](docs/index.html). It includes s
 
 ## Disclaimer
 
-padmonk is independent software. It is not affiliated with, endorsed by, or sponsored by Microsoft. Xbox is a trademark of Microsoft Corporation. padmonk has no developer-operated telemetry or server. Chrome may best-effort synchronize chunked backup settings through your signed-in Chrome profile. Sync backup has a 24 KiB decoded-payload ceiling to keep two generations below Chrome's total quota; larger configurations stay local-only. `seenGames` stays local. See [`docs/index.html`](docs/index.html).
+padmonk is independent software. It is not affiliated with, endorsed by, or sponsored by Microsoft. Xbox is a trademark of Microsoft Corporation. padmonk has no developer-operated telemetry or server. Route-bound cover recovery on `play.xbox.com` may send active Xbox Store product ID plus locale/market to a first-party Microsoft metadata endpoint; metadata requests contain no bindings or profile configuration, and complete `seenGames` history remains local. Chrome may best-effort synchronize eligible settings through your signed-in Chrome profile. Sync backup has a 24 KiB decoded-payload ceiling to keep two generations below Chrome's total quota; larger configurations stay local-only. See [`docs/index.html`](docs/index.html).
 
 ## Controller diss, requested by esskayesss
 

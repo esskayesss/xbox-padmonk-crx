@@ -167,8 +167,9 @@
 						<p>03</p>
 						<h2>Local-first</h2>
 						<span
-							>Config stays in browser storage. No analytics, telemetry, accounts, remote code, or
-							padmonk server.</span
+							>Live config stays browser-local; existing best-effort Chrome Sync may back up
+							eligible settings. No analytics, telemetry, accounts, remote code, or padmonk
+							server.</span
 						>
 					</article>
 				</div>
@@ -230,9 +231,13 @@
 						update immediately. Chrome may best-effort back up profiles, globals, and defaults
 						through your signed-in Chrome profile in crash-safe chunks. Sync backup has a 24 KiB
 						decoded-payload ceiling so two generations fit Chrome's total quota; larger
-						configurations remain local-only. Complete seen-game names, images, and history remain
-						local. No account system, analytics, telemetry, remote code loading, or
-						extension-operated server. Source is available for audit; inspect it, build it, load it.
+						configurations remain local-only. Route-bound cover recovery on
+						<code>play.xbox.com</code>
+						may send active Xbox Store product ID plus locale/market to a first-party Microsoft
+						metadata endpoint. Metadata requests contain no bindings or profile configuration.
+						Complete seen-game names, images, and history remain local. No account system,
+						analytics, telemetry, remote code loading, or extension-operated server. Source is
+						available for audit; inspect it, build it, load it.
 					</p>
 				</div>
 			</section>
@@ -243,7 +248,9 @@
 				>
 					<p>
 						Independent tool. Not affiliated with Microsoft. Xbox is a trademark of Microsoft
-						Corporation.
+						Corporation. Metadata requests carry only active Xbox Store product ID plus
+						locale/market, never bindings or profile configuration. Seen-game history remains local;
+						existing Chrome Sync may best-effort back up eligible settings.
 					</p>
 					<p class="text-pad-key font-bold tracking-wide uppercase">
 						free · open source · local first
