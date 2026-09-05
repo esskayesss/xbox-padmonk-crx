@@ -13,6 +13,7 @@ let localStore: Store;
 let messageListener: MessageListener | undefined;
 let finishLocalSet: (() => void) | undefined;
 let sessionSetAccessLevel: ReturnType<typeof vi.fn>;
+let installedListener: ((details: chrome.runtime.InstalledDetails) => void) | undefined;
 let sessionGet: ReturnType<typeof vi.fn>;
 
 const contentSender = {
@@ -62,13 +63,18 @@ function installChrome(state: ProfilesState): void {
 	(globalThis as unknown as { chrome: unknown }).chrome = {
 		runtime: {
 			id: 'test',
-			onInstalled: { addListener: vi.fn() },
+			onInstalled: {
+				addListener: (listener: (details: chrome.runtime.InstalledDetails) => void) => {
+					installedListener = listener;
+				},
+			},
 			onStartup: { addListener: vi.fn() },
 			onMessage: {
 				addListener: (listener: MessageListener) => {
 					messageListener = listener;
 				},
 			},
+			setUninstallURL: vi.fn(),
 			openOptionsPage: vi.fn(() => Promise.resolve()),
 			getManifest: () => ({ version: '1.0.0' }),
 			getURL: (path: string) => `chrome-extension://test/${path}`,
@@ -102,6 +108,7 @@ beforeEach(() => {
 	vi.useFakeTimers();
 	messageListener = undefined;
 	finishLocalSet = undefined;
+	installedListener = undefined;
 	installChrome(normalizeProfilesState(undefined));
 });
 
@@ -109,6 +116,16 @@ afterEach(() => {
 	vi.clearAllTimers();
 	vi.useRealTimers();
 	vi.resetModules();
+});
+
+describe('service-worker lifecycle', () => {
+	it('sets the Padmonk uninstall survey URL on installation', async () => {
+		await import('../src/background/service-worker');
+		installedListener?.({ reason: 'install' } as chrome.runtime.InstalledDetails);
+		expect(chrome.runtime.setUninstallURL).toHaveBeenCalledWith(
+			'https://reviews.esskayesss.dev/uninstall/padmonk',
+		);
+	});
 });
 
 describe('service-worker profiles mutation relay', () => {

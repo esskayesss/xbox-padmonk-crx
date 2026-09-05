@@ -158,6 +158,7 @@ function isMeaningful(prev: string | undefined, current: string): boolean {
 // permission, so no manifest change. lastWhatsNewVersion is a standalone
 // chrome.storage.local key, intentionally separate from the profiles store.
 chrome.runtime.onInstalled.addListener(({ reason, previousVersion }) => {
+	chrome.runtime.setUninstallURL('https://reviews.esskayesss.dev/uninstall/padmonk');
 	configureSessionAccessLevel();
 	void updateActionIconFromStorage();
 	void (async () => {
