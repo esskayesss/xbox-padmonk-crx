@@ -14,7 +14,7 @@
 import { normalizeConfig } from '../core/config';
 import { isBareEscapeCombo, resolveUnlockCombo } from '../core/fields';
 import { isActiveGamePath } from '../core/game-route';
-import { supportsKeyboardLock } from '../shared/keyboard-layout';
+import { supportsRightControlUnlock } from '../shared/keyboard-layout';
 import {
 	createGetGamepadsOverride,
 	findFreeGamepadIndex,
@@ -122,8 +122,14 @@ function main(): void {
 	}
 
 	// --- Pointer lock ------------------------------------------------------------
-	const canLockEscape = supportsKeyboardLock();
-	const effectiveUnlockCombo = () => resolveUnlockCombo(config.unlockCombo, canLockEscape);
+	const platformHasRightCtrl = supportsRightControlUnlock();
+	const effectiveUnlockCombo = () =>
+		resolveUnlockCombo(
+			config.unlockCombo,
+			platformHasRightCtrl &&
+				!config.bindings.ControlRight &&
+				config.mouseLStickInput !== 'ControlRight',
+		);
 	const pointerLock = createPointerLockCoordinator({
 		canRequestLock: () =>
 			config.enabled &&

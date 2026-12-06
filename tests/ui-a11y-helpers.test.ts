@@ -5,7 +5,7 @@ import {
 	shouldReturnFocus,
 	type FocusableLike,
 } from '../src/ui/binds-overlay/focus-return';
-import { supportsKeyboardLock } from '../src/shared/keyboard-layout';
+import { supportsKeyboardLock, supportsRightControlUnlock } from '../src/shared/keyboard-layout';
 import { hudHintMode, hudStatusKey } from '../src/ui/hud/hud-status';
 
 type FakeEl = Element & FocusableLike & { focus: ReturnType<typeof vi.fn> };
@@ -111,5 +111,15 @@ describe('supportsKeyboardLock', () => {
 			},
 		});
 		expect(supportsKeyboardLock(throwing)).toBe(false);
+	});
+});
+
+describe('supportsRightControlUnlock', () => {
+	it('returns false on macOS and true on Windows/Linux/unknown', () => {
+		expect(supportsRightControlUnlock({ userAgentData: { platform: 'macOS' } })).toBe(false);
+		expect(supportsRightControlUnlock({ platform: 'MacIntel' })).toBe(false);
+		expect(supportsRightControlUnlock({ userAgentData: { platform: 'Windows' } })).toBe(true);
+		expect(supportsRightControlUnlock({ platform: 'Linux x86_64' })).toBe(true);
+		expect(supportsRightControlUnlock({})).toBe(true);
 	});
 });

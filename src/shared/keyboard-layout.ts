@@ -26,6 +26,36 @@ export function supportsKeyboardLock(
 	}
 }
 
+/**
+ * True when the platform typically has a physical Right Control key (`R-Ctrl`).
+ * Apple MacBook and Magic Keyboards omit Right Control, so macOS falls back to Shift+F8.
+ */
+export function supportsRightControlUnlock(
+	nav:
+		| {
+				userAgentData?: { platform?: unknown };
+				platform?: unknown;
+				userAgent?: unknown;
+		  }
+		| undefined = globalThis.navigator as
+		| (Navigator & { userAgentData?: { platform?: unknown } })
+		| undefined,
+): boolean {
+	try {
+		const platform =
+			typeof nav?.userAgentData?.platform === 'string' && nav.userAgentData.platform
+				? nav.userAgentData.platform
+				: typeof nav?.platform === 'string' && nav.platform
+					? nav.platform
+					: typeof nav?.userAgent === 'string'
+						? nav.userAgent
+						: '';
+		return !/mac/i.test(platform);
+	} catch {
+		return true;
+	}
+}
+
 let cachedMap: ReadonlyMap<string, string> | undefined;
 let inFlight: Promise<ReadonlyMap<string, string> | undefined> | null = null;
 

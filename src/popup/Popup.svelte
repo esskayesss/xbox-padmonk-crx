@@ -50,7 +50,7 @@
 		parseTabDiagnosticsSnapshot,
 		type FallbackDiagnosticsSnapshot,
 	} from '../shared/diagnostics';
-	import { subscribeKeyboardLayout, supportsKeyboardLock } from '../shared/keyboard-layout';
+	import { subscribeKeyboardLayout, supportsRightControlUnlock } from '../shared/keyboard-layout';
 
 	const TOGGLES = [
 		{ key: 'invertY', label: 'popup_toggle_invert_label', hint: 'popup_toggle_invert_hint' },
@@ -397,7 +397,12 @@
 			toggleCombo: comboLabel(config.toggleCombo, 'en', layoutMap),
 			helpCombo: comboLabel(config.helpCombo, 'en', layoutMap),
 			unlockCombo: comboLabel(
-				resolveUnlockCombo(config.unlockCombo, supportsKeyboardLock()),
+				resolveUnlockCombo(
+					config.unlockCombo,
+					supportsRightControlUnlock() &&
+						!config.bindings.ControlRight &&
+						config.mouseLStickInput !== 'ControlRight',
+				),
 				'en',
 				layoutMap,
 			),

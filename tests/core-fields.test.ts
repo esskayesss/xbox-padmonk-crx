@@ -83,9 +83,9 @@ describe('atomic field normalizers', () => {
 		expect(aimDisplayFill(aim, 'smoothing')).toBeGreaterThan(0);
 	});
 
-	it('resolveUnlockCombo picks Esc with Keyboard Lock, Shift+F8 without, or explicit override', () => {
+	it('resolveUnlockCombo picks R-Ctrl when available, Shift+F8 without, or explicit override', () => {
 		expect(resolveUnlockCombo(undefined, true)).toEqual({
-			code: 'Escape',
+			code: 'ControlRight',
 			ctrl: false,
 			alt: false,
 			shift: false,
@@ -101,8 +101,13 @@ describe('atomic field normalizers', () => {
 		const custom = { code: 'KeyU', ctrl: false, alt: true, shift: false, meta: false };
 		expect(resolveUnlockCombo(custom, true)).toEqual(custom);
 		expect(resolveUnlockCombo(custom, false)).toEqual(custom);
-		expect(isBareEscapeCombo(resolveUnlockCombo(undefined, true))).toBe(true);
-		expect(isBareEscapeCombo({ ...resolveUnlockCombo(undefined, true), shift: true })).toBe(false);
+		expect(
+			isBareEscapeCombo({ code: 'Escape', ctrl: false, alt: false, shift: false, meta: false }),
+		).toBe(true);
+		expect(
+			isBareEscapeCombo({ code: 'Escape', ctrl: false, alt: false, shift: true, meta: false }),
+		).toBe(false);
+		expect(isBareEscapeCombo(resolveUnlockCombo(undefined, true))).toBe(false);
 		expect(isBareEscapeCombo(resolveUnlockCombo(undefined, false))).toBe(false);
 	});
 });
