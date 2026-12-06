@@ -34,6 +34,22 @@ export function comboLabel(
 	return parts.join('+');
 }
 
+const MODIFIER_CODES = new Set([
+	'ControlLeft',
+	'ControlRight',
+	'AltLeft',
+	'AltRight',
+	'ShiftLeft',
+	'ShiftRight',
+	'MetaLeft',
+	'MetaRight',
+]);
+
+/** True when `code` is a standalone modifier key (`Control`, `Alt`, `Shift`, `Meta`). */
+export function isModifierCode(code: string): boolean {
+	return MODIFIER_CODES.has(code);
+}
+
 function isSelfModifier(code: string, mod: 'ctrl' | 'alt' | 'shift' | 'meta'): boolean {
 	switch (mod) {
 		case 'ctrl':

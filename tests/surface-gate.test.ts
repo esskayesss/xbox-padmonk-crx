@@ -46,6 +46,9 @@ describe('isEditableEventTarget', () => {
 				target: makeElement('DIV', { attrs: { contenteditable: 'plaintext-only' } }),
 			}),
 		).toBe(true);
+		for (const role of ['textbox', 'searchbox', 'combobox']) {
+			expect(isEditableEventTarget({ target: makeElement('DIV', { attrs: { role } }) })).toBe(true);
+		}
 	});
 
 	it('does not treat non-text inputs or normal stream elements as editable', () => {

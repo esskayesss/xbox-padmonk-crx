@@ -157,10 +157,6 @@ export function installInputCapture(ctrl: CaptureController): () => void {
 
 	// --- Keyboard --------------------------------------------------------------
 	function onKey(e: KeyboardEvent, down: boolean): void {
-		if (ctrl.isUiEvent(e)) {
-			if (!down) ctrl.apply(e.code, false);
-			return;
-		}
 		const config = ctrl.getConfig();
 
 		// Release matching swallowed combo/Escape keys cleanly so the page never sees
@@ -176,8 +172,8 @@ export function installInputCapture(ctrl: CaptureController): () => void {
 			return;
 		}
 
-		// Combos + Escape are checked BEFORE the enabled gate, so the toggle combo
-		// can re-enable a disabled pad. Combos only on a fresh (non-repeat) down.
+		// Combos are checked BEFORE the UI-event and enabled gates so clicking HUD
+		// controls (or toggling while disabled) never strands F8/Shift+F9 hotkeys.
 		if (down && !e.repeat && comboMatches(config.helpCombo, e)) {
 			ctrl.onHelpCombo();
 			swallowedComboCodes.add(e.code);
@@ -188,6 +184,10 @@ export function installInputCapture(ctrl: CaptureController): () => void {
 			ctrl.onToggleCombo();
 			swallowedComboCodes.add(e.code);
 			swallow(e);
+			return;
+		}
+		if (ctrl.isUiEvent(e)) {
+			if (!down) ctrl.apply(e.code, false);
 			return;
 		}
 		if (down && e.code === 'Escape' && !e.repeat && ctrl.onEscape()) {
@@ -246,7 +246,12 @@ export function installInputCapture(ctrl: CaptureController): () => void {
 		if (!down && passedThroughButtons.delete(e.button)) {
 			if (pendingLockButton === e.button) {
 				pendingLockButton = null;
-				if (config.enabled && !pointerLocked && !ctrl.hasBlockingDialog()) {
+				if (
+					config.enabled &&
+					!pointerLocked &&
+					!ctrl.hasBlockingDialog() &&
+					!ctrl.isInteractiveClickTarget(e)
+				) {
 					ctrl.schedulePointerLock();
 				}
 			}
@@ -268,12 +273,12 @@ export function installInputCapture(ctrl: CaptureController): () => void {
 				}
 				if (config.lockPointerOnClick) {
 					pendingLockButton = e.button;
-					// Let the first unlocked Mouse0 click reach the page intact so xCloud
-					// handles its own gesture gate / pointer lock before Padmonk steps in.
-					if (e.button === 0) {
-						passedThroughButtons.add(e.button);
-						return;
-					}
+				}
+				// Always let unlocked Mouse0 clicks reach the page intact so xCloud
+				// handles its own gesture gate / pointer lock even when lockPointerOnClick is off.
+				if (e.button === 0) {
+					passedThroughButtons.add(e.button);
+					return;
 				}
 				if (mapped) {
 					ctrl.apply(id, true);
@@ -286,7 +291,9 @@ export function installInputCapture(ctrl: CaptureController): () => void {
 
 			if (pendingLockButton === e.button) {
 				pendingLockButton = null;
-				if (!ctrl.hasBlockingDialog()) ctrl.schedulePointerLock();
+				if (!ctrl.hasBlockingDialog() && !ctrl.isInteractiveClickTarget(e)) {
+					ctrl.schedulePointerLock();
+				}
 			}
 			if (mapped) swallow(e);
 			return;
@@ -331,7 +338,7 @@ export function installInputCapture(ctrl: CaptureController): () => void {
 			if (we.deltaY === 0) return;
 			const id: WheelId = we.deltaY < 0 ? 'WheelUp' : 'WheelDown';
 			if (!ctrl.isBound(id)) return;
-			if (!pointerLocked && ctrl.hasBlockingDialog()) return;
+			if (!pointerLocked && (ctrl.hasBlockingDialog() || ctrl.isEditableTarget(event))) return;
 			triggerWheelNotch(id);
 			swallow(event);
 		});
@@ -371,11 +378,14 @@ export function installInputCapture(ctrl: CaptureController): () => void {
 		ctrl.cancelPendingPointerLock();
 		ctrl.clearInputs();
 	}
-	const blurHandler = (): void => resetOnFocusLoss();
+	const blurHandler = (e: Event): void => {
+		if (e.target != null && e.target !== window) return;
+		resetOnFocusLoss();
+	};
 	const visibilityHandler = (): void => {
 		if (document.visibilityState === 'hidden') resetOnFocusLoss();
 	};
-	window.addEventListener('blur', blurHandler, true);
+	window.addEventListener('blur', blurHandler, false);
 	document.addEventListener('visibilitychange', visibilityHandler, true);
 
 	// --- Teardown --------------------------------------------------------------
@@ -392,7 +402,7 @@ export function installInputCapture(ctrl: CaptureController): () => void {
 		window.removeEventListener('contextmenu', contextmenuHandler, true);
 		document.removeEventListener('pointerlockchange', pointerlockchangeHandler, true);
 		document.removeEventListener('pointerlockerror', pointerlockerrorHandler, true);
-		window.removeEventListener('blur', blurHandler, true);
+		window.removeEventListener('blur', blurHandler, false);
 		document.removeEventListener('visibilitychange', visibilityHandler, true);
 	};
 }

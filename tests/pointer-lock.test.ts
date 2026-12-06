@@ -264,7 +264,7 @@ describe('createPointerLockCoordinator', () => {
 			ownsLock: false,
 			lockTargetTag: null,
 			lockRequestCount: 1,
-			lockErrorCount: 2,
+			lockErrorCount: 1,
 			lastLockError: 'NotAllowedError',
 		});
 
@@ -280,8 +280,53 @@ describe('createPointerLockCoordinator', () => {
 			ownsLock: true,
 			lockTargetTag: 'html',
 			lockRequestCount: 2,
-			lockErrorCount: 2,
+			lockErrorCount: 1,
 			lastLockError: 'NotAllowedError',
 		});
+	});
+
+	it('completes unadjustedMovement fallback even if pointerlockerror fires before NotSupportedError rejects', async () => {
+		const h = createHarness();
+		h.setRequestImpl((opts) => {
+			if (opts?.unadjustedMovement) {
+				h.coord.handlePointerLockError();
+				const err = new Error('unsupported');
+				err.name = 'NotSupportedError';
+				return Promise.reject(err);
+			}
+			h.setLockedElement(htmlEl);
+			return Promise.resolve();
+		});
+
+		h.coord.scheduleDeferredLock();
+		await vi.runAllTimersAsync();
+		expect(h.calls).toEqual([{ options: { unadjustedMovement: true } }, { options: undefined }]);
+		expect(h.coord.ownsLock()).toBe(true);
+		expect(h.coord.getDiagnostics().lockErrorCount).toBe(0);
+	});
+
+	it('exits own lock automatically when exitOwnLock is called while requestPointerLock is in flight', async () => {
+		const h = createHarness();
+		let resolveLock!: () => void;
+		h.setRequestImpl(
+			() =>
+				new Promise<void>((resolve) => {
+					resolveLock = resolve;
+				}),
+		);
+
+		h.coord.scheduleDeferredLock();
+		await vi.advanceTimersByTimeAsync(150);
+		expect(h.calls).toHaveLength(1);
+
+		// User disables Padmonk before the lock resolves.
+		h.coord.exitOwnLock();
+		h.setLockedElement(htmlEl);
+		resolveLock();
+		await Promise.resolve();
+
+		expect(h.exitCalls).toHaveLength(1);
+		expect(h.coord.ownsLock()).toBe(false);
+		expect(h.coord.isLocked()).toBe(false);
 	});
 });

@@ -13,6 +13,7 @@ import {
 	inProfileConflict,
 	isCanonicalProfilesState,
 	normalizeProfilesState,
+	observeSeenGame,
 	projectProfileConfig,
 	removeSeenGame,
 	renameProfile,
@@ -20,7 +21,6 @@ import {
 	setGameDefault,
 	setGlobalDefault,
 	updateProfile,
-	observeSeenGame,
 	validateBindPlan,
 } from '../src/core/profiles';
 import type { ProfilesState } from '../src/core/profiles';
@@ -561,5 +561,37 @@ describe('resolveProfileId precedence', () => {
 		const s = twoProfileState();
 		const broken: ProfilesState = { ...s, globalDefaultProfileId: 'ghost' };
 		expect(resolveProfileId(broken, null, null)).toBe(broken.profiles[0].id);
+	});
+});
+
+describe('observeSeenGame & canonical normalization guards', () => {
+	it('respects requireExisting: true and skips absent entries', () => {
+		const base = normalizeProfilesState(undefined);
+		const next = observeSeenGame(base, 'C17GQF31D617', {
+			name: 'Halo Infinite',
+			touchLastSeen: false,
+			requireExisting: true,
+		});
+		expect(next).toBe(base);
+		expect(next.seenGames.C17GQF31D617).toBeUndefined();
+	});
+
+	it('drops arrays and empty/whitespace map keys so normalized states remain canonical', () => {
+		const normalized = normalizeProfilesState({
+			profiles: [{ id: 'p1', name: 'P1' }],
+			gameDefaults: { '': 'p1', '   ': 'p1', VALID: 'p1' },
+			seenGames: { '': { name: 'Bad' }, '   ': { name: 'Bad' }, VALID: { name: 'Good' } },
+		});
+		expect(normalized.gameDefaults).toEqual({ VALID: 'p1' });
+		expect(Object.keys(normalized.seenGames)).toEqual(['VALID']);
+		expect(isCanonicalProfilesState(normalized)).toBe(true);
+
+		const arrayMaps = normalizeProfilesState({
+			gameDefaults: ['p1'],
+			seenGames: [{ name: 'Nope' }],
+		});
+		expect(arrayMaps.gameDefaults).toEqual({});
+		expect(arrayMaps.seenGames).toEqual({});
+		expect(isCanonicalProfilesState(arrayMaps)).toBe(true);
 	});
 });

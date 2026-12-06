@@ -73,6 +73,12 @@ describe('prettyInput', () => {
 		expect(prettyInput('F8')).toBe('F8');
 		expect(prettyInput('Space')).toBe('Space');
 	});
+
+	it('does not read Object.prototype properties such as toString/valueOf on NAMED lookup', () => {
+		expect(prettyInput('toString')).toBe('toString');
+		expect(prettyInput('valueOf')).toBe('valueOf');
+		expect(prettyInput('hasOwnProperty')).toBe('hasOwnProperty');
+	});
 });
 
 describe('formatLeftStickLabel', () => {

@@ -181,7 +181,7 @@ const PROFILE_KEYS = [
 ] as const;
 const GLOBAL_KEYS = ['enabled', 'showHud', 'locale', 'toggleCombo', 'helpCombo'] as const;
 
-function sameCanonicalJson(left: unknown, right: unknown): boolean {
+export function sameCanonicalJson(left: unknown, right: unknown): boolean {
 	if (left === right) return true;
 	if (Array.isArray(left) || Array.isArray(right)) {
 		return (
@@ -192,13 +192,11 @@ function sameCanonicalJson(left: unknown, right: unknown): boolean {
 		);
 	}
 	if (!isRecord(left) || !isRecord(right)) return false;
-	const leftKeys = Object.keys(left).sort((a, b) => a.localeCompare(b));
-	const rightKeys = Object.keys(right).sort((a, b) => a.localeCompare(b));
+	const leftKeys = Object.keys(left);
+	const rightKeys = Object.keys(right);
 	return (
 		leftKeys.length === rightKeys.length &&
-		leftKeys.every(
-			(key, index) => key === rightKeys[index] && sameCanonicalJson(left[key], right[key]),
-		)
+		leftKeys.every((key) => Object.hasOwn(right, key) && sameCanonicalJson(left[key], right[key]))
 	);
 }
 
@@ -301,7 +299,7 @@ export interface BindIssue {
 // ---------------------------------------------------------------------------
 
 function isRecord(v: unknown): v is Record<string, unknown> {
-	return typeof v === 'object' && v !== null;
+	return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
 
 /** Coerce to a finite number, else a fallback. */
@@ -510,7 +508,8 @@ export function normalizeProfilesState(raw: unknown): ProfilesState {
 	const gameDefaults: Record<string, string> = {};
 	if (isRecord(src.gameDefaults)) {
 		for (const [k, v] of Object.entries(src.gameDefaults)) {
-			if (isSafeRecordKey(k) && typeof v === 'string' && ids.has(v)) gameDefaults[k] = v;
+			if (isSafeRecordKey(k) && k.trim().length > 0 && typeof v === 'string' && ids.has(v))
+				gameDefaults[k] = v;
 		}
 	}
 
@@ -518,7 +517,7 @@ export function normalizeProfilesState(raw: unknown): ProfilesState {
 	const seenGames: Record<string, SeenGame> = {};
 	if (isRecord(src.seenGames)) {
 		for (const [k, v] of Object.entries(src.seenGames)) {
-			if (!isSafeRecordKey(k) || !isRecord(v)) continue;
+			if (!isSafeRecordKey(k) || k.trim().length === 0 || !isRecord(v)) continue;
 			const surface =
 				v.surface === 'xbox-play' || v.surface === 'play-preview' ? v.surface : undefined;
 			const image = coerceSeenGameImageFields(v.imageUrl, v.imageKind);
@@ -863,10 +862,11 @@ export function observeSeenGame(
 	productId: string,
 	observation: SeenGameObservation,
 ): ProfilesState {
-	if (!isSafeRecordKey(productId)) return state;
+	if (!isSafeRecordKey(productId) || productId.trim().length === 0) return state;
 	const existing = Object.hasOwn(state.seenGames, productId)
 		? state.seenGames[productId]
 		: undefined;
+	if (observation.requireExisting && !existing) return state;
 	const game = mergeSeenGameObservation(existing, observation, Date.now());
 	return normalizeProfilesState({
 		...state,

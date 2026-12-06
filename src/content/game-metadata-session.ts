@@ -322,7 +322,7 @@ export class GameMetadataSession {
 
 	constructor(options: GameMetadataSessionOptions) {
 		this.document = options.document;
-		this.fetchRecovery = options.fetchRecovery ?? fetch;
+		this.fetchRecovery = options.fetchRecovery ?? ((input, init) => globalThis.fetch(input, init));
 		this.parseSsrHtml = options.parseSsrHtml ?? parseSsrLoaderDataFromHtml;
 		this.buildDom = options.buildDom ?? buildGameMetadataDom;
 		this.extract = options.extract ?? extractGameMetadataFromDom;

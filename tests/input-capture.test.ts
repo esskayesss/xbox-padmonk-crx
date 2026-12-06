@@ -143,6 +143,7 @@ describe('installInputCapture surface yield & pointer-lock behavior', () => {
 	let dom: ReturnType<typeof createFakeDom>;
 	let cfg: Config;
 	let overlayOpen: boolean;
+	let uiEvent: boolean;
 	let blockingDialog: boolean;
 	let editableTarget: boolean;
 	let interactiveTarget: boolean;
@@ -150,6 +151,8 @@ describe('installInputCapture surface yield & pointer-lock behavior', () => {
 	let schedulePointerLock: ReturnType<typeof vi.fn>;
 	let cancelPendingPointerLock: ReturnType<typeof vi.fn>;
 	let onPointerLockError: ReturnType<typeof vi.fn>;
+	let onToggleComboSpy: ReturnType<typeof vi.fn>;
+	let clearInputsSpy: ReturnType<typeof vi.fn>;
 	let isEditableTargetSpy: ReturnType<typeof vi.fn>;
 	let hasBlockingDialogSpy: ReturnType<typeof vi.fn>;
 	let uninstall: (() => void) | undefined;
@@ -167,6 +170,7 @@ describe('installInputCapture surface yield & pointer-lock behavior', () => {
 			bindings: { ...DEFAULT_CONFIG.bindings, WheelUp: { t: 'b', i: 4 } },
 		};
 		overlayOpen = false;
+		uiEvent = false;
 		blockingDialog = false;
 		editableTarget = false;
 		interactiveTarget = false;
@@ -174,6 +178,8 @@ describe('installInputCapture surface yield & pointer-lock behavior', () => {
 		schedulePointerLock = vi.fn();
 		cancelPendingPointerLock = vi.fn();
 		onPointerLockError = vi.fn();
+		onToggleComboSpy = vi.fn();
+		clearInputsSpy = vi.fn();
 		isEditableTargetSpy = vi.fn(() => editableTarget);
 		hasBlockingDialogSpy = vi.fn(() => blockingDialog);
 
@@ -181,14 +187,14 @@ describe('installInputCapture surface yield & pointer-lock behavior', () => {
 			getConfig: () => cfg,
 			isBound: (id) => Boolean(cfg.bindings[id]),
 			apply: (id, down) => applied.push([id, down]),
-			onToggleCombo: vi.fn(),
+			onToggleCombo: onToggleComboSpy as unknown as () => void,
 			onHelpCombo: vi.fn(),
 			onEscape: () => {
 				if (!overlayOpen) return false;
 				overlayOpen = false;
 				return true;
 			},
-			isUiEvent: () => false,
+			isUiEvent: () => uiEvent,
 			isEditableTarget: isEditableTargetSpy as unknown as () => boolean,
 			hasBlockingDialog: hasBlockingDialogSpy as unknown as () => boolean,
 			isInteractiveClickTarget: () => interactiveTarget,
@@ -196,7 +202,7 @@ describe('installInputCapture surface yield & pointer-lock behavior', () => {
 			cancelPendingPointerLock: cancelPendingPointerLock as unknown as () => void,
 			onPointerLockError: onPointerLockError as unknown as () => void,
 			addMouseDelta: vi.fn(),
-			clearInputs: vi.fn(),
+			clearInputs: clearInputsSpy as unknown as () => void,
 			onPointerLockChange: vi.fn(),
 		};
 		uninstall = installInputCapture(ctrl);
@@ -361,5 +367,58 @@ describe('installInputCapture surface yield & pointer-lock behavior', () => {
 
 		expect(isEditableTargetSpy).not.toHaveBeenCalled();
 		expect(hasBlockingDialogSpy).not.toHaveBeenCalled();
+	});
+
+	it('ignores child-element blur events and only resets on true window blur', () => {
+		dom.dispatchWindow('mousedown', { button: 0 });
+		dom.dispatchWindow('blur', { target: {} });
+		expect(clearInputsSpy).not.toHaveBeenCalled();
+		expect(cancelPendingPointerLock).not.toHaveBeenCalled();
+
+		const up = dom.dispatchWindow('mouseup', { button: 0 });
+		expect(up.defaultPrevented).toBe(false);
+		expect(schedulePointerLock).toHaveBeenCalledOnce();
+
+		dom.dispatchWindow('blur', { target: dom.win });
+		expect(clearInputsSpy).toHaveBeenCalledOnce();
+		expect(cancelPendingPointerLock).toHaveBeenCalledOnce();
+	});
+
+	it('lets unlocked Mouse0 pass through even when lockPointerOnClick is false', () => {
+		cfg.lockPointerOnClick = false;
+		const down = dom.dispatchWindow('mousedown', { button: 0 });
+		const up = dom.dispatchWindow('mouseup', { button: 0 });
+		expect(down.defaultPrevented).toBe(false);
+		expect(up.defaultPrevented).toBe(false);
+		expect(schedulePointerLock).not.toHaveBeenCalled();
+		expect(applied).toEqual([['Mouse0', false]]);
+	});
+
+	it('does not schedule pointer lock when dragging from canvas onto an interactive element', () => {
+		const down = dom.dispatchWindow('mousedown', { button: 0 });
+		expect(down.defaultPrevented).toBe(false);
+
+		interactiveTarget = true;
+		const up = dom.dispatchWindow('mouseup', { button: 0 });
+		expect(up.defaultPrevented).toBe(false);
+		expect(schedulePointerLock).not.toHaveBeenCalled();
+	});
+
+	it('still handles toggleCombo while focus is inside Padmonk UI, while skipping gameplay keys', () => {
+		uiEvent = true;
+		const toggleDown = dom.dispatchWindow('keydown', { code: 'F8', repeat: false });
+		expect(toggleDown.defaultPrevented).toBe(true);
+		expect(onToggleComboSpy).toHaveBeenCalledOnce();
+
+		const moveDown = dom.dispatchWindow('keydown', { code: 'KeyW', repeat: false });
+		expect(moveDown.defaultPrevented).toBe(false);
+		expect(applied).toEqual([]);
+	});
+
+	it('yields unlocked wheel events when over editable targets', () => {
+		editableTarget = true;
+		const w = dom.dispatchWindow('wheel', { deltaY: -100 });
+		expect(w.defaultPrevented).toBe(false);
+		expect(applied).toEqual([]);
 	});
 });

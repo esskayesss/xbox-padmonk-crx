@@ -1,4 +1,5 @@
 import { seenGameObservationImageValid } from '../core/game-art';
+import { isValidMouseLStickInput } from '../core/config';
 import { seenGameObservationLocaleValid } from '../core/game-locale';
 import { PRODUCT_ID_RE } from '../content/page-match';
 import {
@@ -61,13 +62,7 @@ const PROFILE_KEYS = [
 ] as const;
 
 function isMouseLStickInputValue(value: unknown): boolean {
-	return (
-		value === null ||
-		(typeof value === 'string' &&
-			value.length > 0 &&
-			!value.startsWith('Wheel') &&
-			!(value.startsWith('Mouse') && !/^Mouse[0-4]$/.test(value)))
-	);
+	return value === null || (typeof value === 'string' && isValidMouseLStickInput(value));
 }
 const SEEN_GAME_OBSERVATION_KEYS = [
 	'name',
@@ -396,9 +391,15 @@ export class ProfilesMutationOwner {
 	importValidated(rawState: unknown): Promise<ProfilesMutationResponse> {
 		return this.enqueue(async () => {
 			if (!isCanonicalProfilesState(rawState)) throw new Error('Invalid imported profiles state');
-			const current = await this.storage.read();
+			let currentRevision = 0;
+			try {
+				const current = await this.storage.read();
+				currentRevision = current.revision;
+			} catch {
+				currentRevision = 0;
+			}
 			// Bundle revisions are transport data, never cross-device ordering authority.
-			await this.storage.write({ ...rawState, revision: current.revision + 1 });
+			await this.storage.write({ ...rawState, revision: currentRevision + 1 });
 		}).then(
 			() => ({ ok: true }),
 			(error: unknown) => ({ ok: false, error: errorMessage(error) }),

@@ -101,8 +101,7 @@ export function prettyInput(
 			if (formatted) return formatted;
 		}
 	}
-	const key = NAMED[id];
-	if (key) return t(key, locale);
+	if (Object.hasOwn(NAMED, id)) return t(NAMED[id]!, locale);
 	if (Object.hasOwn(PUNCTUATION_LABELS, id)) return PUNCTUATION_LABELS[id]!;
 	if (Object.hasOwn(STATIC_LABELS, id)) return STATIC_LABELS[id]!;
 	if (id.startsWith('Key')) return id.slice(3);

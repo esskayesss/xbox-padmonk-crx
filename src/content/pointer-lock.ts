@@ -107,6 +107,8 @@ export function createPointerLockCoordinator(
 	let pendingTimer: ReturnType<typeof setTimeout> | undefined;
 	let requestToken = 0;
 	let requestInFlight = false;
+	let awaitingOptionsFallback = false;
+	let exitRequestedWhileInFlight = false;
 	let ownLock = false;
 	let blockedUntil = -Infinity;
 	let lockRequestCount = 0;
@@ -123,9 +125,11 @@ export function createPointerLockCoordinator(
 
 	function engageBackoff(reason?: string): void {
 		requestInFlight = false;
+		awaitingOptionsFallback = false;
+		exitRequestedWhileInFlight = false;
 		ownLock = false;
 		blockedUntil = env.now() + backoffMs;
-		lockErrorCount += 1;
+		if (!attemptErrored) lockErrorCount += 1;
 		if (reason) lastLockError = reason;
 		attemptErrored = true;
 	}
@@ -145,11 +149,13 @@ export function createPointerLockCoordinator(
 
 	function runRequest(token: number, useOptions: boolean): void {
 		let result: Promise<void> | void;
+		awaitingOptionsFallback = useOptions;
 		try {
 			result = useOptions
 				? env.requestPointerLock({ unadjustedMovement: true })
 				: env.requestPointerLock();
 		} catch (error: unknown) {
+			awaitingOptionsFallback = false;
 			if (token !== requestToken) return;
 			if (useOptions && isNotSupportedError(error)) {
 				runRequest(token, false);
@@ -159,15 +165,33 @@ export function createPointerLockCoordinator(
 			return;
 		}
 
-		if (!isPromiseLike(result)) return;
+		if (!isPromiseLike(result)) {
+			awaitingOptionsFallback = false;
+			return;
+		}
 
 		void result.then(
 			() => {
+				awaitingOptionsFallback = false;
+				if (exitRequestedWhileInFlight) {
+					exitRequestedWhileInFlight = false;
+					requestInFlight = false;
+					ownLock = false;
+					if (isOwnElementLocked()) {
+						try {
+							env.exitPointerLock();
+						} catch {
+							/* ignore */
+						}
+					}
+					return;
+				}
 				if (token !== requestToken) return;
 				requestInFlight = false;
 				ownLock = isOwnElementLocked();
 			},
 			(error: unknown) => {
+				awaitingOptionsFallback = false;
 				if (token !== requestToken) return;
 				if (useOptions && isNotSupportedError(error)) {
 					runRequest(token, false);
@@ -182,6 +206,8 @@ export function createPointerLockCoordinator(
 		pendingTimer = undefined;
 		if (!canAttemptNow()) return;
 		requestInFlight = true;
+		awaitingOptionsFallback = false;
+		exitRequestedWhileInFlight = false;
 		attemptErrored = false;
 		lockRequestCount += 1;
 		const token = ++requestToken;
@@ -196,8 +222,20 @@ export function createPointerLockCoordinator(
 
 	function handlePointerLockChange(): boolean {
 		const locked = env.getPointerLockElement() !== null;
+		awaitingOptionsFallback = false;
 		if (locked) {
 			cancelPending();
+			if (exitRequestedWhileInFlight && isOwnElementLocked()) {
+				exitRequestedWhileInFlight = false;
+				requestInFlight = false;
+				ownLock = false;
+				try {
+					env.exitPointerLock();
+				} catch {
+					/* ignore */
+				}
+				return false;
+			}
 			if (requestInFlight && isOwnElementLocked()) {
 				ownLock = true;
 				requestInFlight = false;
@@ -206,11 +244,13 @@ export function createPointerLockCoordinator(
 			requestToken += 1;
 			ownLock = false;
 			requestInFlight = false;
+			exitRequestedWhileInFlight = false;
 		}
 		return locked;
 	}
 
 	function handlePointerLockError(): void {
+		if (awaitingOptionsFallback) return;
 		cancelPending();
 		requestToken += 1;
 		const preserveSpecificReason = attemptErrored && lastLockError !== null;
@@ -219,6 +259,10 @@ export function createPointerLockCoordinator(
 
 	function exitOwnLock(): void {
 		cancelPending();
+		if (requestInFlight) {
+			exitRequestedWhileInFlight = true;
+			requestToken += 1;
+		}
 		if (!ownLock || env.getPointerLockElement() === null) return;
 		try {
 			env.exitPointerLock();

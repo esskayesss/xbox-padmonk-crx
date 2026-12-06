@@ -187,6 +187,15 @@ describe('normalizeConfig', () => {
 		expect(normalizeConfig({ showHud: true }).showHud).toBe(true);
 		expect(normalizeConfig({ showHud: 'no' }).showHud).toBe(true);
 	});
+
+	it('falls back when toggleCombo.code is empty or bindings is an array', () => {
+		const c = normalizeConfig({
+			toggleCombo: { code: '  ', ctrl: false, alt: false, shift: false, meta: false },
+			bindings: [{ t: 'b', i: 0 }],
+		});
+		expect(c.toggleCombo).toEqual(DEFAULT_CONFIG.toggleCombo);
+		expect(c.bindings).toEqual(DEFAULT_CONFIG.bindings);
+	});
 });
 
 describe('isValidMouseLStickInput', () => {

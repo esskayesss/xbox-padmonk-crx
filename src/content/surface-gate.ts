@@ -77,6 +77,8 @@ function isEditableElement(el: ElementLike): boolean {
 	) {
 		return true;
 	}
+	const role = (el.getAttribute?.('role') ?? '').trim().toLowerCase();
+	if (role === 'textbox' || role === 'searchbox' || role === 'combobox') return true;
 	return false;
 }
 

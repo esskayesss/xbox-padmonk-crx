@@ -60,6 +60,15 @@ export function createNativeRuntimeCoordinator(
 		options.transition(effectiveConfig());
 	}
 
+	function statusChanged(a: NativeSuppressionStatus, b: NativeSuppressionStatus): boolean {
+		return (
+			a.inNativeEpoch !== b.inNativeEpoch ||
+			a.overrideActive !== b.overrideActive ||
+			a.autoSuppressed !== b.autoSuppressed ||
+			a.effectiveEnabled !== b.effectiveEnabled
+		);
+	}
+
 	function setDurableEnabled(config: Config): void {
 		const previous = durableConfig;
 		durableConfig = config;
@@ -105,17 +114,26 @@ export function createNativeRuntimeCoordinator(
 
 	function nativeConnected(gamepad: NativeGamepadIdentity): void {
 		options.onNativeConnected(gamepad);
-		if (suppression.nativeConnected(gamepad)) syncRuntime();
+		const before = suppression.status(durableConfig.enabled);
+		const policyChanged = suppression.nativeConnected(gamepad);
+		const after = suppression.status(durableConfig.enabled);
+		if (policyChanged && statusChanged(before, after)) syncRuntime();
 	}
 
 	function nativeDisconnected(gamepad: NativeGamepadIdentity): void {
-		if (suppression.nativeDisconnected(gamepad)) syncRuntime();
+		const before = suppression.status(durableConfig.enabled);
+		const policyChanged = suppression.nativeDisconnected(gamepad);
+		const after = suppression.status(durableConfig.enabled);
+		if (policyChanged && statusChanged(before, after)) syncRuntime();
 	}
 
 	function reconcileNativeGamepads(
 		gamepads: Iterable<NativeGamepadIdentity | null | undefined>,
 	): void {
-		if (suppression.reconcile(gamepads)) syncRuntime();
+		const before = suppression.status(durableConfig.enabled);
+		const policyChanged = suppression.reconcile(gamepads);
+		const after = suppression.status(durableConfig.enabled);
+		if (policyChanged && statusChanged(before, after)) syncRuntime();
 	}
 
 	if (options.initialNativeGamepads) suppression.reconcile(options.initialNativeGamepads);

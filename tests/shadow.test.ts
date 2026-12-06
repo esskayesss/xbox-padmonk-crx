@@ -198,11 +198,14 @@ describe('isPadm0nkUiEvent', () => {
 	});
 });
 
-describe('shadow font hygiene', () => {
-	it('contains no hardcoded external Xbox CDN font URL', () => {
+describe('shadow font & property hygiene', () => {
+	it('contains no hardcoded external Xbox CDN font URL and seeds Tailwind shadow/translate defaults', () => {
 		const shadowPath = fileURLToPath(new URL('../src/ui/shadow.ts', import.meta.url));
 		const source = readFileSync(shadowPath, 'utf8');
 		expect(source).not.toContain('assets.play.xbox.com');
 		expect(source).not.toContain('Bahnschrift.30b0e116.woff');
+		expect(source).toContain('--tw-border-style:solid');
+		expect(source).toContain('--tw-translate-x:0');
+		expect(source).toContain('--tw-shadow:0 0 #0000');
 	});
 });

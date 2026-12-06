@@ -37,6 +37,7 @@ import {
 	isCanonicalProfilesState,
 	migrateLegacyConfig,
 	normalizeProfilesState,
+	sameCanonicalJson,
 } from '../core/profiles';
 
 /** Durable store key — the new ProfilesState home. */
@@ -165,13 +166,9 @@ function rawRemove(area: chrome.storage.StorageArea, key: string): Promise<void>
 	});
 }
 
-/** JSON-shaped storage data can be compared exactly after canonicalization. */
+/** JSON-shaped storage data can be compared key-order-independently. */
 function sameStoredValue(left: unknown, right: unknown): boolean {
-	try {
-		return JSON.stringify(left) === JSON.stringify(right);
-	} catch {
-		return false;
-	}
+	return sameCanonicalJson(left, right);
 }
 
 /**

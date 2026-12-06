@@ -434,6 +434,10 @@ function teardownOnInvalidation(): void {
 		}
 		runtimeMessageListener = null;
 	}
+	if (onWindowMessage) {
+		window.removeEventListener('message', onWindowMessage);
+		onWindowMessage = null;
+	}
 }
 
 /** Serialize session writes so a newer explicit selection always writes last. */
@@ -633,7 +637,8 @@ async function resolveAndPost(isNavigation: boolean, resolutionGeneration: numbe
 
 // MAIN-to-isolated fallback. Page scripts can spoof this channel, so it accepts
 // only exact narrow shapes; profile references are revalidated from fresh state.
-window.addEventListener('message', (e) => {
+let onWindowMessage: ((e: MessageEvent) => void) | null = (e: MessageEvent): void => {
+	if (tornDown) return;
 	if (e.source !== window) return;
 	const command = parseMainBridgeCommand(e.data);
 	if (!command) return;
@@ -658,43 +663,60 @@ window.addEventListener('message', (e) => {
 			openOptionsFromMain();
 			return;
 	}
-});
+};
+window.addEventListener('message', onWindowMessage);
 
 async function selectProfileFromMain(profileId: string): Promise<void> {
-	// Read fresh authority before accepting page-world profile input. A removed or
-	// stale profile must not become a sticky session override.
-	const fresh = await readProfilesAuthority();
-	if (!fresh.profiles.some((profile) => profile.id === profileId)) return;
-	const ref = gameRefFromPath(location.pathname);
-	selectionCoordinator.recordExplicitSelection();
-	setProfilesState(fresh);
-	activeProfileId = profileId;
-	productId = ref?.productId ?? null;
-	slug = ref?.slug ?? null;
-	if (tabId != null && frameId != null) {
-		await queueTabWrite(tabId, frameId, {
-			productId,
-			slug,
-			profileId,
-			documentToken,
-			explicit: true,
-		});
+	try {
+		// Read fresh authority before accepting page-world profile input. A removed or
+		// stale profile must not become a sticky session override.
+		const fresh = await readProfilesAuthority();
+		if (tornDown || !fresh.profiles.some((profile) => profile.id === profileId)) return;
+		const ref = gameRefFromPath(location.pathname);
+		selectionCoordinator.recordExplicitSelection();
+		setProfilesState(fresh);
+		activeProfileId = profileId;
+		productId = ref?.productId ?? null;
+		slug = ref?.slug ?? null;
+		if (tabId != null && frameId != null) {
+			await queueTabWrite(tabId, frameId, {
+				productId,
+				slug,
+				profileId,
+				documentToken,
+				explicit: true,
+			});
+		}
+		postResolved();
+		// Reconcile any concurrent route/storage update without allowing it to replace
+		// this explicit pick with a stale generation.
+		scheduleResolve(false);
+	} catch (error: unknown) {
+		if (isExtensionContextInvalidated(error)) {
+			teardownOnInvalidation();
+			return;
+		}
+		console.error('padmonk: bridge profile selection failed:', error);
 	}
-	postResolved();
-	// Reconcile any concurrent route/storage update without allowing it to replace
-	// this explicit pick with a stale generation.
-	scheduleResolve(false);
 }
 
 async function saveDefaultFromMain(): Promise<void> {
-	const fresh = await readProfilesAuthority();
-	if (!fresh.profiles.some((profile) => profile.id === activeProfileId)) return;
-	const ref = gameRefFromPath(location.pathname);
-	const command: ProfilesMutationCommand = ref
-		? { type: 'set-game-default', productId: ref.productId, profileId: activeProfileId }
-		: { type: 'set-global-default', profileId: activeProfileId };
-	await mutateDurable(command);
-	await scheduleResolve(false);
+	try {
+		const fresh = await readProfilesAuthority();
+		if (tornDown || !fresh.profiles.some((profile) => profile.id === activeProfileId)) return;
+		const ref = gameRefFromPath(location.pathname);
+		const command: ProfilesMutationCommand = ref
+			? { type: 'set-game-default', productId: ref.productId, profileId: activeProfileId }
+			: { type: 'set-global-default', profileId: activeProfileId };
+		await mutateDurable(command);
+		await scheduleResolve(false);
+	} catch (error: unknown) {
+		if (isExtensionContextInvalidated(error)) {
+			teardownOnInvalidation();
+			return;
+		}
+		console.error('padmonk: bridge save-default failed:', error);
+	}
 }
 
 function openOptionsFromMain(): void {

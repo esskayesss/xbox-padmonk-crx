@@ -51,7 +51,7 @@ function normalizeMouseLStickMode(raw: unknown): MouseLStickMode {
 }
 
 function isRecord(v: unknown): v is Record<string, unknown> {
-	return typeof v === 'object' && v !== null;
+	return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
 
 /** Coerce to a finite number, falling back to a default, then clamp to range. */
@@ -88,7 +88,7 @@ function normalizeBindings(raw: unknown): Bindings | null {
 	if (!isRecord(raw)) return null;
 	const out: Bindings = {};
 	for (const [id, value] of Object.entries(raw)) {
-		if (!isSafeRecordKey(id)) continue;
+		if (!isSafeRecordKey(id) || id.trim().length === 0) continue;
 		const action = normalizeAction(value);
 		if (action) out[id] = action;
 	}
@@ -97,7 +97,9 @@ function normalizeBindings(raw: unknown): Bindings | null {
 
 /** Build a combo from raw input, falling back to a default. */
 function normalizeCombo(raw: unknown, fallback: Combo): Combo {
-	if (!isRecord(raw) || typeof raw.code !== 'string') return { ...fallback };
+	if (!isRecord(raw) || typeof raw.code !== 'string' || raw.code.trim().length === 0) {
+		return { ...fallback };
+	}
 	return {
 		code: raw.code,
 		ctrl: bool(raw.ctrl, false),

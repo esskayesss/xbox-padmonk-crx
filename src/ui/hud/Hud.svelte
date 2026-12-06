@@ -63,6 +63,7 @@
 			onclick={(e) => {
 				e.stopPropagation();
 				collapsed = false;
+				(e.currentTarget as HTMLElement | null)?.blur?.();
 			}}
 			aria-label={m.hud_expand({}, { locale })}
 			title={m.hud_expand({}, { locale })}
@@ -185,6 +186,7 @@
 					onclick={(e) => {
 						e.stopPropagation();
 						collapsed = true;
+						(e.currentTarget as HTMLElement | null)?.blur?.();
 					}}
 				>
 					<span aria-hidden="true">−</span>

@@ -202,16 +202,21 @@
 			if (e.target === e.currentTarget) onClose();
 		}}
 		onkeydown={(e) => {
-			if (e.key === 'Escape') onClose();
+			if (e.key === 'Escape') {
+				e.preventDefault();
+				e.stopPropagation();
+				onClose();
+			}
 		}}
 		role="presentation"
 	>
 		<!-- Panel -->
 		<div
-			class="text-pad-text pad-panel-bg pad-binds-panel border-pad-accent/40 select-none overflow-auto rounded-lg border p-5"
+			class="text-pad-text pad-panel-bg pad-binds-panel border-pad-accent/40 select-none overscroll-contain overflow-auto rounded-lg border p-5"
 			onpointerdown={stop}
 			onmousedown={stop}
 			onmouseup={stop}
+			onwheel={stop}
 			role="dialog"
 			aria-modal="true"
 			aria-label={m.overlay_title({}, { locale })}

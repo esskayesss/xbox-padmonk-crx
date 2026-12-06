@@ -170,7 +170,7 @@ function buildStyleText(): string {
 	// effect inside a shadow root. Without it, var() is guaranteed-invalid and
 	// border-style computes to `none` (visible widths, invisible borders). Seed it
 	// as a normal inherited custom property so every descendant utility works.
-	const base = `:host{all:initial}.padmonk-ui{font-family:${SHADOW_FONT_FAMILY};--tw-border-style:solid;}`;
+	const base = `:host{all:initial}.padmonk-ui{font-family:${SHADOW_FONT_FAMILY};--tw-border-style:solid;--tw-translate-x:0;--tw-translate-y:0;--tw-translate-z:0;--tw-shadow:0 0 #0000;--tw-inset-shadow:0 0 #0000;--tw-ring-shadow:0 0 #0000;--tw-inset-ring-shadow:0 0 #0000;--tw-ring-offset-shadow:0 0 #0000;}`;
 	return `${compiledCss}\n${base}`;
 }
 

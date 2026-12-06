@@ -211,6 +211,33 @@ describe('readProfilesState', () => {
 		expect(syncStore.profiles).toBeUndefined(); // local hit: sync untouched
 	});
 
+	it('treats alphabetically key-sorted local records (Chrome base::Value::Dict) as already canonical without writing', async () => {
+		const sortKeys = (v: unknown): unknown => {
+			if (Array.isArray(v)) return v.map(sortKeys);
+			if (v && typeof v === 'object') {
+				const out: Record<string, unknown> = {};
+				for (const k of Object.keys(v as Record<string, unknown>).sort()) {
+					out[k] = sortKeys((v as Record<string, unknown>)[k]);
+				}
+				return out;
+			}
+			return v;
+		};
+		const canonical = normalizeProfilesState(undefined);
+		localStore.profiles = sortKeys(canonical);
+		const local = chrome.storage.local as unknown as {
+			set: (items: Store, cb?: () => void) => void;
+		};
+		const setSpy = vi.spyOn(local, 'set');
+
+		const { initializeProfilesState } = await loadStorage();
+		const state = await initializeProfilesState();
+		expect(state).toEqual(canonical);
+		expect(setSpy).not.toHaveBeenCalled();
+		await flushSyncBackup();
+		expect(syncOperations).toEqual([]);
+	});
+
 	it('recovers sync state into local, then refreshes stripped sync backup', async () => {
 		const raw = normalizeProfilesState(undefined);
 		raw.globals.enabled = false;

@@ -187,7 +187,7 @@
 	{#if open}
 		<div
 			id={listboxId}
-			class="pad-panel-bg border-pad-accent/40 absolute right-0 z-50 mt-1 max-h-64 min-w-44 overflow-auto rounded-sm border p-1 shadow-lg"
+			class="pad-panel-bg border-pad-accent/40 overscroll-contain absolute right-0 z-50 mt-1 max-h-64 min-w-44 overflow-auto rounded-sm border p-1 shadow-lg"
 			role="listbox"
 			aria-label={panelLabel}
 			aria-activedescendant={optionId(highlight)}

@@ -239,4 +239,38 @@ describe('bundleFromImport — destructive import validation', () => {
 			}),
 		).toThrow();
 	});
+
+	it('rejects empty bindings in v2 bundles and v1 bundles whose only key collides with a global shortcut', () => {
+		const v2Empty = profilesToBundle(buildState());
+		v2Empty.profiles[0].bindings = {};
+		expect(() => bundleFromImport(v2Empty)).toThrow();
+
+		const v1OnlyColliding = {
+			kind: 'padmonk-bundle',
+			version: 1,
+			profiles: [
+				{
+					id: 'p1',
+					name: 'Minimal',
+					bindings: { F8: { t: 'b', i: 0 } },
+					sensitivity: 100,
+					smoothing: 20,
+					aimMin: 12,
+					aimCurve: 75,
+					invertY: false,
+					lockPointerOnClick: true,
+				},
+			],
+			globalDefaultProfileId: 'p1',
+			gameDefaults: {},
+			seenGames: {},
+			globals: {
+				enabled: true,
+				locale: 'en',
+				toggleCombo: { code: 'F8', ctrl: false, alt: false, shift: false, meta: false },
+				helpCombo: { code: 'F9', ctrl: false, alt: false, shift: true, meta: false },
+			},
+		};
+		expect(() => bundleFromImport(v1OnlyColliding)).toThrow();
+	});
 });

@@ -2,7 +2,7 @@
 // ProfilesState.version: they advance explicit wire envelopes, then decode once.
 
 import { AIM_CONTROLS, type AimSettingKey, aimControlFor } from './aim-settings';
-import { normalizeConfig } from './config';
+import { isValidMouseLStickInput, normalizeConfig } from './config';
 import { normalizeStoreImageUrl } from './game-art';
 import {
 	hasOnlyKeys,
@@ -53,13 +53,7 @@ const LEGACY_CONFIG_KEYS = [...CONFIG_KEYS, 'toggleKey'] as const;
 const HISTORICAL_PROFILE_V2_KEYS = [...CONFIG_KEYS, 'version', 'toggleKey'] as const;
 
 function isMouseLStickInputValue(value: unknown): boolean {
-	return (
-		value === null ||
-		(typeof value === 'string' &&
-			value.length > 0 &&
-			!value.startsWith('Wheel') &&
-			!(value.startsWith('Mouse') && !/^Mouse[0-4]$/.test(value)))
-	);
+	return value === null || (typeof value === 'string' && isValidMouseLStickInput(value));
 }
 
 function isMouseLStickModeValue(value: unknown): boolean {

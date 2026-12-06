@@ -206,4 +206,14 @@ describe('native runtime coordinator', () => {
 		});
 		expect(h.persistEnabled).toHaveBeenLastCalledWith(false);
 	});
+
+	it('does not trigger a redundant runtime transition when a second physical pad connects while override is active', () => {
+		const h = makeCoordinator(config({ enabled: true }), [native0]);
+		h.coordinator.enableAnyway();
+		const transitionsBeforeSecondPad = h.transitions.length;
+
+		h.coordinator.nativeConnected(native1);
+		expect(h.onNativeConnected).toHaveBeenCalledExactlyOnceWith(native1);
+		expect(h.transitions).toHaveLength(transitionsBeforeSecondPad);
+	});
 });

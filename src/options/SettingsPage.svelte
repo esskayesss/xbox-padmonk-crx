@@ -18,7 +18,7 @@
 		type ProfilesMutationCommand,
 		type ProfilesState,
 	} from '../core/profiles';
-	import { comboFromEvent } from '../core/combos';
+	import { comboFromEvent, isModifierCode } from '../core/combos';
 	import { prettyInput } from '../core/labels';
 	import { m } from '../core/i18n';
 	import { subscribeKeyboardLayout } from '../shared/keyboard-layout';
@@ -60,7 +60,7 @@
 	import BindingsEditor from './BindingsEditor.svelte';
 	import ImportExportPanel from './ImportExportPanel.svelte';
 	import ProfileTabs from './ProfileTabs.svelte';
-	import type { Action, Config } from '../core/types';
+	import type { Action, Combo, Config } from '../core/types';
 	import type { Locale } from '../core/i18n';
 
 	let {
@@ -93,6 +93,7 @@
 
 	const locale = $derived(draftGlobals.locale);
 	const bindsComplete = $derived(allBindsConfigured(draftProfile.bindings));
+	const hasAnyBindings = $derived(Object.keys(draftProfile.bindings).length > 0);
 	const draftConfig = $derived(draftToConfig());
 	const canDelete = $derived(pstate.profiles.length > 1);
 	const tabs = $derived(pstate.profiles.map((p) => ({ id: p.id, name: p.name })));
@@ -103,6 +104,7 @@
 		| { kind: 'toggle' | 'help' }
 		| null;
 	let capturing = $state<Capturing>(null);
+	let pendingModifierCode: string | null = null;
 
 	let globalModal = $state<{
 		open: boolean;
@@ -331,10 +333,12 @@
 
 	function startCapture(c: Exclude<Capturing, null>): void {
 		if (editLocked) return;
+		pendingModifierCode = null;
 		capturing = c;
 	}
 	function cancelCapture(): void {
 		if (editLocked) return;
+		pendingModifierCode = null;
 		capturing = null;
 	}
 
@@ -494,16 +498,20 @@
 		globalModal = { ...globalModal, open: false };
 	}
 
-	/** Capture a global combo (toggle/help) into the DRAFT globals. */
-	function commitCombo(e: KeyboardEvent): void {
+	function commitComboValue(combo: Combo): void {
 		if (editLocked) return;
 		if (capturing?.kind !== 'toggle' && capturing?.kind !== 'help') return;
-		const combo = comboFromEvent(e);
 		if (capturing.kind === 'toggle') draftGlobals.toggleCombo = combo;
 		else draftGlobals.helpCombo = combo;
+		pendingModifierCode = null;
 		capturing = null;
 		globalsGeneration++;
 		syncGlobalsDirty();
+	}
+
+	/** Capture a global combo (toggle/help) into the DRAFT globals. */
+	function commitCombo(e: KeyboardEvent): void {
+		commitComboValue(comboFromEvent(e));
 	}
 
 	function unbind(id: string): void {
@@ -619,7 +627,7 @@
 
 	/** Save Profile: patch + bindings stay inside one transaction and one reread. */
 	async function saveProfile(): Promise<void> {
-		if (actionLocked || !bindsComplete) return;
+		if (actionLocked || !hasAnyBindings) return;
 		const submittedProfile = $state.snapshot(draftProfile) as Profile;
 		// Profile save persists only profile data. Validate durable globals, never
 		// unrelated unsaved global draft, so discard cannot create a collision.
@@ -739,7 +747,7 @@
 		if (actionLocked) return;
 		const next = importedDraftValues(cfg);
 		Object.assign(draftProfile, next.profile);
-		Object.assign(draftGlobals, next.globals);
+		draftGlobals = next.globals;
 		profileGeneration++;
 		globalsGeneration++;
 		syncProfileDirty();
@@ -853,6 +861,7 @@
 
 	$effect(() => {
 		if (active) return;
+		pendingModifierCode = null;
 		capturing = null;
 		pendingBind = null;
 		pendingActivation = null;
@@ -882,24 +891,57 @@
 			if (!active || editLocked || currentCapture === null) return;
 			e.preventDefault();
 			e.stopPropagation();
-			if (e.code === 'Escape') return cancelCapture();
-			if (currentCapture?.kind === 'toggle' || currentCapture?.kind === 'help')
+			if (e.code === 'Escape') {
+				pendingModifierCode = null;
+				return cancelCapture();
+			}
+			if (currentCapture.kind === 'toggle' || currentCapture.kind === 'help') {
+				if (isModifierCode(e.code)) {
+					if (!e.repeat) pendingModifierCode = e.code;
+					return;
+				}
+				pendingModifierCode = null;
 				return commitCombo(e);
-			if (currentCapture?.kind === 'activation') return commitActivation(e.code);
+			}
+			if (currentCapture.kind === 'activation') return commitActivation(e.code);
 			commitBinding(e.code);
+		};
+		const onKeyUp = (e: KeyboardEvent): void => {
+			const currentCapture = capturing;
+			if (!active || editLocked || !pendingModifierCode) return;
+			if (
+				(currentCapture?.kind === 'toggle' || currentCapture?.kind === 'help') &&
+				e.code === pendingModifierCode
+			) {
+				e.preventDefault();
+				e.stopPropagation();
+				commitComboValue({
+					code: pendingModifierCode,
+					ctrl: false,
+					alt: false,
+					shift: false,
+					meta: false,
+				});
+			}
 		};
 		const onMouse = (e: MouseEvent): void => {
 			if (!active || editLocked) return;
 			if (capturing?.kind === 'activation') {
-				if ((e.target as Element)?.closest('button, .chip-x')) return;
+				if (e.button === 0 && (e.target as Element)?.closest('button, .chip-x')) return;
 				e.preventDefault();
 				commitActivation('Mouse' + e.button);
 				return;
 			}
 			if (capturing?.kind !== 'binding') return;
-			if ((e.target as Element)?.closest('button, .chip-x')) return;
+			if (e.button === 0 && (e.target as Element)?.closest('button, .chip-x')) return;
 			e.preventDefault();
 			commitBinding('Mouse' + e.button);
+		};
+		const onContextMenu = (e: MouseEvent): void => {
+			if (!active || editLocked) return;
+			if (capturing?.kind === 'binding' || capturing?.kind === 'activation') {
+				e.preventDefault();
+			}
 		};
 		const onWheel = (e: WheelEvent): void => {
 			if (!active || editLocked) return;
@@ -919,7 +961,9 @@
 		};
 
 		window.addEventListener('keydown', onKey, true);
+		window.addEventListener('keyup', onKeyUp, true);
 		window.addEventListener('mousedown', onMouse, true);
+		window.addEventListener('contextmenu', onContextMenu, true);
 		window.addEventListener('wheel', onWheel, { capture: true, passive: false });
 		window.addEventListener('beforeunload', onBeforeUnload);
 		return () => {
@@ -930,7 +974,9 @@
 			unsub();
 			if (savedTimer) clearTimeout(savedTimer);
 			window.removeEventListener('keydown', onKey, true);
+			window.removeEventListener('keyup', onKeyUp, true);
 			window.removeEventListener('mousedown', onMouse, true);
+			window.removeEventListener('contextmenu', onContextMenu, true);
 			window.removeEventListener('wheel', onWheel, true);
 			window.removeEventListener('beforeunload', onBeforeUnload);
 		};
@@ -1011,7 +1057,7 @@
 			<button
 				type="button"
 				class="bg-pad-green text-pad-white cursor-pointer rounded-md px-3.5 py-1.5 text-sm font-semibold hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50"
-				disabled={actionLocked || !profileDirty || !bindsComplete}
+				disabled={actionLocked || !profileDirty || !hasAnyBindings}
 				title={!bindsComplete ? m.opt_unmapped_warning({}, { locale }) : undefined}
 				onclick={saveProfile}
 			>

@@ -54,9 +54,11 @@ export function isAction(value: unknown): value is Action {
 }
 
 export function isBindings(value: unknown): value is Bindings {
+	if (!isRecord(value)) return false;
+	const entries = Object.entries(value);
 	return (
-		isRecord(value) &&
-		Object.entries(value).every(
+		entries.length > 0 &&
+		entries.every(
 			([inputId, action]) =>
 				isNonEmptyString(inputId) && isSafeRecordKey(inputId) && isAction(action),
 		)

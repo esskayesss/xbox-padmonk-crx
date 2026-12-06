@@ -481,4 +481,20 @@ describe('ProfilesMutationOwner', () => {
 		expect(state.globals.enabled).toBe(true);
 		expect(state.globals.locale).toBe('de');
 	});
+
+	it('allows importValidated to recover over an unreadable corrupt Sync state', async () => {
+		const replacement = normalizeProfilesState({ globals: { enabled: false } });
+		let written: ProfilesState | null = null;
+		const owner = new ProfilesMutationOwner({
+			read: async () => {
+				throw new Error('padmonk: profiles Sync backup is incomplete or corrupt');
+			},
+			write: async (next) => {
+				written = next;
+			},
+		});
+
+		await expect(owner.importValidated(replacement)).resolves.toEqual({ ok: true });
+		expect(written).toMatchObject({ revision: 1, globals: { enabled: false } });
+	});
 });

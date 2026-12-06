@@ -398,6 +398,7 @@ function main(): void {
 	// retarget to <html>, which would make the close button unreachable) and
 	// locks page scroll; closing restores both.
 	function setOverlay(open: boolean): void {
+		if (!isTopFrame) return;
 		if (overlayOpen === open) return;
 		overlayOpen = open;
 		if (open) {

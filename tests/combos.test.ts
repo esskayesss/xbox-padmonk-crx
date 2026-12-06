@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { comboFromEvent, comboLabel, comboMatches } from '../src/core/combos';
+import { comboFromEvent, comboLabel, comboMatches, isModifierCode } from '../src/core/combos';
 import type { Combo } from '../src/core/types';
 
 /** Minimal KeyboardEvent stand-in; the helpers only read these fields. */
@@ -120,5 +120,23 @@ describe('comboMatches', () => {
 		});
 		expect(comboMatches(combo, ev('ShiftLeft', { shift: true, ctrl: true }))).toBe(true);
 		expect(comboMatches(combo, ev('ShiftLeft', { shift: true }))).toBe(false);
+	});
+
+	it('identifies standalone modifier codes accurately', () => {
+		for (const mod of [
+			'ControlLeft',
+			'ControlRight',
+			'AltLeft',
+			'AltRight',
+			'ShiftLeft',
+			'ShiftRight',
+			'MetaLeft',
+			'MetaRight',
+		]) {
+			expect(isModifierCode(mod)).toBe(true);
+		}
+		expect(isModifierCode('F9')).toBe(false);
+		expect(isModifierCode('KeyW')).toBe(false);
+		expect(isModifierCode('Escape')).toBe(false);
 	});
 });
