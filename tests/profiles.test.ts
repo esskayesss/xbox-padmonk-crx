@@ -101,7 +101,7 @@ describe('normalizeProfilesState', () => {
 		const s = normalizeProfilesState({
 			profiles: [{ id: '1', name: 'X', sensitivity: 999, smoothing: 5, aimMin: 9, aimCurve: 100 }],
 		});
-		expect(s.profiles[0].sensitivity).toBe(0.05);
+		expect(s.profiles[0].sensitivity).toBe(0.0504);
 		expect(s.profiles[0].smoothing).toBe(0.95);
 		expect(s.profiles[0].aimMin).toBe(0.5);
 		expect(s.profiles[0].aimCurve).toBe(2);
@@ -171,7 +171,7 @@ describe('createProfile', () => {
 		const p = createProfile('  My  Profile  ', { sensitivity: 999, invertY: true });
 		expect(p.id).toMatch(/^p_/);
 		expect(p.name).toBe('My Profile');
-		expect(p.sensitivity).toBe(0.05); // clamped
+		expect(p.sensitivity).toBe(0.0504); // clamped
 		expect(p.invertY).toBe(true);
 		expect(Number.isFinite(p.createdAt)).toBe(true);
 		expect(Number.isFinite(p.updatedAt)).toBe(true);
@@ -255,7 +255,7 @@ describe('updateProfile', () => {
 		await new Promise((r) => setTimeout(r, 2));
 		const next = updateProfile(s, 'b', { sensitivity: 999, invertY: true });
 		const b = next.profiles.find((p) => p.id === 'b')!;
-		expect(b.sensitivity).toBe(0.05); // clamped through normalizeConfig
+		expect(b.sensitivity).toBe(0.0504); // clamped through normalizeConfig
 		expect(b.invertY).toBe(true);
 		expect(b.updatedAt).toBeGreaterThanOrEqual(before);
 	});
@@ -443,7 +443,7 @@ describe('projectProfileConfig', () => {
 		});
 		const cfg = projectProfileConfig(s, 'a');
 		expect(cfg.enabled).toBe(false);
-		expect(cfg.sensitivity).toBe(0.05); // clamped/normalized
+		expect(cfg.sensitivity).toBe(0.0504); // clamped/normalized
 		expect(cfg.bindings).toEqual(DEFAULT_CONFIG.bindings);
 		expect(cfg.toggleCombo).toEqual(DEFAULT_CONFIG.toggleCombo);
 	});

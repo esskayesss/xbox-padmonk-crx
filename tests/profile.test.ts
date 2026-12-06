@@ -67,7 +67,7 @@ describe('profileToConfig v2 display decoding', () => {
 	it('clamps out-of-range display values via normalizeConfig', () => {
 		const c = profileToConfig({ ...configToProfile(DEFAULT_CONFIG), sensitivity: 999 });
 		// 999% display -> raw clamps to AIM_LIMITS.sensitivity.max
-		expect(c.sensitivity).toBe(0.05);
+		expect(c.sensitivity).toBe(0.0504);
 	});
 
 	it('rejects incomplete or non-finite marked profile instead of defaulting fields', () => {

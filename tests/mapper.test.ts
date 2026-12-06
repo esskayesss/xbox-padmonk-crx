@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_CONFIG } from '../src/core/config';
+import { BUTTON_COUNT } from '../src/core/constants';
 import { createGamepadState } from '../src/core/gamepad-state';
-import { aimResponse, isMouseLStickActive, step } from '../src/core/mapper';
+import { aimResponse, isMouseLStickActive, step, syncInputs } from '../src/core/mapper';
 import type { Config } from '../src/core/types';
 
 function cfg(overrides: Partial<Config> = {}): Config {
@@ -240,7 +241,7 @@ describe('mapper.step — mouse to left stick', () => {
 		expect(s.axes[3]).toBe(0);
 	});
 
-	it('applies invertY to mouse-driven LStick', () => {
+	it('does not apply camera invertY to mouse-driven LStick', () => {
 		const a = createGamepadState();
 		a.mouseLStickHoldDown = true;
 		a.mouseDY = 100;
@@ -251,7 +252,7 @@ describe('mapper.step — mouse to left stick', () => {
 		b.mouseLStickHoldDown = true;
 		b.mouseDY = 100;
 		step(activeCfg({ invertY: true }), b, 16);
-		expect(b.axes[1]).toBeCloseTo(-normal, 6);
+		expect(b.axes[1]).toBeCloseTo(normal, 6);
 	});
 
 	it('keyboard LStick wholly overrides mouse LStick while any bind is held', () => {
@@ -349,5 +350,269 @@ describe('aimResponse', () => {
 	it('clamps raw input to [-1,1]', () => {
 		expect(aimResponse(5)).toBeCloseTo(aimResponse(1), 6);
 		expect(aimResponse(-5)).toBeCloseTo(aimResponse(-1), 6);
+	});
+});
+
+describe('mapper.step — Phase 2 aim engine fixes', () => {
+	it('radial shaping prevents zig-zag drift on pure horizontal motion after diagonal', () => {
+		const s = createGamepadState();
+		const c = cfg({ smoothing: 0.25, aimMin: 0.2, aimCurve: 0.75 });
+		const dt = 1000 / 120;
+		let t = 0;
+		// Establish diagonal velocity first
+		for (let i = 0; i < 10; i++) {
+			s.mouseDX = 10;
+			s.mouseDY = 10;
+			t += dt;
+			step(c, s, t);
+		}
+		// Now move purely horizontally for several frames
+		for (let i = 0; i < 15; i++) {
+			s.mouseDX = 10;
+			s.mouseDY = 0;
+			t += dt;
+			step(c, s, t);
+		}
+		// Residual Y must decay smoothly well below aimMin (never pinned to ±aimMin)
+		expect(Math.abs(s.axes[3])).toBeLessThan(c.aimMin * 0.5);
+		expect(s.axes[2]).toBeGreaterThan(0.2);
+	});
+
+	it('radial shaping keeps fast diagonals on unit circle and preserves angles', () => {
+		const diag = createGamepadState();
+		diag.mouseDX = 100;
+		diag.mouseDY = 100;
+		step(cfg({ smoothing: 0 }), diag, 16);
+		expect(Math.hypot(diag.axes[2], diag.axes[3])).toBeLessThanOrEqual(1 + 1e-12);
+		expect(diag.axes[2]).toBeCloseTo(Math.SQRT1_2, 6);
+		expect(diag.axes[3]).toBeCloseTo(Math.SQRT1_2, 6);
+
+		const angled = createGamepadState();
+		angled.mouseDX = 30;
+		angled.mouseDY = 10;
+		step(cfg({ smoothing: 0 }), angled, 16);
+		expect(angled.axes[2] / angled.axes[3]).toBeCloseTo(3, 6);
+	});
+
+	it('syncInputs updates buttons/keyboard LStick without touching aim integrator or mouse deltas', () => {
+		const s = createGamepadState();
+		const c = cfg({ smoothing: 0.25 });
+		s.mouseDX = 16;
+		step(c, s, 100);
+		const prevAimT = s.lastAimT;
+		const prevMoveT = s.lastMoveT;
+		const prevVelX = s.velX;
+		const prevVelY = s.velY;
+		const prevRx = s.axes[2];
+		const prevRy = s.axes[3];
+
+		// Mouse event + button click arrive 0.2ms after last rAF tick
+		s.mouseDX = 12;
+		s.mouseDY = -4;
+		s.held.add('Space');
+		s.held.add('KeyW');
+		syncInputs(c, s, 100.2);
+
+		expect(s.buttons[0]).toBe(1);
+		expect(s.axes[1]).toBe(-1);
+		expect(s.timestamp).toBe(100.2);
+		expect(s.lastAimT).toBe(prevAimT);
+		expect(s.lastMoveT).toBe(prevMoveT);
+		expect(s.mouseDX).toBe(12);
+		expect(s.mouseDY).toBe(-4);
+		expect(s.velX).toBe(prevVelX);
+		expect(s.velY).toBe(prevVelY);
+		expect(s.axes[2]).toBe(prevRx);
+		expect(s.axes[3]).toBe(prevRy);
+	});
+
+	it('100ms frame hitch does not double velocity or spike stick deflection', () => {
+		const s = createGamepadState();
+		const c = cfg({ smoothing: 0.25 });
+		let t = 0;
+		// Steady 600 px/s at 60Hz (10px per 16.67ms)
+		for (let i = 0; i < 40; i++) {
+			s.mouseDX = 10;
+			t += 1000 / 60;
+			step(c, s, t);
+		}
+		const steadyAxis = s.axes[2];
+		const steadyVel = s.velX;
+
+		// 100ms hitch carrying equivalent 60px (still 600 px/s)
+		s.mouseDX = 60;
+		t += 100;
+		step(c, s, t);
+		expect(s.velX).toBeCloseTo(steadyVel, 1);
+		expect(s.axes[2]).toBeCloseTo(steadyAxis, 3);
+	});
+
+	it('settles smoothly without an abrupt cliff at 60ms', () => {
+		const s = createGamepadState();
+		const c = cfg({ smoothing: 0.5, aimMin: 0.3, aimCurve: 1 });
+		let t = 0;
+		for (let i = 0; i < 30; i++) {
+			s.mouseDX = 16;
+			t += 16;
+			step(c, s, t);
+		}
+		let prev = s.axes[2];
+		let maxDrop = 0;
+		for (let i = 0; i < 40; i++) {
+			t += 16;
+			step(c, s, t);
+			const drop = prev - s.axes[2];
+			if (drop > maxDrop) maxDrop = drop;
+			prev = s.axes[2];
+		}
+		expect(maxDrop).toBeLessThan(0.12);
+		expect(s.axes[2]).toBe(0);
+	});
+
+	it('settles to true zero within 1s even at low aimCurve (0.25) and high smoothing (0.95)', () => {
+		const s = createGamepadState();
+		const c = cfg({ smoothing: 0.95, aimCurve: 0.25, aimMin: 0.2 });
+		let t = 0;
+		const dt = 1000 / 60;
+		for (let i = 0; i < 60; i++) {
+			s.mouseDX = 60;
+			t += dt;
+			step(c, s, t);
+		}
+		expect(s.axes[2]).toBeGreaterThan(0.5);
+
+		for (let i = 0; i < 60; i++) {
+			t += dt;
+			step(c, s, t);
+		}
+		expect(s.axes[2]).toBe(0);
+		expect(s.velX).toBe(0);
+	});
+
+	it('smoothing = 0 reaches >85% on frame 1, bridges missed 180Hz mouse events, and stays framerate-independent', () => {
+		const s60 = createGamepadState();
+		const s180 = createGamepadState();
+		const c = cfg({ smoothing: 0, aimMin: 0, aimCurve: 1 });
+
+		// Establish initial frame timestamp (at t=1000) before measuring dt-based step
+		step(c, s60, 1000);
+		step(c, s180, 1000);
+
+		const expected = aimResponse((1440 / 60) * c.sensitivity, 0, 1);
+
+		// Frame 1 at 60Hz: >85% immediate response (vs ~49% with legacy 25ms floor)
+		s60.mouseDX = 24;
+		step(c, s60, 1000 + 1000 / 60);
+		expect(s60.axes[2]).toBeGreaterThan(expected * 0.85);
+
+		// At 180Hz, a single event-less frame mid-sweep does not blink stick to 0
+		s180.mouseDX = 8;
+		step(c, s180, 1000 + 1000 / 180);
+		s180.mouseDX = 0;
+		step(c, s180, 1000 + 2000 / 180);
+		expect(s180.axes[2]).toBeGreaterThan(0);
+
+		// Steady 1440 px/s sweeps converge to the same target across refresh rates
+		let t60 = 1000 + 1000 / 60;
+		for (let i = 0; i < 10; i++) {
+			s60.mouseDX = 24;
+			t60 += 1000 / 60;
+			step(c, s60, t60);
+		}
+		let t180 = 1000 + 2000 / 180;
+		for (let i = 0; i < 30; i++) {
+			s180.mouseDX = 8;
+			t180 += 1000 / 180;
+			step(c, s180, t180);
+		}
+		expect(s60.axes[2]).toBeCloseTo(expected, 4);
+		expect(s180.axes[2]).toBeCloseTo(expected, 4);
+
+		// Settles cleanly to 0 after stopping
+		for (let i = 0; i < 10; i++) {
+			t60 += 1000 / 60;
+			step(c, s60, t60);
+		}
+		expect(s60.axes[2]).toBe(0);
+		expect(s60.velX).toBe(0);
+	});
+
+	it('clears stale velocity when transitioning between RStick and Mouse→LStick or while suppressed', () => {
+		const c = cfg({
+			mouseLStickInput: 'KeyV',
+			mouseLStickMode: 'hold',
+			smoothing: 0.5,
+		});
+
+		// 1. RStick -> Mouse→LStick via syncInputs clears velocity
+		const s1 = createGamepadState();
+		s1.mouseDX = 50;
+		step(c, s1, 16);
+		expect(s1.axes[2]).toBeGreaterThan(0);
+		expect(s1.velX).toBeGreaterThan(0);
+
+		s1.mouseLStickHoldDown = true;
+		syncInputs(c, s1, 20);
+		expect(s1.velX).toBe(0);
+		expect(s1.axes[0]).toBe(0);
+		expect(s1.axes[2]).toBe(0);
+		step(c, s1, 32);
+		expect(s1.axes[0]).toBe(0);
+
+		// 2. RStick -> Mouse→LStick directly via step clears velocity
+		const s2 = createGamepadState();
+		s2.mouseDX = 50;
+		step(c, s2, 16);
+		s2.mouseLStickHoldDown = true;
+		step(c, s2, 32);
+		expect(s2.velX).toBe(0);
+		expect(s2.axes[0]).toBe(0);
+		expect(s2.axes[2]).toBe(0);
+
+		// 3. Mouse→LStick -> RStick clears velocity
+		s2.mouseDX = 50;
+		step(c, s2, 48);
+		expect(s2.axes[0]).toBeGreaterThan(0);
+		s2.mouseLStickHoldDown = false;
+		step(c, s2, 64);
+		expect(s2.velX).toBe(0);
+		expect(s2.axes[0]).toBe(0);
+		expect(s2.axes[2]).toBe(0);
+
+		// 4. Mouse motion while keyboard LStick suppresses mouse does not leak on release
+		const s3 = createGamepadState();
+		s3.mouseLStickHoldDown = true;
+		s3.held.add('KeyW');
+		s3.mouseDX = 100;
+		step(c, s3, 16);
+		expect(s3.velX).toBe(0);
+		expect(s3.axes[1]).toBe(-1);
+
+		s3.held.delete('KeyW');
+		step(c, s3, 32);
+		expect(s3.axes[0]).toBe(0);
+		expect(s3.axes[1]).toBe(0);
+	});
+
+	it('ignores out-of-bounds button indices without expanding state.buttons', () => {
+		const s = createGamepadState();
+		const badCfg = cfg({
+			bindings: {
+				KeyA: { t: 'b', i: 99 },
+				KeyB: { t: 'b', i: -1 },
+				Space: { t: 'b', i: 0 },
+			},
+		});
+		s.held.add('KeyA');
+		s.held.add('KeyB');
+		s.held.add('Space');
+		step(badCfg, s, 16);
+		expect(s.buttons).toHaveLength(BUTTON_COUNT);
+		expect(s.buttons[0]).toBe(1);
+
+		s.held.delete('Space');
+		syncInputs(badCfg, s, 20);
+		expect(s.buttons).toHaveLength(BUTTON_COUNT);
+		expect(s.buttons[0]).toBe(0);
 	});
 });

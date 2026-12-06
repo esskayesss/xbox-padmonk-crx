@@ -77,7 +77,7 @@ describe('normalizeConfig', () => {
 			aimMin: 9,
 			aimCurve: 100,
 		});
-		expect(high.sensitivity).toBe(0.05);
+		expect(high.sensitivity).toBe(0.0504);
 		expect(high.smoothing).toBe(0.95);
 		expect(high.aimMin).toBe(0.5);
 		expect(high.aimCurve).toBe(2);
@@ -88,7 +88,7 @@ describe('normalizeConfig', () => {
 			aimMin: -1,
 			aimCurve: 0,
 		});
-		expect(low.sensitivity).toBe(0.002);
+		expect(low.sensitivity).toBe(0.0018);
 		expect(low.smoothing).toBe(0);
 		expect(low.aimMin).toBe(0);
 		expect(low.aimCurve).toBe(0.25);
@@ -106,15 +106,25 @@ describe('normalizeConfig', () => {
 		expect(normalizeConfig({ bindings: 'bad' }).bindings).toEqual(DEFAULT_CONFIG.bindings);
 	});
 
-	it('drops malformed binding entries but keeps valid ones', () => {
+	it('drops malformed and out-of-bounds binding entries but keeps valid ones', () => {
 		const c = normalizeConfig({
 			bindings: {
 				KeyJ: { t: 'b', i: 3 },
 				KeyK: { t: 'x' },
 				KeyL: { t: 'a', a: 9, v: 2 },
+				KeyNeg: { t: 'b', i: -1 },
+				KeyOver: { t: 'b', i: 17 },
+				KeyHuge: { t: 'b', i: 99 },
+				KeyFloat: { t: 'b', i: 1.5 },
+				KeyMin: { t: 'b', i: 0 },
+				KeyMax: { t: 'b', i: 16 },
 			},
 		});
-		expect(c.bindings).toEqual({ KeyJ: { t: 'b', i: 3 } });
+		expect(c.bindings).toEqual({
+			KeyJ: { t: 'b', i: 3 },
+			KeyMin: { t: 'b', i: 0 },
+			KeyMax: { t: 'b', i: 16 },
+		});
 	});
 
 	it('derives toggleCombo from a legacy toggleKey-only profile', () => {

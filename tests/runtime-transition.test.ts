@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { DEFAULT_CONFIG } from '../src/core/config';
 import { findFreeGamepadIndex, createGetGamepadsOverride } from '../src/core/gamepad-api';
 import { createGamepadState, snapshot } from '../src/core/gamepad-state';
+import { step } from '../src/core/mapper';
 import { createRuntimeTransitionController } from '../src/content/runtime-transition';
 import { createGamepadEventCoordinator } from '../src/content/gamepad-event-coordinator';
 import type { Config } from '../src/core/types';
@@ -301,5 +302,113 @@ describe('runtime transition controller', () => {
 		} finally {
 			vi.useRealTimers();
 		}
+	});
+
+	it('applyInput and transition do not perturb mouse dtMs integration or velocity mid-aim', () => {
+		let now = 100;
+		let current = config({ smoothing: 0 });
+		const state = createGamepadState();
+		const runtime = createRuntimeTransitionController({
+			state,
+			getConfig: () => current,
+			setConfig: (next) => {
+				current = next;
+			},
+			now: () => now,
+			reserveIndex: () => 0,
+			isReservedIndexOccupied: () => false,
+			onConnect: vi.fn(),
+			onDisconnect: vi.fn(),
+			exitPointerLock: vi.fn(),
+			reconcileNavGuard: vi.fn(),
+		});
+
+		const baseline = createGamepadState();
+
+		// Frame 1 at t=100
+		state.mouseDX = 16;
+		step(current, state, now);
+		baseline.mouseDX = 16;
+		step(current, baseline, now);
+		const frame1Rx = state.axes[2];
+		expect(state.lastAimT).toBe(100);
+
+		// Pending mouse motion + click 0.2ms later + sensitivity tweak 0.4ms later
+		state.mouseDX = 16;
+		now = 100.2;
+		runtime.applyInput('Mouse0', true);
+		expect(state.buttons[7]).toBe(1);
+		expect(state.lastAimT).toBe(100);
+		expect(state.mouseDX).toBe(16);
+		expect(state.axes[2]).toBe(frame1Rx);
+
+		now = 100.4;
+		runtime.transition(config({ smoothing: 0, sensitivity: current.sensitivity }));
+		expect(state.lastAimT).toBe(100);
+		expect(state.mouseDX).toBe(16);
+
+		now = 100.6;
+		runtime.applyInput('Mouse0', false);
+		expect(state.buttons[7]).toBe(0);
+		expect(state.lastAimT).toBe(100);
+
+		// Frame 2 at t=116.6667 (true 60Hz interval) matches unperturbed baseline exactly
+		now = 100 + 1000 / 60;
+		step(current, state, now);
+		baseline.mouseDX = 16;
+		step(current, baseline, now);
+		expect(state.axes[2]).toBeCloseTo(baseline.axes[2], 6);
+		expect(state.velX).toBeCloseTo(baseline.velX, 6);
+	});
+
+	it('activation edge and release clear stale aim integrator on RStick <-> Mouse→LStick switch', () => {
+		let now = 100;
+		let current = config({
+			mouseLStickInput: 'KeyV',
+			mouseLStickMode: 'toggle',
+			smoothing: 0.5,
+			bindings: { Space: { t: 'b', i: 0 } },
+		});
+		const state = createGamepadState();
+		const runtime = createRuntimeTransitionController({
+			state,
+			getConfig: () => current,
+			setConfig: (next) => {
+				current = next;
+			},
+			now: () => now,
+			reserveIndex: () => 0,
+			isReservedIndexOccupied: () => false,
+			onConnect: vi.fn(),
+			onDisconnect: vi.fn(),
+			exitPointerLock: vi.fn(),
+			reconcileNavGuard: vi.fn(),
+		});
+
+		state.mouseDX = 60;
+		step(current, state, now);
+		expect(state.velX).toBeGreaterThan(0);
+		expect(state.axes[2]).toBeGreaterThan(0);
+
+		// Toggle into Mouse→LStick
+		now = 105;
+		state.mouseLStickToggleOn = true;
+		runtime.applyActivationInput();
+		expect(state.velX).toBe(0);
+		expect(state.axes[0]).toBe(0);
+		expect(state.axes[2]).toBe(0);
+
+		// Move Mouse→LStick, then toggle back to RStick
+		now = 116;
+		state.mouseDX = 60;
+		step(current, state, now);
+		expect(state.axes[0]).toBeGreaterThan(0);
+
+		now = 120;
+		state.mouseLStickToggleOn = false;
+		runtime.applyActivationInput();
+		expect(state.velX).toBe(0);
+		expect(state.axes[0]).toBe(0);
+		expect(state.axes[2]).toBe(0);
 	});
 });

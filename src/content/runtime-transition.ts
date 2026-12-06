@@ -4,7 +4,7 @@
 // path, so disabled state cannot leave stale inputs, axes, or lifecycle state.
 
 import { resetGamepadState } from '../core/gamepad-state';
-import { step } from '../core/mapper';
+import { syncInputs } from '../core/mapper';
 import type { Config, GamepadState } from '../core/types';
 
 export interface RuntimeTransitionControllerOptions {
@@ -28,7 +28,7 @@ export interface RuntimeTransitionController {
 	transition(next: Config): void;
 	/** Apply one physical controller-binding edge. Releases always clear stale held state. */
 	applyInput(id: string, down: boolean): void;
-	/** Connect/step for a trusted mode-activation edge that has no controller binding. */
+	/** Connect/sync for a trusted mode-activation edge that has no controller binding. */
 	applyActivationInput(): void;
 	/** Deliberately cycle lifecycle when a reserved slot becomes natively occupied. */
 	reconnect(): void;
@@ -136,7 +136,7 @@ export function createRuntimeTransitionController(
 			if (!sameAction(previous.bindings[id], next.bindings[id])) state.held.delete(id);
 		}
 		// Reflect pruning immediately; waiting for RAF leaves one stale poll frame.
-		step(next, state, opts.now());
+		syncInputs(next, state, opts.now());
 		if (!state.connected) connect();
 		opts.reconcileNavGuard();
 	}
@@ -146,19 +146,19 @@ export function createRuntimeTransitionController(
 		if (!down) {
 			// Keyup/mouseup may arrive after disable or binding removal. Always release.
 			state.held.delete(id);
-			if (config.enabled) step(config, state, opts.now());
+			if (config.enabled) syncInputs(config, state, opts.now());
 			return;
 		}
 		if (!config.enabled || !config.bindings[id]) return;
 		state.held.add(id);
-		step(config, state, opts.now());
+		syncInputs(config, state, opts.now());
 		connect();
 	}
 
 	function applyActivationInput(): void {
 		const config = opts.getConfig();
 		if (!config.enabled) return;
-		step(config, state, opts.now());
+		syncInputs(config, state, opts.now());
 		connect();
 	}
 

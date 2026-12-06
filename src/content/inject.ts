@@ -16,7 +16,7 @@ import {
 	findFreeGamepadIndex,
 } from '../core/gamepad-api';
 import { clearInputs, clearMouseAim, snapshot, createGamepadState } from '../core/gamepad-state';
-import { isMouseLStickActive, step } from '../core/mapper';
+import { isMouseLStickActive, step, syncInputs } from '../core/mapper';
 import { allBindsConfigured } from '../core/controller-actions';
 import type { Config } from '../core/types';
 import {
@@ -505,7 +505,7 @@ function main(): void {
 		clearInputs: () => {
 			// Blur/hidden: drop held keys + Hold activation; keep Toggle latch (FRD).
 			clearInputs(state);
-			if (config.enabled) step(config, state, performance.now());
+			if (config.enabled) syncInputs(config, state, performance.now());
 			// Immediate HUD refresh so Hold pill goes inactive without waiting for
 			// the next activation edge / config message.
 			refreshUi();
@@ -517,7 +517,7 @@ function main(): void {
 				// Lock loss: residual velocity must not coast sticks while unlocked.
 				// Toggle latch persists (FRD); Hold physical state is unchanged here.
 				clearMouseAim(state);
-				if (config.enabled) step(config, state, performance.now());
+				if (config.enabled) syncInputs(config, state, performance.now());
 			}
 			updateNavGuard();
 		},

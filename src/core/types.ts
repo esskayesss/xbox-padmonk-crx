@@ -65,6 +65,9 @@ export interface Config {
 	bindings: Bindings;
 }
 
+/** Last active mouse-aim routing target tracked by the mapper. */
+export type AimTarget = 'rstick' | 'lstick' | 'suppressed';
+
 /**
  * Live virtual-pad state (mutated each animation frame by the mapper).
  *
@@ -99,6 +102,8 @@ export interface GamepadState {
 	lastAimT: number;
 	/** Aim integrator: timestamp of the last frame that carried real mouse input (ms). */
 	lastMoveT: number;
+	/** Aim integrator: last active mouse-aim routing target. Internal to the mapper. */
+	aimTarget: AimTarget | null;
 	/**
 	 * Hold-mode physical down for mouse→LStick activation. Cleared on blur/disable.
 	 * Separate from `held` so activation is not a controller Action/Bindings entry.

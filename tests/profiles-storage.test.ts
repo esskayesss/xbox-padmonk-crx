@@ -207,7 +207,7 @@ describe('readProfilesState', () => {
 		localStore.profiles = raw;
 		const { initializeProfilesState } = await loadStorage();
 		const state = await initializeProfilesState();
-		expect(state.profiles[0].sensitivity).toBe(0.05); // clamped
+		expect(state.profiles[0].sensitivity).toBe(0.0504); // clamped
 		expect(syncStore.profiles).toBeUndefined(); // local hit: sync untouched
 	});
 
@@ -734,7 +734,7 @@ describe('onProfilesChanged', () => {
 			profiles: raw,
 		});
 		expect(seen).toHaveLength(1);
-		expect(seen[0].profiles[0].sensitivity).toBe(0.05); // clamped
+		expect(seen[0].profiles[0].sensitivity).toBe(0.0504); // clamped
 
 		off();
 		(globalThis as unknown as { chrome: typeof chrome }).chrome.storage.local.set({

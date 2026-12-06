@@ -2,6 +2,7 @@
 
 import { AIM_LIMITS } from './aim-settings';
 import { buildDefaultBindings } from './controller-actions';
+import { BUTTON_COUNT } from './constants';
 import { baseLocale, coerceLocale } from './i18n';
 import { clamp } from './math';
 import type { Action, Bindings, Combo, Config } from './types';
@@ -64,7 +65,9 @@ function normalizeAction(raw: unknown): Action | null {
 	if (!isRecord(raw)) return null;
 	if (raw.t === 'b') {
 		const i = raw.i;
-		if (typeof i === 'number' && Number.isInteger(i)) return { t: 'b', i };
+		if (typeof i === 'number' && Number.isInteger(i) && i >= 0 && i < BUTTON_COUNT) {
+			return { t: 'b', i };
+		}
 		return null;
 	}
 	if (raw.t === 'a') {

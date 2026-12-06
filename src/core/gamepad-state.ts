@@ -18,6 +18,7 @@ export function createGamepadState(): GamepadState {
 		velY: 0,
 		lastAimT: 0,
 		lastMoveT: 0,
+		aimTarget: null,
 		mouseLStickHoldDown: false,
 		mouseLStickToggleOn: false,
 	};
@@ -59,6 +60,7 @@ export function clearInputs(state: GamepadState): void {
  */
 export function resetGamepadState(state: GamepadState): void {
 	clearInputs(state);
+	state.aimTarget = null;
 	state.buttons.fill(0);
 	state.axes.fill(0);
 }

@@ -22,14 +22,15 @@ export type AimSettingControl = {
 	toConfig: (display: number) => number;
 };
 
+const BASE_SENSITIVITY = 0.018;
+
 export const AIM_LIMITS = {
-	sensitivity: { min: 0.002, max: 0.05 },
+	sensitivity: { min: 0.0018, max: 0.0504 },
 	smoothing: { min: 0, max: 0.95 },
 	aimMin: { min: 0, max: 0.5 },
 	aimCurve: { min: 0.25, max: 2 },
 } as const;
 
-const BASE_SENSITIVITY = 0.018;
 const finite = (v: number, fallback: number): number => (Number.isFinite(v) ? v : fallback);
 const snap = (v: number, c: AimSettingControl): number => {
 	const clamped = clamp(v, c.min, c.max);
@@ -51,7 +52,7 @@ export const AIM_CONTROLS: readonly AimSettingControl[] = [
 		toDisplay: (v) =>
 			(clamp(v, AIM_LIMITS.sensitivity.min, AIM_LIMITS.sensitivity.max) / BASE_SENSITIVITY) * 100,
 		toConfig: (v) =>
-			clamp((v / 100) * BASE_SENSITIVITY, AIM_LIMITS.sensitivity.min, AIM_LIMITS.sensitivity.max),
+			clamp((v * BASE_SENSITIVITY) / 100, AIM_LIMITS.sensitivity.min, AIM_LIMITS.sensitivity.max),
 	},
 	{
 		key: 'smoothing',
@@ -111,7 +112,8 @@ export function aimDisplayFill(config: Config, key: AimSettingKey): number {
 
 export function aimConfigValue(key: AimSettingKey, rawDisplay: string): number {
 	const c = aimControlFor(key);
-	const parsed = Number(rawDisplay.trim());
+	const trimmed = rawDisplay.trim();
+	const parsed = trimmed === '' ? Number.NaN : Number(trimmed);
 	const display = snap(finite(parsed, c.fallback), c);
 	return c.toConfig(display);
 }

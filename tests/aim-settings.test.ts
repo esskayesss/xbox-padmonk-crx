@@ -42,11 +42,44 @@ describe('aim-settings display mapping', () => {
 	});
 
 	it('clamps through the display mapping', () => {
-		expect(aimConfigValue('sensitivity', '-999')).toBe(0.002);
-		expect(aimConfigValue('sensitivity', '999')).toBe(0.05);
+		expect(aimConfigValue('sensitivity', '-999')).toBe(0.0018);
+		expect(aimConfigValue('sensitivity', '999')).toBe(0.0504);
 		expect(aimConfigValue('smoothing', '999')).toBe(0.95);
 		expect(aimConfigValue('aimMin', '999')).toBe(0.5);
 		expect(aimConfigValue('aimCurve', '999')).toBe(0.25);
 		expect(aimConfigValue('aimCurve', '-999')).toBe(2);
+	});
+
+	it('falls back on empty/whitespace input instead of coercing to 0', () => {
+		for (const control of AIM_CONTROLS) {
+			const expected = control.toConfig(control.fallback);
+			expect(aimConfigValue(control.key, '')).toBeCloseTo(expected, 10);
+			expect(aimConfigValue(control.key, '   ')).toBeCloseTo(expected, 10);
+		}
+		expect(aimConfigValue('smoothing', '0')).toBe(0);
+		expect(aimConfigValue('aimMin', '0')).toBe(0);
+	});
+
+	it('round-trips sensitivity min (10%), max (280%), and all 5% steps cleanly', () => {
+		const minInternal = aimConfigValue('sensitivity', '10');
+		expect(minInternal).toBe(0.0018);
+		expect(
+			aimDisplayValue({ ...DEFAULT_CONFIG, sensitivity: minInternal }, 'sensitivity').toFixed(0),
+		).toBe('10');
+
+		const maxInternal = aimConfigValue('sensitivity', '280');
+		expect(maxInternal).toBe(0.0504);
+		expect(
+			aimDisplayValue({ ...DEFAULT_CONFIG, sensitivity: maxInternal }, 'sensitivity').toFixed(0),
+		).toBe('280');
+
+		for (let pct = 10; pct <= 280; pct += 5) {
+			const internal = aimConfigValue('sensitivity', String(pct));
+			const shown = aimDisplayValue(
+				{ ...DEFAULT_CONFIG, sensitivity: internal },
+				'sensitivity',
+			).toFixed(0);
+			expect(shown).toBe(String(pct));
+		}
 	});
 });

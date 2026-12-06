@@ -203,7 +203,7 @@ describe('profiles bundle import migrations', () => {
 	it('migrates out-of-range v1 aim display values instead of rejecting them', () => {
 		const legacy = { ...bundleFixture(), version: 1 };
 		legacy.profiles[0].sensitivity = 999;
-		expect(bundleFromImport(legacy).profiles[0].sensitivity).toBeCloseTo(0.05, 5);
+		expect(bundleFromImport(legacy).profiles[0].sensitivity).toBeCloseTo(0.0504, 5);
 	});
 
 	it('migrates legacy unsafe imageUrl without imageKind and drops art on final decode', () => {
