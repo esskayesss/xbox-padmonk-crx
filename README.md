@@ -8,13 +8,13 @@ This repo is for players, tinkerers, and contributors who want xCloud controls t
 
 ## Chrome Web Store listing
 
-Play Xbox Cloud Gaming with mouse and keyboard through a virtual Xbox controller—no drivers or desktop helper needed.
+Play Xbox Cloud Gaming (`play.xbox.com` and `xbox.com/play`) with mouse and keyboard through a virtual Xbox controller—no drivers or desktop helper needed.
 
-Map keys, mouse buttons, and wheel input to Xbox controls. Tune stick-style mouse aim with look speed, smoothing, deadzone lift, fine aim boost, and invert Y. Lock your pointer on click, release it with Esc, and keep your preferred bindings ready with named control profiles.
+Map keys, mouse buttons, and wheel input to Xbox controls. Tune sharp, radial mouse aim with look speed, vertical scale, smoothing, deadzone lift, fine aim boost, invert Y, and optional raw mouse input—live inside the F9 in-game overlay or from the popup. Lock your pointer on click, release it with Esc or your own fullscreen-safe hotkey, and keep your preferred bindings ready with named control profiles.
 
-Give each game its own default profile so padmonk loads your preferred setup when you return. Use Mapping to manage detected games (names and cover art are picked up as you browse), reset assignments, and launch directly into Xbox Cloud Gaming.
+Give each game its own default profile so padmonk loads your preferred setup when you return. Games with built-in mouse and keyboard support take over automatically with no double aiming. Use Mapping to manage detected games (names and cover art populate automatically), reset assignments, and launch directly into Xbox Cloud Gaming.
 
-Controls use browser storage; existing best-effort Chrome Sync may back up eligible settings. Route-bound cover recovery on `play.xbox.com` may send active Xbox Store product ID plus locale/market to a first-party Microsoft metadata endpoint. Complete seen-game history remains local. Metadata requests contain no bindings or profile configuration. No telemetry.
+Controls use browser storage; existing best-effort Chrome Sync may back up eligible settings. Cover and title enrichment may send the active Xbox Store product ID plus locale/market to a first-party Microsoft metadata endpoint. Complete seen-game history remains local. Metadata requests contain no bindings or profile configuration. No telemetry.
 
 Desktop Chrome or Edge required. Xbox Cloud Gaming availability, subscription, and game support remain subject to Xbox and regional availability.
 
@@ -25,7 +25,7 @@ Desktop Chrome or Edge required. Xbox Cloud Gaming availability, subscription, a
 - Maps keyboard, mouse buttons, and wheel input to Xbox controls.
 - Runs entirely in browser page context through Gamepad API injection.
 - Keeps local storage as live authority, with best-effort Chrome Sync backup for profiles, globals, and global/game defaults. Backup uses crash-safe, quota-bounded chunks with a 24 KiB decoded-payload ceiling; larger configurations remain local-only. Failed publications clean only this writer's uncommitted generation. Complete `seenGames` product names, images, and history stay local and are excluded from Sync.
-- Ships named control profiles with per-game defaults, plus advanced remapping, sensitivity, smoothing, aim curve, invert-Y, profile/bundle import/export, and reset.
+- Ships named control profiles with per-game defaults, live in-game F9 aim tuning, collapsible/hideable HUD, automatic yield to native mouse-and-keyboard games, plus advanced remapping, look speed, vertical scale, smoothing, deadzone lift, fine aim boost, invert-Y, raw mouse input, profile/bundle import/export, and reset.
 
 ## Install from source
 
@@ -38,7 +38,7 @@ padmonk is now a bundled extension — it builds from TypeScript/Svelte sources 
 5. Enable Developer mode.
 6. Click Load unpacked.
 7. Select the `dist/` folder (the build output — **not** the repo root).
-8. Visit <https://www.xbox.com/play> or a gamepad tester.
+8. Visit <https://play.xbox.com>, <https://www.xbox.com/play>, or a gamepad tester.
 
 For development with hot reload, run `npm run dev` and load the `dist/` folder it produces; edits to UI and content scripts rebuild live.
 
@@ -57,14 +57,15 @@ If tester sees pad and inputs move, xCloud should see same controller layer.
 
 ## Use on Xbox Cloud Gaming
 
-1. Go to <https://www.xbox.com/play>.
+1. Go to <https://play.xbox.com> (or <https://www.xbox.com/play>).
 2. Start a game.
 3. Click game video to lock mouse for aim.
-4. Press your toggle combo (default `F8`) to toggle padmonk if you need real-controller control back.
-5. Press your show-binds combo (default `F9`) while the game page has focus to show the visual controller binds overlay.
-6. Tune settings from the extension popup.
+4. Press your release aim lock shortcut (default `Esc` where supported, or a custom hotkey) to free the cursor without leaving fullscreen.
+5. Press your toggle combo (default `F8`) to toggle padmonk if you need real-controller control back.
+6. Press your show-binds combo (default `F9`) while the game page has focus to view controller binds, switch profiles, and tune aim live in-game.
+7. Open the extension popup or Advanced Settings for full keybind remapping and per-game defaults.
 
-The toggle and show-binds shortcuts are configurable combos (defaults `F8` / `F9`). Change them in Advanced remapping.
+The toggle, show-binds, and release aim lock shortcuts are configurable combos (defaults `F8` / `F9` / `Esc`). Change them in Advanced Settings.
 
 ## Settings
 
@@ -113,13 +114,14 @@ In-game, raise look sensitivity and disable aim deadzone when the game allows it
 | Backquote | Guide |
 | Arrows or 1-4 | D-pad |
 | Toggle combo (default F8) | Toggle padmonk |
-| Show-binds combo (default F9) | Show/hide keybind overlay |
+| Show-binds combo (default F9) | Show/hide keybind & live aim-tuning overlay |
+| Release aim lock combo (default Esc) | Free mouse cursor (keeps fullscreen where supported) |
 
-Open the extension popup, then Advanced remapping, to change bindings or the toggle/show-binds combos. Multiple inputs per Xbox control are supported, and remapping warns when an input is already bound elsewhere.
+Open the extension popup, then Advanced Settings, to change bindings or global shortcuts. Multiple inputs per Xbox control are supported, and remapping warns when an input is already bound elsewhere.
 
 ## Profiles and per-game defaults
 
-padmonk keeps your tuning in **named profiles** — each profile is a full loadout: its own bindings plus sensitivity, smoothing, aim curve, invert-Y, and lock-pointer settings. Create as many as you like (one per game, per genre, or per mood) and switch between them without re-tuning.
+padmonk keeps your tuning in **named profiles** — each profile is a full loadout: its own bindings plus look speed, vertical scale, smoothing, deadzone lift, fine aim boost, invert-Y, raw mouse input, and lock-pointer settings. Create as many as you like (one per game, per genre, or per mood) and switch between them without re-tuning.
 
 - **Per-game defaults**: assign a default profile to a game and padmonk auto-loads it whenever navigation detection enters that game; that navigation may show a switch toast. Each frame/document resolves independently; explicit overlay choice survives same-document SPA navigation, then resets on full reload.
 - **In-overlay switching**: change the active profile straight from the in-game binds overlay, and use "save as default for this game" to pin the current profile to the game you're in.
@@ -131,7 +133,7 @@ padmonk keeps your tuning in **named profiles** — each profile is a full loado
 
 padmonk patches `navigator.getGamepads()` in the page MAIN world at `document_start`. xCloud asks the browser for gamepads, the browser answers with the padmonk virtual Xbox pad, and input state comes from keyboard and mouse events.
 
-A second content script runs in isolated world as extension-side relay. Popup, options, and relay send narrow commands to service worker; worker serializes mutation, validates payload, then writes `chrome.storage.local`. Relay forwards resolved updates into page through `postMessage`, so active games adapt without reinstall or restart. MAIN-world side has no `chrome.*` access — asset URLs and config arrive only through bridge.
+A second content script runs in the isolated world as the extension-side bridge. Popup, options, and bridge send narrow commands to the service worker; the worker serializes mutations, validates payloads, and writes `chrome.storage.local`. Shadow DOM UI and extension asset URLs stay inside the isolated bridge, while resolved config is forwarded into the MAIN world through `postMessage` so active games adapt without reinstall or restart. The MAIN-world driver has no `chrome.*` access.
 
 This keeps install surface small:
 
@@ -216,7 +218,7 @@ Project page source lives at [`docs/index.html`](docs/index.html). It includes s
 
 ## Disclaimer
 
-padmonk is independent software. It is not affiliated with, endorsed by, or sponsored by Microsoft. Xbox is a trademark of Microsoft Corporation. padmonk has no developer-operated telemetry or server. Route-bound cover recovery on `play.xbox.com` may send active Xbox Store product ID plus locale/market to a first-party Microsoft metadata endpoint; metadata requests contain no bindings or profile configuration, and complete `seenGames` history remains local. Chrome may best-effort synchronize eligible settings through your signed-in Chrome profile. Sync backup has a 24 KiB decoded-payload ceiling to keep two generations below Chrome's total quota; larger configurations stay local-only. See [`docs/index.html`](docs/index.html).
+padmonk is independent software. It is not affiliated with, endorsed by, or sponsored by Microsoft. Xbox is a trademark of Microsoft Corporation. padmonk has no developer-operated telemetry or server. Cover and title enrichment on Xbox Cloud Gaming may send the active Xbox Store product ID plus locale/market to a first-party Microsoft metadata endpoint; metadata requests contain no bindings or profile configuration, and complete `seenGames` history remains local. Chrome may best-effort synchronize eligible settings through your signed-in Chrome profile. Sync backup has a 24 KiB decoded-payload ceiling to keep two generations below Chrome's total quota; larger configurations stay local-only. See [`docs/index.html`](docs/index.html).
 
 ## Controller diss, requested by esskayesss
 
