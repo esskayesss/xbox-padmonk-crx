@@ -113,6 +113,8 @@ export type HudProps = {
 	mouseLStickActive: boolean;
 	/** Resolved URL for the left-stick bind icon. */
 	mouseLStickIconUrl: string;
+	/** Resolved cursor-release shortcut (explicit or browser-aware default). */
+	unlockCombo: Combo;
 };
 
 export type OverlayProps = {

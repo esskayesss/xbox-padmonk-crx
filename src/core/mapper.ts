@@ -11,12 +11,10 @@ import { clearMouseAim } from './gamepad-state';
 import { clamp } from './math';
 import type { AimTarget, Config, GamepadState } from './types';
 
-const MIN_TAU_MS = 8;
-const IDLE_HOLD_MS = 30;
-const IDLE_FADE_MS = 60;
-const REST_RAW_THRESHOLD = 0.02;
-/** Upper bound on one tick's dt: GC pauses / tab resume must not divide deltas by seconds. */
-const MAX_DT_MS = 250;
+const MIN_TAU_MS = 25;
+const ACTIVE_MS = 60;
+const REST_AXIS_THRESHOLD = 0.02;
+const MAX_DT_MS = 50;
 
 /**
  * Aim response curve: shapes a raw normalized mouse delta into a stick output.
@@ -193,42 +191,37 @@ export function step(config: Config, state: GamepadState, now: number): void {
 	state.mouseDX = 0;
 	state.mouseDY = 0;
 
-	// 8ms minimum time constant keeps smoothing=0 crisp (~88% in one 60Hz frame)
-	// while bridging a single missed 125Hz mouse report on 144Hz–240Hz displays
-	// so the stick never blinks to 0 mid-sweep.
+	// EMA toward instantaneous velocity. `smoothing` maps to the response time
+	// constant: 0 => 25ms (snappy), 0.25 => 85ms, up to ~253ms.
 	const tauMs =
 		MIN_TAU_MS + clamp(config.smoothing, AIM_LIMITS.smoothing.min, AIM_LIMITS.smoothing.max) * 240;
 	const a = 1 - Math.exp(-dtMs / tauMs);
 	state.velX += a * (instVx - state.velX);
 	state.velY += a * (instVy - state.velY);
 
-	const activeFactor =
-		idleMs <= IDLE_HOLD_MS ? 1 : clamp(1 - (idleMs - IDLE_HOLD_MS) / IDLE_FADE_MS, 0, 1);
-	const effectiveMin =
-		clamp(config.aimMin, AIM_LIMITS.aimMin.min, AIM_LIMITS.aimMin.max) * activeFactor;
+	const active = idleMs < ACTIVE_MS;
+	const min = active ? clamp(config.aimMin, AIM_LIMITS.aimMin.min, AIM_LIMITS.aimMin.max) : 0;
 	const sensitivity = clamp(
 		config.sensitivity,
 		AIM_LIMITS.sensitivity.min,
 		AIM_LIMITS.sensitivity.max,
 	);
-	const baseCurve = clamp(config.aimCurve, AIM_LIMITS.aimCurve.min, AIM_LIMITS.aimCurve.max);
-	const effectiveCurve = baseCurve < 1 ? 1 - (1 - baseCurve) * activeFactor : baseCurve;
+	const curve = clamp(config.aimCurve, AIM_LIMITS.aimCurve.min, AIM_LIMITS.aimCurve.max);
 
 	const invertYSign = nextTarget === 'rstick' && config.invertY ? -1 : 1;
 	const rawX = (state.velX / 60) * sensitivity;
 	const rawY = (state.velY / 60) * sensitivity * invertYSign;
-	const rawMag = Math.hypot(rawX, rawY);
-
-	let nx = 0;
-	let ny = 0;
-	if (activeFactor === 0 && rawMag < REST_RAW_THRESHOLD) {
-		state.velX = 0;
-		state.velY = 0;
-	} else if (rawMag > 0) {
-		const outMag = aimResponse(rawMag, effectiveMin, effectiveCurve);
-		const scale = outMag / rawMag;
-		nx = clamp(rawX * scale, -1, 1);
-		ny = clamp(rawY * scale, -1, 1);
+	let nx = aimResponse(rawX, min, curve);
+	let ny = aimResponse(rawY, min, curve);
+	if (!active) {
+		if (Math.abs(nx) < REST_AXIS_THRESHOLD) {
+			nx = 0;
+			state.velX = 0;
+		}
+		if (Math.abs(ny) < REST_AXIS_THRESHOLD) {
+			ny = 0;
+			state.velY = 0;
+		}
 	}
 
 	if (nextTarget === 'lstick') {

@@ -11,6 +11,7 @@ import {
 	normalizeBindings,
 	normalizeCombo,
 	normalizeMouseLStick,
+	normalizeOptionalCombo,
 } from './fields';
 import { baseLocale, coerceLocale } from './i18n';
 import { isRecord } from './import-validation';
@@ -50,6 +51,7 @@ export function normalizeConfig(raw: unknown): Config {
 				DEFAULT_TOGGLE_COMBO,
 			);
 	const bindings = normalizeBindings(src.bindings) ?? buildDefaultBindings();
+	const unlockCombo = normalizeOptionalCombo(src.unlockCombo);
 
 	return {
 		enabled: bool(src.enabled, DEFAULT_CONFIG.enabled),
@@ -61,6 +63,7 @@ export function normalizeConfig(raw: unknown): Config {
 		...normalizeMouseLStick(src, bindings),
 		toggleCombo,
 		helpCombo: normalizeCombo(src.helpCombo, DEFAULT_HELP_COMBO),
+		...(unlockCombo ? { unlockCombo } : {}),
 		bindings,
 	};
 }

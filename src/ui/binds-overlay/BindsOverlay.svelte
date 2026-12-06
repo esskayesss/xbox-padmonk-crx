@@ -372,7 +372,10 @@
 					<button
 						type="button"
 						class="bg-pad-white text-pad-ink hover:bg-pad-key flex cursor-pointer items-center gap-1.5 rounded-sm px-3 py-2"
+						onpointerdown={stop}
+						onmousedown={stop}
 						onclick={(e) => {
+							e.stopPropagation();
 							if (e.isTrusted) onConfigure();
 						}}
 					>

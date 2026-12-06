@@ -33,6 +33,7 @@ export interface MainStatus {
 export type ToMainMessage =
 	| { kind: 'config'; config: unknown; enableAnyway: boolean }
 	| { kind: 'overlay'; open: boolean }
+	| { kind: 'release-pointer-lock' }
 	| { kind: 'get-diagnostics'; requestId: string }
 	| { kind: 'teardown' };
 
@@ -82,6 +83,8 @@ export function parseToMain(data: unknown): ToMainMessage | null {
 				: null;
 		case 'overlay':
 			return typeof message.open === 'boolean' ? { kind: 'overlay', open: message.open } : null;
+		case 'release-pointer-lock':
+			return { kind: 'release-pointer-lock' };
 		case 'get-diagnostics':
 			return isRequestId(message.requestId)
 				? { kind: 'get-diagnostics', requestId: message.requestId }

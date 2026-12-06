@@ -1,7 +1,9 @@
 <script lang="ts">
 	import { AIM_CONTROLS, aimDisplayFill, aimDisplayValue } from '../core/aim-settings';
+	import { isBareEscapeCombo, resolveUnlockCombo } from '../core/fields';
 	import { m, t as translate } from '../core/i18n';
 	import { prettyInput } from '../core/labels';
+	import { supportsKeyboardLock } from '../shared/keyboard-layout';
 	import type { AimSettingKey } from '../core/aim-settings';
 	import type { Locale } from '../core/i18n';
 	import type { Profile } from '../core/profiles';
@@ -41,6 +43,9 @@
 		onUnbindActivation,
 		onModeChange,
 	}: Props = $props();
+
+	const canLockEscape = supportsKeyboardLock();
+	const effectiveUnlock = $derived(resolveUnlockCombo(config.unlockCombo, canLockEscape));
 
 	/**
 	 * Commit a typed number, then write the clamped display value back to the
@@ -134,7 +139,9 @@
 			class="text-pad-text/85 block font-semibold">{m.opt_lock_label({}, { locale })}</label
 		>
 		<p class="text-pad-muted mt-1 text-xs leading-snug">
-			{m.opt_behavior_lock_desc({}, { locale })}
+			{isBareEscapeCombo(effectiveUnlock)
+				? m.opt_behavior_lock_desc({}, { locale })
+				: m.opt_behavior_lock_desc_no_esc({}, { locale })}
 		</p>
 	</div>
 	<div>

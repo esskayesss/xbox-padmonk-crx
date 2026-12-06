@@ -34,6 +34,22 @@ export const DEFAULT_HELP_COMBO: Readonly<Combo> = {
 	meta: false,
 };
 
+export const DEFAULT_UNLOCK_COMBO: Readonly<Combo> = {
+	code: 'Escape',
+	ctrl: false,
+	alt: false,
+	shift: false,
+	meta: false,
+};
+
+export const DEFAULT_UNLOCK_COMBO_FALLBACK: Readonly<Combo> = {
+	code: 'F8',
+	ctrl: false,
+	alt: false,
+	shift: true,
+	meta: false,
+};
+
 export function bool(value: unknown, fallback: boolean): boolean {
 	return typeof value === 'boolean' ? value : fallback;
 }
@@ -92,6 +108,27 @@ export function normalizeCombo(raw: unknown, fallback: Readonly<Combo>): Combo {
 	const flag = (mod: keyof typeof SELF_MODIFIER): boolean =>
 		bool(raw[mod], false) && !SELF_MODIFIER[mod].includes(code);
 	return { code, ctrl: flag('ctrl'), alt: flag('alt'), shift: flag('shift'), meta: flag('meta') };
+}
+
+/** Normalize an optional combo, returning undefined when absent/null/invalid. */
+export function normalizeOptionalCombo(raw: unknown): Combo | undefined {
+	if (!isRecord(raw) || typeof raw.code !== 'string' || raw.code.trim().length === 0) {
+		return undefined;
+	}
+	return normalizeCombo(raw, DEFAULT_UNLOCK_COMBO);
+}
+
+/** Resolve explicit unlockCombo or browser-capability default (Esc vs Shift+F8). */
+export function resolveUnlockCombo(unlockCombo: Combo | undefined, canLockEscape: boolean): Combo {
+	return (
+		unlockCombo ??
+		(canLockEscape ? { ...DEFAULT_UNLOCK_COMBO } : { ...DEFAULT_UNLOCK_COMBO_FALLBACK })
+	);
+}
+
+/** True when combo is plain unmodified Escape (triggers Keyboard Lock in fullscreen). */
+export function isBareEscapeCombo(combo: Combo): boolean {
+	return combo.code === 'Escape' && !combo.ctrl && !combo.alt && !combo.shift && !combo.meta;
 }
 
 /** Clamp every aim numeric to AIM_LIMITS, defaulting non-finite values. */

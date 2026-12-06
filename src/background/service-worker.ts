@@ -147,7 +147,7 @@ function isExtensionDocumentSender(
 			actual.pathname !== expected.pathname
 		)
 			return false;
-		return sender.tab ? sender.frameId === 0 : sender.frameId === undefined;
+		return sender.tab ? sender.frameId === 0 : sender.frameId === undefined || sender.frameId === 0;
 	} catch {
 		return false;
 	}
@@ -176,6 +176,15 @@ interface ContentBridgeContext {
 	surface: ReturnType<typeof detectGameSurface>;
 }
 
+function parseUrl(raw: unknown): URL | null {
+	if (typeof raw !== 'string') return null;
+	try {
+		return new URL(raw);
+	} catch {
+		return null;
+	}
+}
+
 /** Content scripts on declared Xbox/tester surfaces may relay in every matched frame. */
 function contentBridgeContext(sender: chrome.runtime.MessageSender): ContentBridgeContext | null {
 	if (sender.id !== chrome.runtime.id || !sender.tab || typeof sender.url !== 'string') return null;
@@ -187,19 +196,24 @@ function contentBridgeContext(sender: chrome.runtime.MessageSender): ContentBrid
 		// MessageSender.url can therefore retain the original document URL while the
 		// top tab URL reflects the live SPA route used by bridge location.pathname.
 		// Only frame 0 may borrow that top-level URL; child frames keep their own.
-		// A top frame whose live route has left every declared surface has no
-		// content context at all: never fall back to its stale document URL.
+		// At document_start, sender.tab.url may still hold the previous pre-commit
+		// URL (e.g. chrome://newtab/, login.live.com, or www.xbox.com → play.xbox.com);
+		// only a committed same-origin SPA exit away from every declared surface has
+		// no content context.
 		let contextUrl = frameUrl;
 		if ((sender.frameId ?? 0) === 0 && typeof sender.tab.url === 'string') {
-			let tabUrl: URL | null = null;
-			try {
-				tabUrl = new URL(sender.tab.url);
-			} catch {
-				// Keep the already-validated frame URL when tab metadata is malformed.
-			}
+			const tabUrl = parseUrl(sender.tab.url);
 			if (tabUrl) {
-				if (!isDeclaredContentSurface(tabUrl)) return null;
-				contextUrl = tabUrl;
+				if (isDeclaredContentSurface(tabUrl)) {
+					contextUrl = tabUrl;
+				} else {
+					const pendingUrl = parseUrl(sender.tab.pendingUrl);
+					const loadingIntoDeclaredSurface =
+						pendingUrl !== null
+							? isDeclaredContentSurface(pendingUrl)
+							: sender.tab.status === 'loading';
+					if (tabUrl.origin === frameUrl.origin && !loadingIntoDeclaredSurface) return null;
+				}
 			}
 		}
 		return {
@@ -248,6 +262,19 @@ function isAllowedContentMutation(command: unknown, context: ContentBridgeContex
 	}
 }
 
+async function openOptionsTab(): Promise<void> {
+	const url = chrome.runtime.getURL('src/options/index.html');
+	try {
+		if (typeof chrome.tabs?.create === 'function') {
+			await chrome.tabs.create({ url, active: true });
+			return;
+		}
+	} catch {
+		/* Fall back to runtime.openOptionsPage if tabs.create fails. */
+	}
+	await chrome.runtime.openOptionsPage();
+}
+
 // Content-bridge relays are accepted from every manifest-matched frame. Options/
 // popup retain their own extension-document mutation path. Worker context and
 // narrow command validation stay independent of page-world message input.
@@ -258,7 +285,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 			sendResponse({ ok: false, error: 'Unauthorized content bridge sender' });
 			return true;
 		}
-		void chrome.runtime.openOptionsPage().then(
+		void openOptionsTab().then(
 			() => sendResponse({ ok: true }),
 			(error: unknown) =>
 				sendResponse({ ok: false, error: error instanceof Error ? error.message : String(error) }),

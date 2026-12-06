@@ -5,7 +5,8 @@ import {
 	shouldReturnFocus,
 	type FocusableLike,
 } from '../src/ui/binds-overlay/focus-return';
-import { hudStatusKey } from '../src/ui/hud/hud-status';
+import { supportsKeyboardLock } from '../src/shared/keyboard-layout';
+import { hudHintMode, hudStatusKey } from '../src/ui/hud/hud-status';
 
 type FakeEl = Element & FocusableLike & { focus: ReturnType<typeof vi.fn> };
 
@@ -79,11 +80,34 @@ describe('focus-return', () => {
 	});
 });
 
-describe('hudStatusKey', () => {
+describe('hudStatusKey & hudHintMode', () => {
 	it('surfaces the native-pad pause over ON/OFF', () => {
 		expect(hudStatusKey(true, true)).toBe('hud_paused_native');
 		expect(hudStatusKey(false, true)).toBe('hud_paused_native');
 		expect(hudStatusKey(true, false)).toBe('hud_on');
 		expect(hudStatusKey(false, false)).toBe('hud_off');
+	});
+
+	it('selects release vs click-lock vs paused cleanly', () => {
+		expect(hudHintMode(true, true)).toBe('paused');
+		expect(hudHintMode(false, true)).toBe('paused');
+		expect(hudHintMode(true, false)).toBe('release');
+		expect(hudHintMode(false, false)).toBe('click-lock');
+	});
+});
+
+describe('supportsKeyboardLock', () => {
+	it('returns true only when navigator.keyboard.lock is a callable function', () => {
+		expect(supportsKeyboardLock({ keyboard: { lock: async () => {} } })).toBe(true);
+		expect(supportsKeyboardLock({})).toBe(false);
+		expect(supportsKeyboardLock({ keyboard: {} })).toBe(false);
+		expect(supportsKeyboardLock({ keyboard: { lock: 'nope' } })).toBe(false);
+		expect(supportsKeyboardLock(undefined)).toBe(false);
+		const throwing = Object.defineProperty({}, 'keyboard', {
+			get() {
+				throw new Error('blocked');
+			},
+		});
+		expect(supportsKeyboardLock(throwing)).toBe(false);
 	});
 });

@@ -13,6 +13,7 @@
 	} from '../core/aim-settings';
 	import { comboLabel } from '../core/combos';
 	import { DEFAULT_CONFIG } from '../core/config';
+	import { resolveUnlockCombo } from '../core/fields';
 	import { m, t as translate } from '../core/i18n';
 	import {
 		normalizeProfilesState,
@@ -49,7 +50,7 @@
 		parseTabDiagnosticsSnapshot,
 		type FallbackDiagnosticsSnapshot,
 	} from '../shared/diagnostics';
-	import { subscribeKeyboardLayout } from '../shared/keyboard-layout';
+	import { subscribeKeyboardLayout, supportsKeyboardLock } from '../shared/keyboard-layout';
 
 	const TOGGLES = [
 		{ key: 'invertY', label: 'popup_toggle_invert_label', hint: 'popup_toggle_invert_hint' },
@@ -124,8 +125,8 @@
 				adoptAuthority(await readProfilesAuthority());
 				let sessionProfileId: string | null = null;
 				try {
-					const tabs = await chrome.tabs?.query?.({ active: true, currentWindow: true });
-					activeTabId = tabs?.[0]?.id ?? null;
+					const resolved = await resolveActiveTabId();
+					activeTabId = resolved;
 					if (activeTabId != null) {
 						// The active tab's bridge answers with its live (in-memory) pick.
 						sessionProfileId = (await queryTabState(activeTabId))?.activeProfileId ?? null;
@@ -340,18 +341,42 @@
 		}
 	}
 
-	async function diagnosticsReport() {
-		if (activeTabId != null) {
-			try {
-				const raw = await Promise.race([
-					chrome.tabs?.sendMessage?.(activeTabId, { __padmonk: GET_DIAGNOSTICS }, { frameId: 0 }),
-					new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), 800)),
-				]);
-				const tabSnapshot = parseTabDiagnosticsSnapshot(raw);
-				if (tabSnapshot) return tabSnapshot;
-			} catch {
-				/* fall back to popup snapshot */
+	async function resolveActiveTabId(lastFocusedOnly = false): Promise<number | null> {
+		try {
+			if (!lastFocusedOnly) {
+				const current = await chrome.tabs?.query?.({ active: true, currentWindow: true });
+				if (current?.[0]?.id != null) return current[0].id;
 			}
+			const lastFocused = await chrome.tabs?.query?.({ active: true, lastFocusedWindow: true });
+			return lastFocused?.[0]?.id ?? null;
+		} catch {
+			return null;
+		}
+	}
+
+	async function queryTabDiagnostics(tabId: number) {
+		try {
+			const raw = await Promise.race([
+				chrome.tabs?.sendMessage?.(tabId, { __padmonk: GET_DIAGNOSTICS }, { frameId: 0 }),
+				new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), 800)),
+			]);
+			return parseTabDiagnosticsSnapshot(raw);
+		} catch {
+			return null;
+		}
+	}
+
+	async function diagnosticsReport() {
+		const candidates: number[] = [];
+		const addCandidate = (id: number | null) => {
+			if (id != null && !candidates.includes(id)) candidates.push(id);
+		};
+		addCandidate(activeTabId);
+		addCandidate(await resolveActiveTabId(false));
+		addCandidate(await resolveActiveTabId(true));
+		for (const tabId of candidates) {
+			const tabSnapshot = await queryTabDiagnostics(tabId);
+			if (tabSnapshot) return tabSnapshot;
 		}
 
 		let extensionVersion = 'unknown';
@@ -371,6 +396,11 @@
 			locale: config.locale,
 			toggleCombo: comboLabel(config.toggleCombo, 'en', layoutMap),
 			helpCombo: comboLabel(config.helpCombo, 'en', layoutMap),
+			unlockCombo: comboLabel(
+				resolveUnlockCombo(config.unlockCombo, supportsKeyboardLock()),
+				'en',
+				layoutMap,
+			),
 			profileCount: pstate.profiles.length,
 			note: 'Active tab is not a matched Xbox/tester surface or content bridge did not reply.',
 		} satisfies FallbackDiagnosticsSnapshot;

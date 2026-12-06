@@ -8,8 +8,22 @@ interface KeyboardLayoutMapLike {
 
 interface KeyboardApiLike {
 	getLayoutMap?: () => Promise<KeyboardLayoutMapLike>;
+	lock?: (keyCodes?: string[]) => Promise<void>;
 	addEventListener?: (type: string, listener: () => void) => void;
 	removeEventListener?: (type: string, listener: () => void) => void;
+}
+
+/** True when the browser exposes the Keyboard Lock API (`navigator.keyboard.lock`). */
+export function supportsKeyboardLock(
+	nav: { keyboard?: { lock?: unknown } } | undefined = globalThis.navigator as
+		| (Navigator & { keyboard?: { lock?: unknown } })
+		| undefined,
+): boolean {
+	try {
+		return typeof nav?.keyboard?.lock === 'function';
+	} catch {
+		return false;
+	}
 }
 
 let cachedMap: ReadonlyMap<string, string> | undefined;

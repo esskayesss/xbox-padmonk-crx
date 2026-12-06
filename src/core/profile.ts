@@ -47,7 +47,12 @@ const REQUIRED_CONFIG_KEYS = [
 	'bindings',
 ] as const;
 /** Optional keys accepted on historical + current single-profile documents. */
-const OPTIONAL_CONFIG_KEYS = ['showHud', 'mouseLStickInput', 'mouseLStickMode'] as const;
+const OPTIONAL_CONFIG_KEYS = [
+	'showHud',
+	'unlockCombo',
+	'mouseLStickInput',
+	'mouseLStickMode',
+] as const;
 const CONFIG_KEYS = [...REQUIRED_CONFIG_KEYS, ...OPTIONAL_CONFIG_KEYS] as const;
 const LEGACY_CONFIG_KEYS = [...CONFIG_KEYS, 'toggleKey'] as const;
 const HISTORICAL_PROFILE_V2_KEYS = [...CONFIG_KEYS, 'version', 'toggleKey'] as const;
@@ -160,6 +165,7 @@ function isFlatConfigFields(value: Record<string, unknown>, requireAll: boolean)
 		(!('mouseLStickMode' in value) || isMouseLStickModeValue(value.mouseLStickMode)) &&
 		(!('toggleCombo' in value) || isCombo(value.toggleCombo)) &&
 		(!('helpCombo' in value) || isCombo(value.helpCombo)) &&
+		(!('unlockCombo' in value) || isCombo(value.unlockCombo)) &&
 		(!('bindings' in value) || isBindings(value.bindings))
 	);
 }
@@ -197,6 +203,7 @@ function isLegacyConfigDocument(value: unknown): value is Record<string, unknown
 		'aimCurve' in value ||
 		'toggleCombo' in value ||
 		'helpCombo' in value ||
+		'unlockCombo' in value ||
 		'toggleKey' in value ||
 		'locale' in value
 	);
@@ -298,12 +305,20 @@ function isBundleProfile(value: unknown, strictAim: boolean): value is Record<st
 function isGlobals(value: unknown): value is Record<string, unknown> {
 	return (
 		isRecord(value) &&
-		hasOnlyKeys(value, ['enabled', 'showHud', 'locale', 'toggleCombo', 'helpCombo']) &&
+		hasOnlyKeys(value, [
+			'enabled',
+			'showHud',
+			'locale',
+			'toggleCombo',
+			'helpCombo',
+			'unlockCombo',
+		]) &&
 		typeof value.enabled === 'boolean' &&
 		(!('showHud' in value) || typeof value.showHud === 'boolean') &&
 		isSupportedLocale(value.locale) &&
 		isCombo(value.toggleCombo) &&
-		isCombo(value.helpCombo)
+		isCombo(value.helpCombo) &&
+		(!('unlockCombo' in value) || isCombo(value.unlockCombo))
 	);
 }
 
@@ -437,6 +452,7 @@ export function migrateV0ToV1(raw: Record<string, unknown>): ImportWireEnvelope 
 				locale: config.locale,
 				toggleCombo: config.toggleCombo,
 				helpCombo: config.helpCombo,
+				...(config.unlockCombo ? { unlockCombo: config.unlockCombo } : {}),
 			},
 			globalDefaultProfileId: id,
 			gameDefaults: {},

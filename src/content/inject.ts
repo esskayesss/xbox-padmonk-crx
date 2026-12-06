@@ -12,6 +12,8 @@
 // restores the native Gamepad API.
 
 import { normalizeConfig } from '../core/config';
+import { isBareEscapeCombo, resolveUnlockCombo } from '../core/fields';
+import { supportsKeyboardLock } from '../shared/keyboard-layout';
 import {
 	createGetGamepadsOverride,
 	findFreeGamepadIndex,
@@ -83,6 +85,9 @@ function main(): void {
 	let pointerLocked = false;
 	let profileId: string | null = null;
 	let tornDown = false;
+	let rafHandle: number | null = null;
+	let escapeReleaseTimer: ReturnType<typeof setTimeout> | null = null;
+	let readyTimers: ReturnType<typeof setTimeout>[] = [];
 	// Assigned below; status publishing waits until the epoch machine exists.
 	let nativePad: NativePadController | null = null;
 
@@ -115,12 +120,15 @@ function main(): void {
 	}
 
 	// --- Pointer lock ------------------------------------------------------------
+	const canLockEscape = supportsKeyboardLock();
+	const effectiveUnlockCombo = () => resolveUnlockCombo(config.unlockCombo, canLockEscape);
 	const pointerLock = createPointerLockCoordinator({
 		canRequestLock: () =>
 			config.enabled &&
 			config.lockPointerOnClick &&
 			!overlayOpen &&
 			!hasBlockingPageDialog(document),
+		shouldLockEscape: () => isBareEscapeCombo(effectiveUnlockCombo()),
 	});
 	/** Site-owned pointer lock = native mouse & keyboard mode: never double-drive. */
 	function yieldingToSite(): boolean {
@@ -236,7 +244,6 @@ function main(): void {
 	nativePad = pad;
 
 	// --- Frame loop (runs only while the pad is live) ---------------------------
-	let rafHandle: number | null = null;
 	function loop(): void {
 		rafHandle = null;
 		if (tornDown) return;
@@ -262,9 +269,14 @@ function main(): void {
 	const onVisible = (): void => {
 		if (document.visibilityState === 'visible') pad.reconcile(readNative());
 	};
+	const onFullscreenChange = (): void => {
+		pointerLock.handleFullscreenChange();
+	};
 	window.addEventListener('gamepadconnected', onGamepadConnected, true);
 	window.addEventListener('gamepaddisconnected', onGamepadDisconnected, true);
 	document.addEventListener('visibilitychange', onVisible, true);
+	document.addEventListener('fullscreenchange', onFullscreenChange, true);
+	document.addEventListener('webkitfullscreenchange', onFullscreenChange, true);
 
 	// Listener exists before replacement: the page sees a native collision only
 	// after runtime can relocate the virtual pad through controlled callbacks.
@@ -346,11 +358,15 @@ function main(): void {
 				if (profileId !== null && nextProfileId !== profileId) resetMouseLStickLatch();
 				profileId = nextProfileId;
 				pad.setDurable(normalizeConfig(raw), message.enableAnyway);
+				pointerLock.handleFullscreenChange();
 				publishStatus(true);
 				return;
 			}
 			case 'overlay':
 				setOverlayOpen(message.open);
+				return;
+			case 'release-pointer-lock':
+				pointerLock.exitOwnLock();
 				return;
 			case 'get-diagnostics':
 				post({
@@ -403,6 +419,23 @@ function main(): void {
 			updateNavGuard();
 			publishStatus();
 		},
+		getUnlockCombo: effectiveUnlockCombo,
+		onEscapeWhileLocked: () => {
+			if (!pointerLock.ownsLock()) return false;
+			if (isBareEscapeCombo(effectiveUnlockCombo()) && pointerLock.isFullscreen()) {
+				return 'defer-keyup';
+			}
+			pointerLock.exitOwnLock();
+			return 'released';
+		},
+		onEscapeKeyUp: () => {
+			if (escapeReleaseTimer !== null) clearTimeout(escapeReleaseTimer);
+			// Defer one macrotask so browser kKeyUp finishes while Escape is still locked.
+			escapeReleaseTimer = setTimeout(() => {
+				escapeReleaseTimer = null;
+				if (!tornDown) pointerLock.exitOwnLock();
+			}, 0);
+		},
 	});
 
 	// --- Teardown --------------------------------------------------------------------
@@ -413,6 +446,8 @@ function main(): void {
 		tornDown = true;
 		if (rafHandle !== null) cancelAnimationFrame(rafHandle);
 		rafHandle = null;
+		if (escapeReleaseTimer !== null) clearTimeout(escapeReleaseTimer);
+		escapeReleaseTimer = null;
 		for (const timer of navFallbackReleaseTimers.values()) clearTimeout(timer);
 		navFallbackReleaseTimers.clear();
 		for (const timer of readyTimers) clearTimeout(timer);
@@ -423,6 +458,8 @@ function main(): void {
 		window.removeEventListener('gamepadconnected', onGamepadConnected, true);
 		window.removeEventListener('gamepaddisconnected', onGamepadDisconnected, true);
 		document.removeEventListener('visibilitychange', onVisible, true);
+		document.removeEventListener('fullscreenchange', onFullscreenChange, true);
+		document.removeEventListener('webkitfullscreenchange', onFullscreenChange, true);
 		window.removeEventListener('message', onMessage);
 		restoreNavigator();
 		delete window.__padmonkInstalled;
@@ -435,6 +472,6 @@ function main(): void {
 		if (!gotConfig && !tornDown) post({ kind: 'ready', channel });
 	}
 	announce();
-	const readyTimers = [50, 150, 400, 900, 2000].map((ms) => setTimeout(announce, ms));
+	readyTimers = [50, 150, 400, 900, 2000].map((ms) => setTimeout(announce, ms));
 	publishStatus(true);
 }

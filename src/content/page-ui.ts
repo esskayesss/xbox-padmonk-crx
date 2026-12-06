@@ -3,7 +3,9 @@
 // chrome.runtime.getURL; nothing here is reachable from page script.
 
 import { allBindsConfigured } from '../core/controller-actions';
+import { resolveUnlockCombo } from '../core/fields';
 import type { Locale } from '../core/i18n';
+import { supportsKeyboardLock } from '../shared/keyboard-layout';
 import type { Config } from '../core/types';
 import {
 	mountHud,
@@ -77,6 +79,7 @@ function createScrollLock(): (on: boolean) => void {
 
 /** Mount once the body exists; updates before mount are kept and replayed. */
 export function createPageUi(actions: PageUiActions): PageUi {
+	const canLockEscape = supportsKeyboardLock();
 	const iconUrl = assetUrl('icons/padmonk.png');
 	const controllerUrl = assetUrl('assets/xbox-controller.svg');
 	const bindIconBase = assetUrl('assets/bind-icons/');
@@ -110,6 +113,7 @@ export function createPageUi(actions: PageUiActions): PageUi {
 			mouseLStickConfigured: Boolean(view.config.mouseLStickInput),
 			mouseLStickActive: view.status?.mouseLStickActive ?? false,
 			mouseLStickIconUrl: bindIconBase ? `${bindIconBase}left-stick.svg` : '',
+			unlockCombo: resolveUnlockCombo(view.config.unlockCombo, canLockEscape),
 		};
 	}
 

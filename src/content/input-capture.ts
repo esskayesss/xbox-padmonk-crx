@@ -11,7 +11,8 @@
 // site-owned pointer lock (native mouse & keyboard mode).
 
 import { comboMatches } from '../core/combos';
-import type { Config } from '../core/types';
+import { DEFAULT_UNLOCK_COMBO } from '../core/fields';
+import type { Combo, Config } from '../core/types';
 
 /**
  * Toggle/help shortcuts belong to the trusted ISOLATED bridge. This world may
@@ -21,21 +22,9 @@ import type { Config } from '../core/types';
 export function isGlobalShortcut(config: Config, e: KeyboardEvent): boolean {
 	return comboMatches(config.toggleCombo, e) || comboMatches(config.helpCombo, e);
 }
-/** Largest believable single mousemove; bigger jumps are OS cursor-warp artifacts. */
-export const MAX_MOUSE_EVENT_DELTA = 500;
-/** First events after a lock change can carry the pre-lock cursor jump. */
-export const LOCK_SETTLE_MS = 30;
-
-/**
- * Accept a pointer-locked mousemove delta unless it is a warp spike: macOS and
- * Linux occasionally report the cursor re-centering (hundreds of px) as motion,
- * especially right after lock acquisition. Spikes are dropped, never clamped,
- * because none of their motion is real.
- */
-export function acceptMouseDelta(dx: number, dy: number, msSinceLockChange: number): boolean {
-	if (!Number.isFinite(dx) || !Number.isFinite(dy)) return false;
-	if (Math.abs(dx) > MAX_MOUSE_EVENT_DELTA || Math.abs(dy) > MAX_MOUSE_EVENT_DELTA) return false;
-	return msSinceLockChange >= LOCK_SETTLE_MS || (Math.abs(dx) < 50 && Math.abs(dy) < 50);
+/** Accept a pointer-locked mousemove delta if both components are finite. */
+export function acceptMouseDelta(dx: number, dy: number): boolean {
+	return Number.isFinite(dx) && Number.isFinite(dy);
 }
 
 /** Hardware-originated events only. Synthetic page events must not mutate pad state. */
@@ -101,6 +90,12 @@ export interface CaptureController {
 	clearInputs(): void;
 	/** Notify the coordinator when pointer-lock engages/releases (nav-guard arming). */
 	onPointerLockChange(locked: boolean): void;
+	/** Shortcut combo that releases pointer lock (defaults to bare Escape). */
+	getUnlockCombo?(): Combo;
+	/** Unlock combo pressed while pointer-locked: return 'released', 'defer-keyup', or false. */
+	onEscapeWhileLocked?(): 'released' | 'defer-keyup' | false;
+	/** Called on matching unlock keyup when onEscapeWhileLocked returned 'defer-keyup'. */
+	onEscapeKeyUp?(): void;
 }
 
 function swallow(e: Event): void {
@@ -130,6 +125,8 @@ export function installInputCapture(ctrl: CaptureController): () => void {
 	const eventCoordinator = createInputEventCoordinator();
 	/** Codes whose keydown was a global shortcut: their keyup is not ours either. */
 	const shortcutCodes = new Set<string>();
+	let swallowUnlockCode: string | null = null;
+	let pendingUnlockRelease = false;
 	const passedThroughButtons = new Set<number>();
 	let pendingLockButton: number | null = null;
 	const wheelPulses: Record<WheelId, WheelPulseState> = {
@@ -193,9 +190,30 @@ export function installInputCapture(ctrl: CaptureController): () => void {
 			ctrl.apply(e.code, false);
 			return;
 		}
+		if (!down && swallowUnlockCode !== null && e.code === swallowUnlockCode) {
+			swallowUnlockCode = null;
+			const shouldRelease = pendingUnlockRelease;
+			pendingUnlockRelease = false;
+			ctrl.apply(e.code, false);
+			swallow(e);
+			if (shouldRelease) ctrl.onEscapeKeyUp?.();
+			return;
+		}
 		if (ctrl.isUiEvent(e)) {
 			if (!down) ctrl.apply(e.code, false);
 			return;
+		}
+		if (down && !e.repeat && pointerLocked) {
+			const unlockCombo = ctrl.getUnlockCombo?.() ?? DEFAULT_UNLOCK_COMBO;
+			if (comboMatches(unlockCombo, e)) {
+				const handled = ctrl.onEscapeWhileLocked?.();
+				if (handled) {
+					swallowUnlockCode = e.code;
+					pendingUnlockRelease = handled === 'defer-keyup';
+					swallow(e);
+					return;
+				}
+			}
 		}
 
 		// A release can arrive after config disabled or remapped its id. It must still
@@ -318,7 +336,6 @@ export function installInputCapture(ctrl: CaptureController): () => void {
 	window.addEventListener('mouseup', mouseupHandler, true);
 
 	// --- Mouse move (right stick; only while padmonk owns the pointer lock) ----
-	let lockChangedAt = -Infinity;
 	const mousemoveHandler = (e: Event): void => {
 		eventCoordinator.handle(e, (event) => {
 			const me = event as MouseEvent;
@@ -329,8 +346,7 @@ export function installInputCapture(ctrl: CaptureController): () => void {
 			if (!pointerLocked || ctrl.isYieldingToSite()) return;
 			const dx = me.movementX || 0;
 			const dy = me.movementY || 0;
-			const sinceLock = me.timeStamp - lockChangedAt;
-			if (!acceptMouseDelta(dx, dy, Number.isFinite(sinceLock) ? sinceLock : Infinity)) return;
+			if (!acceptMouseDelta(dx, dy)) return;
 			ctrl.addMouseDelta(dx, dy);
 		});
 	};
@@ -363,9 +379,8 @@ export function installInputCapture(ctrl: CaptureController): () => void {
 	window.addEventListener('contextmenu', contextmenuHandler, true);
 
 	// --- Pointer-lock change / error -------------------------------------------
-	const pointerlockchangeHandler = (event: Event): void => {
+	const pointerlockchangeHandler = (): void => {
 		pointerLocked = document.pointerLockElement != null;
-		lockChangedAt = Number.isFinite(event?.timeStamp) ? event.timeStamp : -Infinity;
 		if (pointerLocked) pendingLockButton = null;
 		ctrl.onPointerLockChange(pointerLocked);
 	};
@@ -383,6 +398,8 @@ export function installInputCapture(ctrl: CaptureController): () => void {
 		pendingLockButton = null;
 		passedThroughButtons.clear();
 		shortcutCodes.clear();
+		swallowUnlockCode = null;
+		pendingUnlockRelease = false;
 		clearWheelPulses();
 		ctrl.cancelPendingPointerLock();
 		ctrl.clearInputs();
@@ -401,6 +418,8 @@ export function installInputCapture(ctrl: CaptureController): () => void {
 	return function uninstall(): void {
 		clearWheelPulses();
 		passedThroughButtons.clear();
+		swallowUnlockCode = null;
+		pendingUnlockRelease = false;
 		window.removeEventListener('keydown', keydownHandler, true);
 		window.removeEventListener('keyup', keyupHandler, true);
 		window.removeEventListener('mousedown', mousedownHandler, true);

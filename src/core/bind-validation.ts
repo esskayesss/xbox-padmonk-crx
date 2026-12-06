@@ -5,8 +5,8 @@ import { CONTROLLER_ACTIONS, actionKey } from './controller-actions';
 import type { Globals, Profile } from './profiles-types';
 import type { Bindings, Combo } from './types';
 
-export type GlobalCollisionKind = 'toggle' | 'help';
-export type GlobalCollisionResult = GlobalCollisionKind | 'both' | null;
+export type GlobalCollisionKind = 'toggle' | 'help' | 'unlock';
+export type GlobalCollisionResult = 'toggle' | 'help' | 'unlock' | 'both' | null;
 
 /**
  * A typed binding issue.
@@ -63,7 +63,7 @@ function comboCollidesWithInput(
  * and whose modifier keys (if any) are also bound in `profileInputs`.
  */
 export function globalCollisions(
-	globals: Pick<Globals, 'toggleCombo' | 'helpCombo'>,
+	globals: Pick<Globals, 'toggleCombo' | 'helpCombo' | 'unlockCombo'>,
 	inputId: string,
 	profileInputs?: Iterable<string>,
 ): GlobalCollisionKind[] {
@@ -76,17 +76,19 @@ export function globalCollisions(
 	const hits: GlobalCollisionKind[] = [];
 	if (comboCollidesWithInput(globals.toggleCombo, inputId, boundSet)) hits.push('toggle');
 	if (comboCollidesWithInput(globals.helpCombo, inputId, boundSet)) hits.push('help');
+	if (globals.unlockCombo && comboCollidesWithInput(globals.unlockCombo, inputId, boundSet))
+		hits.push('unlock');
 	return hits;
 }
 
-/** The ONE rule for a global-shortcut collision: 'toggle' | 'help' | 'both' | null. */
+/** The ONE rule for a global-shortcut collision: 'toggle' | 'help' | 'unlock' | 'both' | null. */
 export function globalCollision(
-	globals: Pick<Globals, 'toggleCombo' | 'helpCombo'>,
+	globals: Pick<Globals, 'toggleCombo' | 'helpCombo' | 'unlockCombo'>,
 	inputId: string,
 	profileInputs?: Iterable<string>,
 ): GlobalCollisionResult {
 	const hits = globalCollisions(globals, inputId, profileInputs);
-	if (hits.length === 2) return 'both';
+	if (hits.length >= 2) return 'both';
 	return hits[0] ?? null;
 }
 

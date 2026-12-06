@@ -21,6 +21,8 @@ const VALID_MAIN: MainDiagnosticsSnapshot = {
 		lockRequestCount: 1,
 		lockErrorCount: 0,
 		lastLockError: null,
+		keyboardLocked: false,
+		lastKeyboardLockError: null,
 	},
 	blockingDialogVisible: false,
 	fullscreenActive: true,
@@ -58,6 +60,12 @@ describe('parseMainDiagnosticsSnapshot & parseTabDiagnosticsSnapshot', () => {
 				pointerLock: { ...VALID_MAIN.pointerLock, lockRequestCount: 1.5 },
 			}),
 		).toBeNull();
+		expect(
+			parseMainDiagnosticsSnapshot({
+				...VALID_MAIN,
+				pointerLock: { ...VALID_MAIN.pointerLock, keyboardLocked: 'yes' },
+			}),
+		).toBeNull();
 
 		const tab: TabDiagnosticsSnapshot = {
 			matchedTab: true,
@@ -72,6 +80,7 @@ describe('parseMainDiagnosticsSnapshot & parseTabDiagnosticsSnapshot', () => {
 			locale: 'en',
 			toggleCombo: 'F8',
 			helpCombo: 'Shift+F9',
+			unlockCombo: 'Esc',
 			main: VALID_MAIN,
 		};
 		const parsed = parseTabDiagnosticsSnapshot(tab);
@@ -94,6 +103,7 @@ describe('formatDiagnosticsReport', () => {
 			locale: 'en',
 			toggleCombo: 'F8',
 			helpCombo: 'Shift+F9',
+			unlockCombo: 'Shift+F8',
 			profileCount: 2,
 			note: 'Active tab is not a matched Xbox/tester surface or content bridge did not reply.',
 		};

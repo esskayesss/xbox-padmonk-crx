@@ -30,6 +30,7 @@ describe('MAIN ↔ ISOLATED channel', () => {
 		for (const message of [
 			{ kind: 'config', config: { enabled: true }, enableAnyway: true },
 			{ kind: 'overlay', open: true },
+			{ kind: 'release-pointer-lock' },
 			{ kind: 'get-diagnostics', requestId: 'diag-1' },
 			{ kind: 'teardown' },
 		] as const) {
@@ -176,6 +177,68 @@ describe('trusted ISOLATED shortcuts', () => {
 		expect(h.onHelp).toHaveBeenCalledOnce();
 		expect(help.preventDefault).not.toHaveBeenCalled();
 		expect(h.fire('keyup', { code: 'F9' }).preventDefault).not.toHaveBeenCalled();
+	});
+
+	it('handles non-Escape unlock combos (Shift+F8, standalone ControlRight) and leaves bare Escape alone', () => {
+		const listeners = new Map<string, (event: Event) => void>();
+		let unlockCombo = { code: 'F8', ctrl: false, alt: false, shift: true, meta: false };
+		let locked = true;
+		const onUnlock = vi.fn(() => locked);
+		const onEscape = vi.fn(() => false);
+		installShortcuts(
+			{
+				combos: () => ({ ...DEFAULT_CONFIG, unlockCombo }),
+				onToggle: vi.fn(),
+				onHelp: () => true,
+				onUnlock,
+				onEscape,
+			},
+			{
+				addEventListener: (type, listener) => listeners.set(type, listener),
+				removeEventListener: (type) => listeners.delete(type),
+			},
+		);
+		const fire = (type: string, props: Record<string, unknown>) => {
+			const event = {
+				isTrusted: true,
+				repeat: false,
+				ctrlKey: false,
+				altKey: false,
+				shiftKey: false,
+				metaKey: false,
+				preventDefault: vi.fn(),
+				stopImmediatePropagation: vi.fn(),
+				...props,
+			};
+			listeners.get(type)?.(event as unknown as Event);
+			return event;
+		};
+
+		const down = fire('keydown', { code: 'F8', shiftKey: true });
+		expect(onUnlock).toHaveBeenCalledTimes(1);
+		expect(down.preventDefault).toHaveBeenCalled();
+		expect(down.stopImmediatePropagation).toHaveBeenCalled();
+		expect(fire('keyup', { code: 'F8' }).preventDefault).toHaveBeenCalled();
+
+		// Standalone modifier unlock (ControlRight): fires on keydown and swallows keyup.
+		unlockCombo = { code: 'ControlRight', ctrl: false, alt: false, shift: false, meta: false };
+		const rctrlDown = fire('keydown', { code: 'ControlRight', ctrlKey: true });
+		expect(onUnlock).toHaveBeenCalledTimes(2);
+		expect(rctrlDown.preventDefault).toHaveBeenCalled();
+		expect(fire('keyup', { code: 'ControlRight' }).preventDefault).toHaveBeenCalled();
+
+		// Unlocked (onUnlock returns false): key passes through untouched.
+		locked = false;
+		const unlocked = fire('keydown', { code: 'ControlRight', ctrlKey: true });
+		expect(onUnlock).toHaveBeenCalledTimes(3);
+		expect(unlocked.preventDefault).not.toHaveBeenCalled();
+
+		// Bare Escape never routes through onUnlock.
+		locked = true;
+		unlockCombo = { code: 'Escape', ctrl: false, alt: false, shift: false, meta: false };
+		fire('keydown', { code: 'Escape' });
+		expect(onUnlock).toHaveBeenCalledTimes(3);
+		expect(onEscape).toHaveBeenCalledOnce();
 	});
 });
 

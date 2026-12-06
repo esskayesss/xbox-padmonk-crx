@@ -14,6 +14,7 @@
 
 import { comboLabel } from '../core/combos';
 import { normalizeConfig } from '../core/config';
+import { resolveUnlockCombo } from '../core/fields';
 import { resolvePlayPreviewLocale } from '../core/game-locale';
 import {
 	detectGameSurface,
@@ -36,7 +37,7 @@ import {
 	type MainDiagnosticsSnapshot,
 	type TabDiagnosticsSnapshot,
 } from '../shared/diagnostics';
-import { subscribeKeyboardLayout } from '../shared/keyboard-layout';
+import { subscribeKeyboardLayout, supportsKeyboardLock } from '../shared/keyboard-layout';
 import { mutateProfiles, readProfilesAuthority } from '../shared/profiles-mutation-client';
 import { isAuthorityAdvance, onProfilesChanged } from '../shared/profiles-storage';
 import { TAB_STATE, type TabState } from '../shared/tab-state';
@@ -60,6 +61,9 @@ const isTopFrame = ((): boolean => {
 		return false;
 	}
 })();
+
+const canLockEscape = supportsKeyboardLock();
+const effectiveUnlockCombo = (cfg: Config) => resolveUnlockCombo(cfg.unlockCombo, canLockEscape);
 
 // --- Document state ------------------------------------------------------------
 let pstate: ProfilesState | null = null;
@@ -160,9 +164,10 @@ function render(): void {
 /** Push resolved runtime config to MAIN and refresh the UI. */
 function publish(enableAnyway = false): void {
 	if (!pstate || tornDown) return;
+	const cfg = currentConfig();
 	postToMain({
 		kind: 'config',
-		config: { ...currentConfig(), profileId: activeProfileId },
+		config: { ...cfg, unlockCombo: effectiveUnlockCombo(cfg), profileId: activeProfileId },
 		enableAnyway,
 	});
 	render();
@@ -281,9 +286,25 @@ async function saveAsDefault(): Promise<void> {
 
 function openOptions(): void {
 	try {
-		void chrome.runtime.sendMessage({ __padmonk: 'open-options' }).catch((error: unknown) => {
-			if (isInvalidated(error)) teardown();
-		});
+		void chrome.runtime
+			.sendMessage({ __padmonk: 'open-options' })
+			.then((response: unknown) => {
+				if (
+					response &&
+					typeof response === 'object' &&
+					(response as { ok?: unknown }).ok === false
+				) {
+					console.error(
+						'padmonk: open-options failed:',
+						(response as { error?: unknown }).error ?? 'unknown error',
+					);
+					return;
+				}
+				setOverlay(false);
+			})
+			.catch((error: unknown) => {
+				if (isInvalidated(error)) teardown();
+			});
 	} catch (error) {
 		if (isInvalidated(error)) teardown();
 	}
@@ -400,6 +421,7 @@ function tabDiagnostics(main: MainDiagnosticsSnapshot | null): TabDiagnosticsSna
 		locale: config.locale,
 		toggleCombo: comboLabel(config.toggleCombo, 'en'),
 		helpCombo: comboLabel(config.helpCombo, 'en'),
+		unlockCombo: comboLabel(resolveUnlockCombo(config.unlockCombo, supportsKeyboardLock()), 'en'),
 		main,
 	};
 }
@@ -430,14 +452,54 @@ try {
 }
 
 // --- Wiring --------------------------------------------------------------------------
+let syncingAuthority = false;
+async function syncAuthority(): Promise<void> {
+	if (tornDown || syncingAuthority || !pstate) return;
+	syncingAuthority = true;
+	try {
+		const next = await readProfilesAuthority();
+		const prevRevision = pstate?.revision ?? -1;
+		if (adopt(next) && next.revision > prevRevision) resolve(false);
+	} catch (error) {
+		if (isInvalidated(error)) teardown();
+	} finally {
+		syncingAuthority = false;
+	}
+}
+const onVisibilitySync = (): void => {
+	if (document.visibilityState === 'visible') void syncAuthority();
+};
+const onFocusSync = (): void => {
+	void syncAuthority();
+};
+document.addEventListener('visibilitychange', onVisibilitySync);
+window.addEventListener('focus', onFocusSync);
+cleanups.push(() => {
+	document.removeEventListener('visibilitychange', onVisibilitySync);
+	window.removeEventListener('focus', onFocusSync);
+});
+
 cleanups.push(
 	installShortcuts({
-		combos: () => (pstate ? currentConfig() : null),
+		combos: () => {
+			if (!pstate) return null;
+			const cfg = currentConfig();
+			return {
+				toggleCombo: cfg.toggleCombo,
+				helpCombo: cfg.helpCombo,
+				unlockCombo: effectiveUnlockCombo(cfg),
+			};
+		},
 		onToggle: () => void toggle(),
 		onHelp: () => {
 			// Child frames have no overlay: let the key through instead of eating it.
 			if (!isTopFrame) return false;
 			setOverlay(!overlayOpen);
+			return true;
+		},
+		onUnlock: () => {
+			if (!mainStatus?.pointerLocked || mainStatus.yieldingToSite) return false;
+			postToMain({ kind: 'release-pointer-lock' });
 			return true;
 		},
 		onEscape: () =>

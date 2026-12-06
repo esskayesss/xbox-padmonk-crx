@@ -148,10 +148,18 @@ try {
 			body: fixture(new URL(route.request().url()).pathname === '/padmonk-frame'),
 		});
 	});
-	// Stable Xbox routes power normal visit re-registration (passive metadata capture).
+	// Stable Xbox routes power normal visit re-registration (passive metadata capture),
+	// and play.xbox.com carries its strict script-src CSP to catch non-IIFE MAIN scripts.
 	await context.route(/^https:\/\/(?:www\.xbox\.com|play\.xbox\.com)\//, async (route) => {
 		const url = new URL(route.request().url());
-		await route.fulfill({ contentType: 'text/html', body: xboxProductFixture(url.href) });
+		const headers =
+			url.hostname === 'play.xbox.com'
+				? {
+						'content-security-policy':
+							"default-src 'self'; script-src 'self' 'nonce-smoke-test'; img-src 'self' https://store-images.s-microsoft.com data:;",
+					}
+				: undefined;
+		await route.fulfill({ contentType: 'text/html', headers, body: xboxProductFixture(url.href) });
 	});
 	// Both existing and captured Store covers must load successfully in headed Chromium.
 	await context.route('https://store-images.s-microsoft.com/**', async (route) => {
@@ -246,7 +254,6 @@ try {
 	);
 
 	const frame = tester.frameLocator('#same-origin-frame');
-	await frame.locator('[data-padmonk="hud"]').waitFor({ state: 'attached', timeout });
 	await waitFor(
 		() =>
 			tester.evaluate(() =>
@@ -255,6 +262,10 @@ try {
 				),
 			),
 		'same-origin matched iframe did not receive MAIN-world runtime',
+	);
+	assert(
+		(await frame.locator('[data-padmonk="hud"]').count()) === 0,
+		'same-origin child frame unexpectedly mounted a duplicate HUD',
 	);
 	// Per-tab profile context lives in the top-frame bridge's memory (no
 	// chrome.storage.session); the worker can query it like the Popup does.
@@ -341,9 +352,30 @@ try {
 		return target ? getComputedStyle(target).fontFamily : '';
 	});
 	assert(
-		fontStack.includes('Bahnschrift') && fontStack.includes('Segoe UI'),
+		fontStack.includes('Bahnschrift') && fontStack.includes('DIN Alternate'),
 		`built shadow font fallback stack missing: ${fontStack}`,
 	);
+
+	// Strict CSP on play.xbox.com: verify MAIN IIFE, ISOLATED HUD, and virtual pad connection.
+	const playXbox = await context.newPage();
+	await playXbox.goto('https://play.xbox.com/');
+	await playXbox.locator('[data-padmonk="hud"]').waitFor({ state: 'attached', timeout });
+	await waitFor(
+		() => playXbox.evaluate(() => window.__padmonkInstalled === true),
+		'MAIN-world runtime did not install under play.xbox.com strict CSP',
+	);
+	await playXbox.keyboard.down('Space');
+	await waitFor(
+		() =>
+			playXbox.evaluate(() =>
+				Array.from(navigator.getGamepads()).some((gamepad) =>
+					gamepad?.id.startsWith('padmonk Virtual Xbox 360 Controller'),
+				),
+			),
+		'virtual gamepad did not connect on play.xbox.com under strict CSP',
+	);
+	await playXbox.keyboard.up('Space');
+	await playXbox.close();
 
 	await tester.keyboard.down('Space');
 	await waitFor(

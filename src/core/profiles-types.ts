@@ -53,7 +53,12 @@ export interface Globals {
 	locale: Locale;
 	toggleCombo: Combo;
 	helpCombo: Combo;
+	/** Omitted when using browser-aware default (Esc with Keyboard Lock, Shift+F8 otherwise). */
+	unlockCombo?: Combo;
 }
+
+/** Patch payload for update-globals; `null` clears unlockCombo back to auto default. */
+export type GlobalsPatch = Omit<Partial<Globals>, 'unlockCombo'> & { unlockCombo?: Combo | null };
 
 /** Fields a narrow profile update may change. Identity and timestamps stay owned by core. */
 export type ProfilePatch = Partial<Pick<Profile, 'name' | keyof ProfileFields>>;
@@ -121,7 +126,7 @@ export type ProfilesMutationCommand =
 	| { type: 'rename-profile'; id: string; name: string }
 	| { type: 'duplicate-profile'; id: string }
 	| { type: 'delete-profile'; id: string }
-	| { type: 'update-globals'; patch: Partial<Globals> }
+	| { type: 'update-globals'; patch: GlobalsPatch }
 	| { type: 'set-global-default'; profileId: string }
 	| { type: 'set-game-default'; productId: string; profileId: string }
 	| { type: 'clear-game-default'; productId: string }

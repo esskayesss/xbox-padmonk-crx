@@ -172,4 +172,20 @@ describe('settings draft patches', () => {
 		expect(settled.draft).toEqual(authority);
 		expect(settled.base).toEqual(authority);
 	});
+
+	it('tracks and rebases custom unlockCombo additions and resets (null)', () => {
+		const custom = { code: 'F8', ctrl: false, alt: false, shift: true, meta: false };
+		const base = normalizeProfilesState(undefined).globals;
+		const added: Globals = { ...base, unlockCombo: custom };
+		expect(globalsPatch(base, added)).toEqual({ unlockCombo: custom });
+
+		const cleared: Globals = { ...added };
+		delete cleared.unlockCombo;
+		expect(globalsPatch(added, cleared)).toEqual({ unlockCombo: null });
+
+		const rebased = rebaseGlobalsDraft(added, cleared, { ...added, enabled: false });
+		expect(rebased.dirty).toBe(true);
+		expect('unlockCombo' in rebased.draft).toBe(false);
+		expect(globalsPatch(rebased.base, rebased.draft)).toEqual({ unlockCombo: null });
+	});
 });

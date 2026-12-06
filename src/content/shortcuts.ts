@@ -7,14 +7,17 @@
 // and auto-repeat) so neither the page nor the MAIN driver sees them.
 
 import { comboMatches } from '../core/combos';
+import { isBareEscapeCombo } from '../core/fields';
 import type { Combo } from '../core/types';
 
 export interface ShortcutHandlers {
 	/** Current combos, or null before the first resolved config (shortcuts inert). */
-	combos(): { toggleCombo: Combo; helpCombo: Combo } | null;
+	combos(): { toggleCombo: Combo; helpCombo: Combo; unlockCombo?: Combo } | null;
 	onToggle(): void;
 	/** Help combo; return false when this frame has no overlay (event passes through). */
 	onHelp(): boolean;
+	/** Non-Escape unlock combo while pointer-locked; return true when consumed. */
+	onUnlock?(): boolean;
 	/** Escape: close the overlay if open; return true when consumed. */
 	onEscape(): boolean;
 }
@@ -57,6 +60,12 @@ export function installShortcuts(
 		} else if (combos && comboMatches(combos.toggleCombo, event)) {
 			handlers.onToggle();
 			handled = true;
+		} else if (
+			combos?.unlockCombo &&
+			!isBareEscapeCombo(combos.unlockCombo) &&
+			comboMatches(combos.unlockCombo, event)
+		) {
+			handled = handlers.onUnlock?.() ?? false;
 		} else if (event.code === 'Escape') {
 			handled = handlers.onEscape();
 		}

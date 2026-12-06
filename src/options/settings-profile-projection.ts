@@ -18,6 +18,7 @@ export function configFromDraft(globals: Globals, profile: Profile): Config {
 		mouseLStickMode: profile.mouseLStickMode,
 		toggleCombo: globals.toggleCombo,
 		helpCombo: globals.helpCombo,
+		...(globals.unlockCombo ? { unlockCombo: globals.unlockCombo } : {}),
 		bindings: profile.bindings,
 	});
 }
@@ -47,6 +48,7 @@ export function importedDraftValues(cfg: Config): {
 		locale: cfg.locale,
 		toggleCombo: cfg.toggleCombo,
 		helpCombo: cfg.helpCombo,
+		...(cfg.unlockCombo ? { unlockCombo: cfg.unlockCombo } : {}),
 	};
 	const bindings = { ...cfg.bindings };
 	const profileInputs = profileInputSet(bindings, cfg.mouseLStickInput);

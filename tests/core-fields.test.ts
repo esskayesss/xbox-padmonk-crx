@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { AIM_LIMITS, aimDisplayFill, aimDisplayValue } from '../src/core/aim-settings';
 import { DEFAULT_CONFIG, normalizeConfig } from '../src/core/config';
-import { normalizeCombo, normalizeMouseLStick } from '../src/core/fields';
+import {
+	isBareEscapeCombo,
+	normalizeCombo,
+	normalizeMouseLStick,
+	resolveUnlockCombo,
+} from '../src/core/fields';
 import { createGamepadState } from '../src/core/gamepad-state';
 import { createGetGamepadsOverride } from '../src/core/gamepad-api';
 import { step } from '../src/core/mapper';
@@ -70,6 +75,29 @@ describe('atomic field normalizers', () => {
 		const aim = { sensitivity: 0.018, smoothing: 0.5, aimMin: 0.1, aimCurve: 1 };
 		expect(aimDisplayValue(aim, 'sensitivity')).toBeCloseTo(100);
 		expect(aimDisplayFill(aim, 'smoothing')).toBeGreaterThan(0);
+	});
+
+	it('resolveUnlockCombo picks Esc with Keyboard Lock, Shift+F8 without, or explicit override', () => {
+		expect(resolveUnlockCombo(undefined, true)).toEqual({
+			code: 'Escape',
+			ctrl: false,
+			alt: false,
+			shift: false,
+			meta: false,
+		});
+		expect(resolveUnlockCombo(undefined, false)).toEqual({
+			code: 'F8',
+			ctrl: false,
+			alt: false,
+			shift: true,
+			meta: false,
+		});
+		const custom = { code: 'KeyU', ctrl: false, alt: true, shift: false, meta: false };
+		expect(resolveUnlockCombo(custom, true)).toEqual(custom);
+		expect(resolveUnlockCombo(custom, false)).toEqual(custom);
+		expect(isBareEscapeCombo(resolveUnlockCombo(undefined, true))).toBe(true);
+		expect(isBareEscapeCombo({ ...resolveUnlockCombo(undefined, true), shift: true })).toBe(false);
+		expect(isBareEscapeCombo(resolveUnlockCombo(undefined, false))).toBe(false);
 	});
 });
 

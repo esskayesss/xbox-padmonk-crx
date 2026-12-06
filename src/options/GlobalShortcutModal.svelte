@@ -5,25 +5,30 @@
 	// this is a presentational leaf.
 	import { m } from '../core/i18n';
 	import type { Locale } from '../core/i18n';
+	import type { GlobalCollisionKind } from '../core/profiles';
 	import ModalBackdrop from './ModalBackdrop.svelte';
 
 	interface Props {
 		open: boolean;
 		locale: Locale;
 		inputLabel: string;
-		comboKind: 'toggle' | 'help' | 'both';
+		comboKinds: readonly GlobalCollisionKind[];
 		onClose: () => void;
 	}
 
-	let { open, locale, inputLabel, comboKind, onClose }: Props = $props();
+	let { open, locale, inputLabel, comboKinds, onClose }: Props = $props();
 
 	const title = $derived(m.opt_global_block_title({}, { locale }));
 	const shortcutLabel = $derived(
-		comboKind === 'both'
-			? `${m.opt_shortcut_toggle({}, { locale })} / ${m.opt_shortcut_help({}, { locale })}`
-			: comboKind === 'toggle'
-				? m.opt_shortcut_toggle({}, { locale })
-				: m.opt_shortcut_help({}, { locale }),
+		comboKinds
+			.map((kind) =>
+				kind === 'toggle'
+					? m.opt_shortcut_toggle({}, { locale })
+					: kind === 'help'
+						? m.opt_shortcut_help({}, { locale })
+						: m.opt_shortcut_unlock({}, { locale }),
+			)
+			.join(' / '),
 	);
 	const body = $derived(
 		m.opt_global_block_body(

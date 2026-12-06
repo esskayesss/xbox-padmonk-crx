@@ -36,7 +36,11 @@
 	} from './settings-profile-projection';
 	import type { OptionsStore } from './options-store.svelte';
 	import { attachCaptureListeners, type CaptureListeners } from './settings-capture';
-	import { editGlobalCollision, firstGlobalCollision, type ComboKind } from './settings-validation';
+	import {
+		editGlobalCollision,
+		firstGlobalCollision,
+		type ComboKinds,
+	} from './settings-validation';
 	import AimSettingsPanel from './AimSettingsPanel.svelte';
 	import BindingsEditor from './BindingsEditor.svelte';
 	import ConfirmDialog from './ConfirmDialog.svelte';
@@ -52,7 +56,7 @@
 	type Capturing =
 		| { kind: 'binding'; action: Action; id: string }
 		| { kind: 'activation' }
-		| { kind: 'toggle' | 'help' }
+		| { kind: 'toggle' | 'help' | 'unlock' }
 		| null;
 	type Submitted = { globals?: Globals; profile?: Profile };
 
@@ -67,7 +71,7 @@
 	let globalError = $state<string | null>(null);
 	let layoutMap = $state.raw<ReadonlyMap<string, string> | undefined>(undefined);
 	let capturing = $state.raw<Capturing>(null);
-	let blocked = $state.raw<{ inputLabel: string; comboKind: ComboKind } | null>(null);
+	let blocked = $state.raw<{ inputLabel: string; comboKinds: ComboKinds } | null>(null);
 	let conflict = $state.raw<{
 		inputLabel: string;
 		currentActionKey: string;
@@ -138,7 +142,11 @@
 	function editGlobals(patch: Partial<Globals>): void {
 		if (editLocked) return;
 		globalError = null;
-		draftGlobals = { ...draftGlobals, ...patch };
+		const next: Globals = { ...draftGlobals, ...patch };
+		if ('unlockCombo' in patch && patch.unlockCombo === undefined) {
+			delete next.unlockCombo;
+		}
+		draftGlobals = next;
 		epoch++;
 	}
 
@@ -172,9 +180,9 @@
 	}
 
 	function blockIfGlobal(inputId: string): boolean {
-		const comboKind = editGlobalCollision([committedGlobals, draftGlobals], draftProfile, inputId);
-		if (comboKind) blocked = { inputLabel: label(inputId), comboKind };
-		return comboKind !== null;
+		const comboKinds = editGlobalCollision([committedGlobals, draftGlobals], draftProfile, inputId);
+		if (comboKinds) blocked = { inputLabel: label(inputId), comboKinds };
+		return comboKinds !== null;
 	}
 
 	function askConflict(
@@ -215,8 +223,18 @@
 	}
 
 	function commitCombo(combo: Combo): void {
-		if (editLocked || (capturing?.kind !== 'toggle' && capturing?.kind !== 'help')) return;
-		const key = capturing.kind === 'toggle' ? 'toggleCombo' : 'helpCombo';
+		if (
+			editLocked ||
+			(capturing?.kind !== 'toggle' && capturing?.kind !== 'help' && capturing?.kind !== 'unlock')
+		) {
+			return;
+		}
+		const key =
+			capturing.kind === 'toggle'
+				? 'toggleCombo'
+				: capturing.kind === 'help'
+					? 'helpCombo'
+					: 'unlockCombo';
 		capturing = null;
 		editGlobals({ [key]: combo });
 	}
@@ -235,10 +253,13 @@
 
 	// ---- authority actions -----------------------------------------------------
 
-	function shortcutLabel(kind: ComboKind): string {
+	function shortcutLabel(kinds: ComboKinds): string {
 		const toggle = m.opt_shortcut_toggle({}, { locale });
 		const help = m.opt_shortcut_help({}, { locale });
-		return kind === 'both' ? `${toggle} / ${help}` : kind === 'help' ? help : toggle;
+		const unlock = m.opt_shortcut_unlock({}, { locale });
+		return kinds
+			.map((kind) => (kind === 'toggle' ? toggle : kind === 'help' ? help : unlock))
+			.join(' / ');
 	}
 
 	/** Send one save; drafts settle against the submitted snapshot so later edits survive. */
@@ -258,7 +279,7 @@
 			const hit = firstGlobalCollision(submitted, profile);
 			if (!hit) continue;
 			const body = m.opt_global_block_body(
-				{ input: label(hit.inputId), shortcut: shortcutLabel(hit.comboKind) },
+				{ input: label(hit.inputId), shortcut: shortcutLabel(hit.comboKinds) },
 				{ locale },
 			);
 			globalError = `${profile.name}: ${body}`;
@@ -275,7 +296,7 @@
 		const submitted = draftProfile;
 		const hit = firstGlobalCollision(committedGlobals, submitted);
 		if (hit) {
-			blocked = { inputLabel: label(hit.inputId), comboKind: hit.comboKind };
+			blocked = { inputLabel: label(hit.inputId), comboKinds: hit.comboKinds };
 			return;
 		}
 		if (!hasProfileDraftChanges(committedProfile, submitted)) return;
@@ -402,7 +423,7 @@
 		const unCapture = (captureListeners = attachCaptureListeners(window, {
 			enabled: () => active && !editLocked,
 			mode: () =>
-				capturing?.kind === 'toggle' || capturing?.kind === 'help'
+				capturing?.kind === 'toggle' || capturing?.kind === 'help' || capturing?.kind === 'unlock'
 					? 'combo'
 					: (capturing?.kind ?? null),
 			commitInput: (inputId) =>
@@ -441,7 +462,7 @@
 	open={blocked !== null}
 	{locale}
 	inputLabel={blocked?.inputLabel ?? ''}
-	comboKind={blocked?.comboKind ?? 'toggle'}
+	comboKinds={blocked?.comboKinds ?? ['toggle']}
 	onClose={() => !editLocked && (blocked = null)}
 />
 <ConfirmDialog
@@ -492,11 +513,16 @@
 	error={globalError}
 	disabled={editLocked}
 	saveDisabled={actionLocked}
-	capturing={capturing?.kind === 'toggle' || capturing?.kind === 'help' ? capturing.kind : null}
+	capturing={capturing?.kind === 'toggle' ||
+	capturing?.kind === 'help' ||
+	capturing?.kind === 'unlock'
+		? capturing.kind
+		: null}
 	onEnabledChange={(enabled) => editGlobals({ enabled })}
 	onShowHudChange={(value) => editGlobals({ showHud: value ? undefined : false })}
 	onLocaleChange={(value: Locale) => editGlobals({ locale: value })}
 	onToggleCapture={(kind) => toggleCapture({ kind })}
+	onResetUnlock={() => editGlobals({ unlockCombo: undefined })}
 	onSave={saveGlobal}
 />
 

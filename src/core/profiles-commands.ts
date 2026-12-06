@@ -3,10 +3,15 @@
 // command is a no-op, so the worker never bumps `revision` for nothing.
 
 import { isSafeRecordKey } from './import-validation';
-import { createProfile, normalizeProfilesState, sameCanonicalJson } from './profiles-normalize';
+import {
+	createProfile,
+	normalizeGlobals,
+	normalizeProfilesState,
+	sameCanonicalJson,
+} from './profiles-normalize';
 import type {
 	BindingDelta,
-	Globals,
+	GlobalsPatch,
 	Profile,
 	ProfilePatch,
 	ProfilesMutationCommand,
@@ -106,8 +111,8 @@ export function deleteProfile(state: ProfilesState, id: string): ProfilesState {
 	});
 }
 
-export function updateGlobals(state: ProfilesState, patch: Partial<Globals>): ProfilesState {
-	return commit(state, { ...state, globals: { ...state.globals, ...patch } });
+export function updateGlobals(state: ProfilesState, patch: GlobalsPatch): ProfilesState {
+	return commit(state, { ...state, globals: normalizeGlobals({ ...state.globals, ...patch }) });
 }
 
 export function setGlobalDefault(state: ProfilesState, profileId: string): ProfilesState {

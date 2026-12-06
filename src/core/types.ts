@@ -64,6 +64,8 @@ export interface Config {
 	mouseLStickMode: 'hold' | 'toggle';
 	toggleCombo: Combo;
 	helpCombo: Combo;
+	/** Optional custom cursor-release shortcut; omits auto browser-aware default (Esc / Shift+F8). */
+	unlockCombo?: Combo;
 	bindings: Bindings;
 }
 

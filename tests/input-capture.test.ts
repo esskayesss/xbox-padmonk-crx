@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_CONFIG } from '../src/core/config';
-import type { Config } from '../src/core/types';
+import type { Combo, Config } from '../src/core/types';
 import {
 	createEventDeduper,
 	acceptMouseDelta,
@@ -149,6 +149,10 @@ describe('installInputCapture surface yield & pointer-lock behavior', () => {
 	let blockingDialog: boolean;
 	let editableTarget: boolean;
 	let interactiveTarget: boolean;
+	let escapeWhileLockedResult: 'released' | 'defer-keyup' | false;
+	let unlockCombo: Combo | undefined;
+	let onEscapeWhileLockedSpy: ReturnType<typeof vi.fn>;
+	let onEscapeKeyUpSpy: ReturnType<typeof vi.fn>;
 	let applied: Array<[string, boolean]>;
 	let schedulePointerLock: ReturnType<typeof vi.fn>;
 	let cancelPendingPointerLock: ReturnType<typeof vi.fn>;
@@ -176,6 +180,10 @@ describe('installInputCapture surface yield & pointer-lock behavior', () => {
 		blockingDialog = false;
 		editableTarget = false;
 		interactiveTarget = false;
+		escapeWhileLockedResult = false;
+		unlockCombo = undefined;
+		onEscapeWhileLockedSpy = vi.fn(() => escapeWhileLockedResult);
+		onEscapeKeyUpSpy = vi.fn();
 		applied = [];
 		schedulePointerLock = vi.fn();
 		cancelPendingPointerLock = vi.fn();
@@ -199,6 +207,13 @@ describe('installInputCapture surface yield & pointer-lock behavior', () => {
 			addMouseDelta: (dx, dy) => mouseDeltas.push([dx, dy]),
 			clearInputs: clearInputsSpy as unknown as () => void,
 			onPointerLockChange: vi.fn(),
+			getUnlockCombo: () =>
+				unlockCombo ?? { code: 'Escape', ctrl: false, alt: false, shift: false, meta: false },
+			onEscapeWhileLocked: onEscapeWhileLockedSpy as unknown as () =>
+				| 'released'
+				| 'defer-keyup'
+				| false,
+			onEscapeKeyUp: onEscapeKeyUpSpy as unknown as () => void,
 		};
 		uninstall = installInputCapture(ctrl);
 	});
@@ -439,28 +454,88 @@ describe('installInputCapture surface yield & pointer-lock behavior', () => {
 		expect(applied).toEqual([['KeyW', false]]);
 	});
 
-	it('drops cursor-warp spikes while padmonk owns the lock', () => {
+	it('forwards fast flick deltas immediately after lock and drops only non-finite deltas', () => {
 		dom.doc.pointerLockElement = {} as Element;
 		dom.dispatchDocument('pointerlockchange', { timeStamp: 1000 });
 		dom.dispatchWindow('mousemove', { movementX: 900, movementY: 0, timeStamp: 1005 });
-		dom.dispatchWindow('mousemove', { movementX: 120, movementY: 0, timeStamp: 1010 });
+		dom.dispatchWindow('mousemove', {
+			movementX: Number.POSITIVE_INFINITY,
+			movementY: 10,
+			timeStamp: 1008,
+		});
+		dom.dispatchWindow('mousemove', { movementX: 120, movementY: -700, timeStamp: 1010 });
 		dom.dispatchWindow('mousemove', { movementX: 12, movementY: -3, timeStamp: 1012 });
-		dom.dispatchWindow('mousemove', { movementX: 120, movementY: 40, timeStamp: 1100 });
-		dom.dispatchWindow('mousemove', { movementX: 0, movementY: 700, timeStamp: 1200 });
 		expect(mouseDeltas).toEqual([
+			[900, 0],
+			[120, -700],
 			[12, -3],
-			[120, 40],
 		]);
+	});
+
+	it('handles Escape while locked for immediate release, keyup-deferred fullscreen release, and site pass-through', () => {
+		// Unlocked: does not call onEscapeWhileLocked and passes through.
+		escapeWhileLockedResult = 'released';
+		const unlocked = dom.dispatchWindow('keydown', { code: 'Escape', repeat: false });
+		expect(onEscapeWhileLockedSpy).not.toHaveBeenCalled();
+		expect(unlocked.defaultPrevented).toBe(false);
+
+		// Locked & non-fullscreen immediate release: swallows down + up without calling onEscapeKeyUp.
+		dom.doc.pointerLockElement = {} as Element;
+		dom.dispatchDocument('pointerlockchange');
+		const releasedDown = dom.dispatchWindow('keydown', { code: 'Escape', repeat: false });
+		expect(onEscapeWhileLockedSpy).toHaveBeenCalledTimes(1);
+		expect(releasedDown.defaultPrevented).toBe(true);
+		expect(releasedDown.immediateStopped).toBe(true);
+		const releasedUp = dom.dispatchWindow('keyup', { code: 'Escape' });
+		expect(releasedUp.defaultPrevented).toBe(true);
+		expect(onEscapeKeyUpSpy).not.toHaveBeenCalled();
+
+		// Locked & fullscreen deferred release: waits until Escape keyup before calling onEscapeKeyUp.
+		escapeWhileLockedResult = 'defer-keyup';
+		const deferredDown = dom.dispatchWindow('keydown', { code: 'Escape', repeat: false });
+		expect(deferredDown.defaultPrevented).toBe(true);
+		expect(onEscapeKeyUpSpy).not.toHaveBeenCalled();
+		const deferredUp = dom.dispatchWindow('keyup', { code: 'Escape' });
+		expect(deferredUp.defaultPrevented).toBe(true);
+		expect(onEscapeKeyUpSpy).toHaveBeenCalledTimes(1);
+
+		// Locked & site-owned (hook returns false): passes Escape through untouched.
+		escapeWhileLockedResult = false;
+		const siteDown = dom.dispatchWindow('keydown', { code: 'Escape', repeat: false });
+		expect(onEscapeWhileLockedSpy).toHaveBeenCalledTimes(3);
+		expect(siteDown.defaultPrevented).toBe(false);
+		const siteUp = dom.dispatchWindow('keyup', { code: 'Escape' });
+		expect(siteUp.defaultPrevented).toBe(false);
+		expect(onEscapeKeyUpSpy).toHaveBeenCalledTimes(1);
+	});
+
+	it('triggers unlock hook on custom unlockCombo (Shift+F8) and leaves Escape untouched', () => {
+		unlockCombo = { code: 'F8', ctrl: false, alt: false, shift: true, meta: false };
+		escapeWhileLockedResult = 'released';
+		dom.doc.pointerLockElement = {} as Element;
+		dom.dispatchDocument('pointerlockchange');
+
+		const esc = dom.dispatchWindow('keydown', { code: 'Escape', repeat: false });
+		expect(esc.defaultPrevented).toBe(false);
+		expect(onEscapeWhileLockedSpy).not.toHaveBeenCalled();
+
+		const down = dom.dispatchWindow('keydown', { code: 'F8', shiftKey: true, repeat: false });
+		expect(onEscapeWhileLockedSpy).toHaveBeenCalledTimes(1);
+		expect(down.defaultPrevented).toBe(true);
+		expect(down.immediateStopped).toBe(true);
+
+		const up = dom.dispatchWindow('keyup', { code: 'F8', shiftKey: false });
+		expect(up.defaultPrevented).toBe(true);
+		expect(applied).toEqual([['F8', false]]);
 	});
 });
 
 describe('acceptMouseDelta', () => {
-	it('rejects non-finite and oversized deltas, and large jumps right after a lock change', () => {
-		expect(acceptMouseDelta(Number.NaN, 0, 1000)).toBe(false);
-		expect(acceptMouseDelta(501, 0, 1000)).toBe(false);
-		expect(acceptMouseDelta(0, -501, 1000)).toBe(false);
-		expect(acceptMouseDelta(300, 0, 10)).toBe(false);
-		expect(acceptMouseDelta(10, 10, 10)).toBe(true);
-		expect(acceptMouseDelta(300, 0, 100)).toBe(true);
+	it('accepts large finite deltas and rejects NaN / Infinity', () => {
+		expect(acceptMouseDelta(Number.NaN, 0)).toBe(false);
+		expect(acceptMouseDelta(Number.POSITIVE_INFINITY, 0)).toBe(false);
+		expect(acceptMouseDelta(0, Number.NEGATIVE_INFINITY)).toBe(false);
+		expect(acceptMouseDelta(900, -700)).toBe(true);
+		expect(acceptMouseDelta(10, 10)).toBe(true);
 	});
 });

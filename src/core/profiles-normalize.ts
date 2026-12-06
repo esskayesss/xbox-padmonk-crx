@@ -25,6 +25,8 @@ import {
 	normalizeBindings,
 	normalizeCombo,
 	normalizeMouseLStick,
+	normalizeOptionalCombo,
+	num,
 } from './fields';
 import { coerceLocale } from './i18n';
 import {
@@ -74,7 +76,14 @@ export const PROFILE_KEYS = [
 	'createdAt',
 	'updatedAt',
 ] as const;
-export const GLOBAL_KEYS = ['enabled', 'showHud', 'locale', 'toggleCombo', 'helpCombo'] as const;
+export const GLOBAL_KEYS = [
+	'enabled',
+	'showHud',
+	'locale',
+	'toggleCombo',
+	'helpCombo',
+	'unlockCombo',
+] as const;
 
 /** Key-order-independent deep equality for JSON-shaped values. */
 export function sameCanonicalJson(left: unknown, right: unknown): boolean {
@@ -159,12 +168,14 @@ function normalizeProfile(raw: unknown, now: number): Profile {
 /** Normalize global settings without touching per-profile defaults. */
 export function normalizeGlobals(raw: unknown): Globals {
 	const src = isRecord(raw) ? raw : {};
+	const unlockCombo = normalizeOptionalCombo(src.unlockCombo);
 	return {
 		enabled: bool(src.enabled, DEFAULT_CONFIG.enabled),
 		...(bool(src.showHud, true) ? {} : { showHud: false }),
 		locale: coerceLocale(src.locale),
 		toggleCombo: normalizeCombo(src.toggleCombo, DEFAULT_TOGGLE_COMBO),
 		helpCombo: normalizeCombo(src.helpCombo, DEFAULT_HELP_COMBO),
+		...(unlockCombo ? { unlockCombo } : {}),
 	};
 }
 
@@ -254,6 +265,7 @@ export function isCanonicalProfilesState(raw: unknown): raw is ProfilesState {
 		('showHud' in raw.globals && raw.globals.showHud !== false) ||
 		!isCombo(raw.globals.toggleCombo) ||
 		!isCombo(raw.globals.helpCombo) ||
+		('unlockCombo' in raw.globals && !isCombo(raw.globals.unlockCombo)) ||
 		!isNonEmptyString(raw.globalDefaultProfileId) ||
 		!isNonEmptyStringMap(raw.gameDefaults) ||
 		!isSeenGames(raw.seenGames)

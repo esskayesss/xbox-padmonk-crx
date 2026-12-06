@@ -213,7 +213,10 @@ describe('settings global-shortcut validation', () => {
 
 	it('flags edit-time collisions against any supplied globals', () => {
 		const profile = { bindings: {}, mouseLStickInput: null };
-		expect(editGlobalCollision([state.globals, globals], profile, 'KeyP')).toBe('both');
+		expect(editGlobalCollision([state.globals, globals], profile, 'KeyP')).toEqual([
+			'toggle',
+			'help',
+		]);
 		expect(editGlobalCollision([globals], profile, 'KeyQ')).toBeNull();
 	});
 
@@ -223,12 +226,23 @@ describe('settings global-shortcut validation', () => {
 			toggleCombo: { code: 'KeyP', ctrl: true, alt: false, shift: false, meta: false },
 		};
 		const profile = { bindings: { KeyP: { t: 'b' as const, i: 0 } }, mouseLStickInput: null };
-		expect(editGlobalCollision([ctrlP], profile, 'ControlLeft')).toBe('toggle');
+		expect(editGlobalCollision([ctrlP], profile, 'ControlLeft')).toEqual(['toggle']);
 	});
 
-	it('merges toggle + help hits for the first colliding input at save time', () => {
+	it('merges toggle, help, and unlock hits for the first colliding input at save time', () => {
 		const profile = { ...state.profiles[0], bindings: { KeyP: { t: 'b' as const, i: 0 } } };
-		expect(firstGlobalCollision(globals, profile)).toEqual({ inputId: 'KeyP', comboKind: 'both' });
+		expect(firstGlobalCollision(globals, profile)).toEqual({
+			inputId: 'KeyP',
+			comboKinds: ['toggle', 'help'],
+		});
+		const withUnlock: Globals = {
+			...globals,
+			unlockCombo: { code: 'KeyP', ctrl: false, alt: false, shift: false, meta: false },
+		};
+		expect(firstGlobalCollision(withUnlock, profile)).toEqual({
+			inputId: 'KeyP',
+			comboKinds: ['toggle', 'help', 'unlock'],
+		});
 		expect(firstGlobalCollision(state.globals, { ...profile, bindings: {} })).toBeNull();
 	});
 });

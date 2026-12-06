@@ -18,7 +18,7 @@ import {
 	PROFILE_KEYS,
 	applyProfilesMutation,
 	isCanonicalProfilesState,
-	type Globals,
+	type GlobalsPatch,
 	type Profile,
 	type ProfilePatch,
 	type ProfilesMutationCommand,
@@ -105,7 +105,7 @@ function isBindingDelta(value: unknown, allowEmpty = false): value is BindingDel
 	);
 }
 
-function isGlobalsPatch(value: unknown): value is Partial<Globals> {
+function isGlobalsPatch(value: unknown): value is GlobalsPatch {
 	if (
 		!isRecord(value) ||
 		Object.keys(value).length === 0 ||
@@ -118,7 +118,8 @@ function isGlobalsPatch(value: unknown): value is Partial<Globals> {
 		(!('showHud' in value) || typeof value.showHud === 'boolean') &&
 		(!('locale' in value) || isSupportedLocale(value.locale)) &&
 		(!('toggleCombo' in value) || isCombo(value.toggleCombo)) &&
-		(!('helpCombo' in value) || isCombo(value.helpCombo))
+		(!('helpCombo' in value) || isCombo(value.helpCombo)) &&
+		(!('unlockCombo' in value) || value.unlockCombo === null || isCombo(value.unlockCombo))
 	);
 }
 

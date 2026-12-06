@@ -10,7 +10,7 @@
 	// region (it survives collapse/expand); the dock itself is a plain group.
 	import { comboLabel } from '../../core/combos';
 	import { m, t } from '../../core/i18n';
-	import { hudStatusKey } from './hud-status';
+	import { hudHintMode, hudStatusKey } from './hud-status';
 	import type { Combo } from '../../core/types';
 	import type { Locale } from '../../core/i18n';
 
@@ -29,6 +29,7 @@
 		mouseLStickConfigured: boolean;
 		mouseLStickActive: boolean;
 		mouseLStickIconUrl: string;
+		unlockCombo: Combo;
 	}
 	let {
 		iconUrl,
@@ -44,12 +45,14 @@
 		mouseLStickConfigured,
 		mouseLStickActive,
 		mouseLStickIconUrl,
+		unlockCombo,
 	}: Props = $props();
 
 	let collapsed = $state(false);
 
 	const STATUS_ID = 'padmonk-hud-status';
 	const statusText = $derived(t(hudStatusKey(enabled, nativeSuppressed), locale));
+	const hintMode = $derived(hudHintMode(enabled, nativeSuppressed));
 
 	// Second line of defense (see shadow.ts CLICK-SAFETY): swallow on the dock in bubble phase
 	// so internal buttons (collapse/expand) still receive events.
@@ -171,18 +174,26 @@
 							>{m.hud_binds({}, { locale })}</span
 						>
 					</div>
-					{#if nativeSuppressed}
+					{#if hintMode === 'paused'}
 						<div class="text-pad-muted min-w-0 text-xs leading-snug">
 							{m.hud_paused_hint(
 								{ toggle: comboLabel(toggleCombo, locale, layoutMap) },
 								{ locale },
 							)}
 						</div>
-					{:else}
+					{:else if hintMode === 'release'}
 						<div class="flex items-center gap-1.5">
-							<b class="text-pad-muted text-xs font-semibold">Esc</b>
+							<b class="text-pad-muted text-xs font-semibold"
+								>{comboLabel(unlockCombo, locale, layoutMap)}</b
+							>
 							<span class="text-pad-muted min-w-0 flex-1 truncate text-xs">
-								{enabled ? m.hud_release_lock({}, { locale }) : m.hud_click_lock({}, { locale })}
+								{m.hud_release_lock({}, { locale })}
+							</span>
+						</div>
+					{:else if hintMode === 'click-lock'}
+						<div class="flex items-center gap-1.5">
+							<span class="text-pad-muted min-w-0 flex-1 truncate text-xs">
+								{m.hud_click_lock({}, { locale })}
 							</span>
 						</div>
 					{/if}

@@ -116,7 +116,9 @@ function installChrome(state: ProfilesState): void {
 					tabRemovedListener = listener;
 				},
 			},
-			create: vi.fn((_options, callback: (tab: { id: number }) => void) => callback({ id: 41 })),
+			create: vi.fn((_options, callback?: (tab: { id: number }) => void) =>
+				callback ? callback({ id: 41 }) : Promise.resolve({ id: 41 }),
+			),
 			update: vi.fn((_tabId, _options, callback: () => void) => callback()),
 			remove: vi.fn((_tabId, callback: () => void) => callback()),
 		},
@@ -523,7 +525,11 @@ describe('service-worker profiles mutation relay', () => {
 			},
 			{
 				id: 'test',
-				tab: { id: 7, url: 'https://www.xbox.com/en-US/games/store/fortnite/BT5P2X999VH2' },
+				tab: {
+					id: 7,
+					url: 'https://www.xbox.com/en-US/games/store/fortnite/BT5P2X999VH2',
+					status: 'complete',
+				},
 				frameId: 0,
 				url: 'https://www.xbox.com/en-US/play',
 			} as chrome.runtime.MessageSender,
@@ -535,6 +541,100 @@ describe('service-worker profiles mutation relay', () => {
 			error: 'Unauthorized profiles mutation',
 		});
 		expect(finishLocalSet).toBeUndefined();
+
+		const readResponse = vi.fn();
+		messageListener?.(
+			{ __padmonk: 'profiles-read' },
+			{
+				id: 'test',
+				tab: {
+					id: 7,
+					url: 'https://www.xbox.com/en-US/games/store/fortnite/BT5P2X999VH2',
+					status: 'complete',
+				},
+				frameId: 0,
+				url: 'https://www.xbox.com/en-US/play',
+			} as chrome.runtime.MessageSender,
+			readResponse,
+		);
+		expect(readResponse).toHaveBeenCalledWith({ ok: false, error: 'Unauthorized profiles read' });
+
+		const leavingResponse = vi.fn();
+		messageListener?.(
+			{ __padmonk: 'profiles-read' },
+			{
+				id: 'test',
+				tab: {
+					id: 7,
+					url: 'https://www.xbox.com/en-US/games/store/fortnite/BT5P2X999VH2',
+					pendingUrl: 'https://www.xbox.com/en-US/store',
+					status: 'loading',
+				},
+				frameId: 0,
+				url: 'https://www.xbox.com/en-US/play',
+			} as chrome.runtime.MessageSender,
+			leavingResponse,
+		);
+		expect(leavingResponse).toHaveBeenCalledWith({
+			ok: false,
+			error: 'Unauthorized profiles read',
+		});
+	});
+
+	it.each([
+		'chrome://newtab/',
+		'about:blank',
+		'https://login.live.com/oauth20_authorize.srf',
+		'https://www.xbox.com/en-US',
+	])(
+		'accepts document_start PROFILES_READ on play.xbox.com with pre-commit tab.url %s',
+		async (tabUrl) => {
+			await import('../src/background/service-worker');
+			const sendResponse = vi.fn();
+			const keepChannelOpen = messageListener?.(
+				{ __padmonk: 'profiles-read' },
+				{
+					id: 'test',
+					tab: { id: 7, url: tabUrl },
+					frameId: 0,
+					url: 'https://play.xbox.com/',
+				} as chrome.runtime.MessageSender,
+				sendResponse,
+			);
+			expect(keepChannelOpen).toBe(true);
+			await flushMicrotasks();
+			expect(sendResponse).toHaveBeenCalledWith({ ok: true, state: localStore.profiles });
+		},
+	);
+
+	it.each([
+		{
+			id: 7,
+			url: 'https://www.xbox.com/en-US',
+			status: 'loading',
+		},
+		{
+			id: 7,
+			url: 'https://www.xbox.com/en-US',
+			pendingUrl: 'https://www.xbox.com/en-US/play',
+			status: 'loading',
+		},
+	])('accepts same-origin navigation loading into declared surface %#', async (tab) => {
+		await import('../src/background/service-worker');
+		const sendResponse = vi.fn();
+		const keepChannelOpen = messageListener?.(
+			{ __padmonk: 'profiles-read' },
+			{
+				id: 'test',
+				tab,
+				frameId: 0,
+				url: 'https://www.xbox.com/en-US/play',
+			} as chrome.runtime.MessageSender,
+			sendResponse,
+		);
+		expect(keepChannelOpen).toBe(true);
+		await flushMicrotasks();
+		expect(sendResponse).toHaveBeenCalledWith({ ok: true, state: localStore.profiles });
 	});
 
 	it('answers open-options so MV3 sendMessage never rejects unhandled', async () => {
@@ -544,6 +644,24 @@ describe('service-worker profiles mutation relay', () => {
 			true,
 		);
 		await flushMicrotasks();
+		expect(chrome.tabs.create).toHaveBeenCalledWith({
+			url: 'chrome-extension://test/src/options/index.html',
+			active: true,
+		});
+		expect(sendResponse).toHaveBeenCalledWith({ ok: true });
+	});
+
+	it('falls back to runtime.openOptionsPage when chrome.tabs.create rejects', async () => {
+		(chrome.tabs.create as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
+			new Error('Cannot create tab'),
+		);
+		await import('../src/background/service-worker');
+		const sendResponse = vi.fn();
+		expect(messageListener?.({ __padmonk: 'open-options' }, contentSender, sendResponse)).toBe(
+			true,
+		);
+		await flushMicrotasks();
+		expect(chrome.tabs.create).toHaveBeenCalledOnce();
 		expect(chrome.runtime.openOptionsPage).toHaveBeenCalledOnce();
 		expect(sendResponse).toHaveBeenCalledWith({ ok: true });
 	});
@@ -658,6 +776,35 @@ describe('service-worker profiles mutation relay', () => {
 		expect(keepChannelOpen).toBe(true);
 		await flushMicrotasks();
 		expect(sendResponse).toHaveBeenCalledWith({ ok: true, state: localStore.profiles });
+
+		const popupResponse = vi.fn();
+		const popupOpen = messageListener?.(
+			{ __padmonk: 'profiles-read' },
+			{
+				id: 'test',
+				frameId: 0,
+				url: 'chrome-extension://test/src/popup/index.html',
+			} as chrome.runtime.MessageSender,
+			popupResponse,
+		);
+		expect(popupOpen).toBe(true);
+		await flushMicrotasks();
+		expect(popupResponse).toHaveBeenCalledWith({ ok: true, state: localStore.profiles });
+
+		const subframePopupResponse = vi.fn();
+		messageListener?.(
+			{ __padmonk: 'profiles-read' },
+			{
+				id: 'test',
+				frameId: 1,
+				url: 'chrome-extension://test/src/popup/index.html',
+			} as chrome.runtime.MessageSender,
+			subframePopupResponse,
+		);
+		expect(subframePopupResponse).toHaveBeenCalledWith({
+			ok: false,
+			error: 'Unauthorized profiles read',
+		});
 	});
 
 	it('rejects unauthorized durable authority reads', async () => {
