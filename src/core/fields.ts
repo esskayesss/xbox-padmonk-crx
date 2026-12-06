@@ -11,11 +11,11 @@ import type { Action, Bindings, Combo } from './types';
 export type MouseLStickMode = 'hold' | 'toggle';
 
 export const DEFAULT_AIM: Readonly<Record<AimSettingKey, number>> = {
-	sensitivity: 0.0144,
-	verticalScale: 1,
+	sensitivity: 0.027,
+	verticalScale: 1.2,
 	smoothing: 0.12,
-	aimMin: 0.12,
-	aimCurve: 0.75,
+	aimMin: 0.3,
+	aimCurve: 0.55,
 };
 
 export const DEFAULT_TOGGLE_COMBO: Readonly<Combo> = {

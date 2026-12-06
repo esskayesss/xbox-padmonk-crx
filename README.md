@@ -73,11 +73,11 @@ Tune these from the extension popup (or Advanced remapping). The UI shows player
 
 | Setting | Default | Range | What it does |
 | --- | --- | --- | --- |
-| **Look speed** | `80%` | `10–500%` | How much mouse movement maps to right-stick deflection. Higher = the stick reaches full throw (max in-game turn rate) with less hand motion. This is the main "how fast do I aim" dial. |
-| **Vertical scale** | `100%` | `25–250%` | Scales vertical (`Y`) aim relative to horizontal (`X`) before radial shaping. Raise above `100%` in games where controller vertical pitch turns slower than horizontal yaw. |
+| **Look speed** | `150%` | `10–500%` | How much mouse movement maps to right-stick deflection. Higher = the stick reaches full throw (max in-game turn rate) with less hand motion. This is the main "how fast do I aim" dial. |
+| **Vertical scale** | `120%` | `25–250%` | Scales vertical (`Y`) aim relative to horizontal (`X`) before radial shaping. Raise above `100%` in games where controller vertical pitch turns slower than horizontal yaw. |
 | **Smoothing** | `12%` | `0–95%` | Velocity smoothing window (`8 ms` at `0%`, `~22 ms` at `12%`, up to `~122 ms` at `95%`). Keeps aim crisp and responsive while bridging single high-refresh gaps and polling jitter without post-flick cruise. |
-| **Deadzone lift** | `12%` | `0–50%` | Minimum non-zero stick output while the mouse is actively moving. Many games swallow tiny stick deflections inside a hidden deadzone, so slow mouse movement would do nothing. Raise it if slow aim feels dead; lower it if the crosshair creeps on its own. |
-| **Fine aim boost** | `+25%` | `-100–+75%` | Shape around small mouse movement. `0%` is linear; positive values boost micro aim for easier tracking; negative values soften the start for slower, steadier aim. |
+| **Deadzone lift** | `30%` | `0–50%` | Minimum non-zero stick output while the mouse is actively moving. Many games swallow tiny stick deflections inside a hidden deadzone, so slow mouse movement would do nothing. Raise it if slow aim feels dead; lower it if the crosshair creeps on its own. |
+| **Fine aim boost** | `+45%` | `-100–+75%` | Shape around small mouse movement. `0%` is linear; positive values boost micro aim for easier tracking; negative values soften the start for slower, steadier aim. |
 | **Invert Y** | `off` | on/off | Flips vertical aim (mouse up → look down). |
 | **Lock pointer on click** | `on` | on/off | Auto-locks the mouse pointer when you click the game so aim works; press your release aim lock shortcut (`Esc` or custom hotkey) to release. Turn off if you prefer to lock manually. |
 | **Raw mouse input** | `off` | on/off | Requests unaccelerated raw mouse deltas (`unadjustedMovement`) when locking the pointer on supported systems. Leave off to keep OS mouse acceleration and pointer feel. |

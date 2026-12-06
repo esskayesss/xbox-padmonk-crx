@@ -211,7 +211,14 @@ export function normalizeProfilesState(raw: unknown): ProfilesState {
 	const isV1 = isRecord(raw) && raw.version === 1;
 	const profiles = (Array.isArray(src.profiles) ? src.profiles : []).map((p) => {
 		if (isV1 && isRecord(p) && typeof p.smoothing === 'number' && Number.isFinite(p.smoothing)) {
-			return normalizeProfile({ ...p, smoothing: migrateV1Smoothing(p.smoothing) }, now);
+			return normalizeProfile(
+				{
+					...p,
+					...(p.verticalScale === undefined ? { verticalScale: 1 } : {}),
+					smoothing: migrateV1Smoothing(p.smoothing),
+				},
+				now,
+			);
 		}
 		return normalizeProfile(p, now);
 	});

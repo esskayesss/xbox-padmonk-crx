@@ -16,11 +16,11 @@ function shownLabel(key: Parameters<typeof aimDisplayValue>[1]): string {
 
 describe('aim-settings display mapping', () => {
 	it('shows defaults in user-facing units', () => {
-		expect(shownLabel('sensitivity')).toBe('80%');
-		expect(shownLabel('verticalScale')).toBe('100%');
+		expect(shownLabel('sensitivity')).toBe('150%');
+		expect(shownLabel('verticalScale')).toBe('120%');
 		expect(shownLabel('smoothing')).toBe('12%');
-		expect(shownLabel('aimMin')).toBe('12%');
-		expect(shownLabel('aimCurve')).toBe('25%');
+		expect(shownLabel('aimMin')).toBe('30%');
+		expect(shownLabel('aimCurve')).toBe('45%');
 	});
 
 	it('keeps README defaults aligned with canonical display conversion', () => {
@@ -31,8 +31,8 @@ describe('aim-settings display mapping', () => {
 	});
 
 	it('computes slider fill from display ranges', () => {
-		expect(aimDisplayFill(DEFAULT_CONFIG, 'sensitivity')).toBeCloseTo(14.2857, 3);
-		expect(aimDisplayFill(DEFAULT_CONFIG, 'verticalScale')).toBeCloseTo(33.3333, 3);
+		expect(aimDisplayFill(DEFAULT_CONFIG, 'sensitivity')).toBeCloseTo(28.5714, 3);
+		expect(aimDisplayFill(DEFAULT_CONFIG, 'verticalScale')).toBeCloseTo(42.2222, 3);
 		expect(aimDisplayFill(DEFAULT_CONFIG, 'smoothing')).toBeCloseTo(12.6316, 3);
 	});
 

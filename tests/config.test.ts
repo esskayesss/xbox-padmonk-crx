@@ -39,11 +39,11 @@ describe('DEFAULT_CONFIG', () => {
 	it('scalar defaults match the spec', () => {
 		expect(DEFAULT_CONFIG.enabled).toBe(true);
 		expect(DEFAULT_CONFIG.showHud).toBe(true);
-		expect(DEFAULT_CONFIG.sensitivity).toBe(0.0144);
-		expect(DEFAULT_CONFIG.verticalScale).toBe(1);
+		expect(DEFAULT_CONFIG.sensitivity).toBe(0.027);
+		expect(DEFAULT_CONFIG.verticalScale).toBe(1.2);
 		expect(DEFAULT_CONFIG.smoothing).toBe(0.12);
-		expect(DEFAULT_CONFIG.aimMin).toBe(0.12);
-		expect(DEFAULT_CONFIG.aimCurve).toBe(0.75);
+		expect(DEFAULT_CONFIG.aimMin).toBe(0.3);
+		expect(DEFAULT_CONFIG.aimCurve).toBe(0.55);
 		expect(DEFAULT_CONFIG.invertY).toBe(false);
 		expect(DEFAULT_CONFIG.lockPointerOnClick).toBe(true);
 		expect(DEFAULT_CONFIG.rawMouseInput).toBe(false);
