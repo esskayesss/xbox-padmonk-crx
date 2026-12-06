@@ -37,6 +37,13 @@
 		resolveLiveProfileId,
 		type QueuedProfilePatch,
 	} from './pending-patches';
+	import {
+		GET_DIAGNOSTICS,
+		formatDiagnosticsReport,
+		parseTabDiagnosticsSnapshot,
+		type FallbackDiagnosticsSnapshot,
+	} from '../shared/diagnostics';
+	import { subscribeKeyboardLayout } from '../shared/keyboard-layout';
 
 	const TOGGLES = [
 		{ key: 'invertY', label: 'popup_toggle_invert_label', hint: 'popup_toggle_invert_hint' },
@@ -54,6 +61,9 @@
 	let activeProfileId = $state<string>('');
 	let ready = $state(false);
 	let activeTabId = $state<number | null>(null);
+	let layoutMap = $state<ReadonlyMap<string, string> | undefined>(undefined);
+	let diagnosticsState = $state<'idle' | 'copied' | 'failed'>('idle');
+	let diagnosticsTimer: ReturnType<typeof setTimeout> | null = null;
 	type PersistenceQueue = 'profile' | 'globals';
 	let persistenceErrors = $state({
 		profile: null as string | null,
@@ -84,8 +94,8 @@
 	const activeProfileName = $derived(
 		(pstate.profiles.find((p) => p.id === activeProfileId) ?? pstate.profiles[0]).name,
 	);
-	const toggleLabel = $derived(comboLabel(config.toggleCombo, config.locale));
-	const helpLabel = $derived(comboLabel(config.helpCombo, config.locale));
+	const toggleLabel = $derived(comboLabel(config.toggleCombo, config.locale, layoutMap));
+	const helpLabel = $derived(comboLabel(config.helpCombo, config.locale, layoutMap));
 	// Popup only owns shared durable preference; runtime suppression remains
 	// document-local, so never present this as current tab effective status.
 	const stateLabel = $derived(
@@ -118,6 +128,9 @@
 				console.error('padmonk: popup initialization failed:', error);
 			}
 		})();
+		const unsubLayout = subscribeKeyboardLayout((map) => {
+			layoutMap = map;
+		});
 		const unsub = onProfilesChanged(adoptAuthority);
 		const unsubTab = onTabProfileChanged((tabId, frameId, tab) => {
 			if (tabId !== activeTabId || frameId !== 0) return;
@@ -125,8 +138,10 @@
 		});
 		return () => {
 			removeLifecycleFlush();
+			unsubLayout();
 			unsub();
 			unsubTab();
+			if (diagnosticsTimer) clearTimeout(diagnosticsTimer);
 			// Cleanup supports tests and non-browser teardown; lifecycle handlers are production path.
 			sliderDispatcher.flushAll();
 		};
@@ -247,9 +262,88 @@
 		if (terminal) sliderDispatcher.flush(group);
 	}
 
-	function setBool(key: 'enabled' | 'invertY' | 'lockPointerOnClick', value: boolean): void {
+	function setBool(
+		key: 'enabled' | 'showHud' | 'invertY' | 'lockPointerOnClick',
+		value: boolean,
+	): void {
 		if (key === 'enabled') queueGlobalsPatch({ enabled: value });
+		else if (key === 'showHud') queueGlobalsPatch({ showHud: value });
 		else queueProfilePatch({ [key]: value });
+	}
+
+	async function writeClipboardText(text: string): Promise<boolean> {
+		try {
+			if (navigator.clipboard?.writeText) {
+				await navigator.clipboard.writeText(text);
+				return true;
+			}
+		} catch {
+			/* fall back to execCommand below */
+		}
+		try {
+			const textarea = document.createElement('textarea');
+			textarea.value = text;
+			textarea.setAttribute('readonly', 'true');
+			textarea.style.position = 'fixed';
+			textarea.style.opacity = '0';
+			document.body.appendChild(textarea);
+			textarea.select();
+			const ok = document.execCommand('copy');
+			textarea.remove();
+			return ok;
+		} catch {
+			return false;
+		}
+	}
+
+	function setDiagnosticsFeedback(next: 'copied' | 'failed'): void {
+		diagnosticsState = next;
+		if (diagnosticsTimer) clearTimeout(diagnosticsTimer);
+		diagnosticsTimer = setTimeout(() => {
+			diagnosticsState = 'idle';
+			diagnosticsTimer = null;
+		}, 1800);
+	}
+
+	async function copyDiagnostics(): Promise<void> {
+		let tabSnapshot = null;
+		if (activeTabId != null) {
+			try {
+				const raw = await Promise.race([
+					chrome.tabs?.sendMessage?.(activeTabId, { __padmonk: GET_DIAGNOSTICS }, { frameId: 0 }),
+					new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), 800)),
+				]);
+				tabSnapshot = parseTabDiagnosticsSnapshot(raw);
+			} catch {
+				tabSnapshot = null;
+			}
+		}
+
+		let extensionVersion = 'unknown';
+		try {
+			extensionVersion = chrome.runtime?.getManifest?.().version ?? 'unknown';
+		} catch {
+			extensionVersion = 'unknown';
+		}
+
+		const report =
+			tabSnapshot ??
+			({
+				matchedTab: false,
+				extensionVersion,
+				activeProfileName,
+				durableEnabled: config.enabled,
+				showHud: config.showHud,
+				lockPointerOnClick: config.lockPointerOnClick,
+				locale: config.locale,
+				toggleCombo: comboLabel(config.toggleCombo, 'en', layoutMap),
+				helpCombo: comboLabel(config.helpCombo, 'en', layoutMap),
+				profileCount: pstate.profiles.length,
+				note: 'Active tab is not a matched Xbox/tester surface or content bridge did not reply.',
+			} satisfies FallbackDiagnosticsSnapshot);
+
+		const ok = await writeClipboardText(formatDiagnosticsReport(report));
+		setDiagnosticsFeedback(ok ? 'copied' : 'failed');
 	}
 
 	function resetSliders(): void {
@@ -296,7 +390,7 @@
 			</span>
 		</header>
 
-		<div class="mt-3 grid grid-cols-3 gap-2">
+		<div class="mt-3 grid grid-cols-2 gap-2">
 			<label
 				class="pad-surface flex cursor-pointer flex-col items-center justify-center gap-1 rounded-sm border p-2 text-center"
 			>
@@ -309,6 +403,20 @@
 					checked={config.enabled}
 					disabled={!ready}
 					onchange={(e) => setBool('enabled', e.currentTarget.checked)}
+				/>
+			</label>
+			<label
+				class="pad-surface flex cursor-pointer flex-col items-center justify-center gap-1 rounded-sm border p-2 text-center"
+			>
+				<span class="text-pad-text text-xs font-semibold leading-tight"
+					>{m.popup_show_hud({}, { locale: config.locale })}</span
+				>
+				<input
+					type="checkbox"
+					class="accent-pad-accent"
+					checked={config.showHud}
+					disabled={!ready}
+					onchange={(e) => setBool('showHud', e.currentTarget.checked)}
 				/>
 			</label>
 			{#each TOGGLES as t (t.key)}
@@ -394,7 +502,7 @@
 			{/each}
 		</section>
 
-		<div class="grid grid-cols-3 gap-2">
+		<div class="grid grid-cols-2 gap-2">
 			<button
 				type="button"
 				class="bg-pad-chip text-pad-text border-pad-border hover:border-pad-accent cursor-pointer rounded-sm border px-2 py-2 text-xs font-semibold"
@@ -408,6 +516,21 @@
 				onclick={() => chrome.tabs?.create?.({ url: 'https://hardwaretester.com/gamepad' })}
 			>
 				{m.popup_test_pad({}, { locale: config.locale })}
+			</button>
+			<button
+				type="button"
+				class="bg-pad-chip text-pad-text border-pad-border hover:border-pad-accent cursor-pointer rounded-sm border px-2 py-2 text-xs font-semibold"
+				class:border-pad-accent={diagnosticsState === 'copied'}
+				class:text-pad-accent={diagnosticsState === 'copied'}
+				class:border-pad-danger-border={diagnosticsState === 'failed'}
+				class:text-pad-danger={diagnosticsState === 'failed'}
+				onclick={() => void copyDiagnostics()}
+			>
+				{diagnosticsState === 'copied'
+					? m.popup_diagnostics_copied({}, { locale: config.locale })
+					: diagnosticsState === 'failed'
+						? m.popup_diagnostics_failed({}, { locale: config.locale })
+						: m.popup_copy_diagnostics({}, { locale: config.locale })}
 			</button>
 			<button
 				type="button"

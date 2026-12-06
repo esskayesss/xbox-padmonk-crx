@@ -41,6 +41,8 @@ export interface Combo {
 /** Full persisted configuration. */
 export interface Config {
 	enabled: boolean;
+	/** Show the passive in-game HUD dock (bottom-left). */
+	showHud: boolean;
 	/** Active UI language. Threaded to every i18n call site as an explicit option. */
 	locale: Locale;
 	/** Mouse pixels -> right-stick deflection. */

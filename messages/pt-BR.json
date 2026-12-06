@@ -270,5 +270,15 @@
 	"opt_mapping_bulk_reset_title": "Restaurar todos os mapeamentos?",
 	"opt_mapping_bulk_reset_body": "Restaurar as atribuições de perfil de {count} jogos para o padrão global? Jogos registrados e capas serão mantidos.",
 	"opt_mapping_bulk_reset_confirm": "Restaurar tudo",
-	"opt_mapping_bulk_reset_cancel": "Cancelar"
+	"opt_mapping_bulk_reset_cancel": "Cancelar",
+	"input_meta_left": "Meta esq.",
+	"input_meta_right": "Meta dir.",
+	"popup_show_hud": "Mostrar HUD",
+	"opt_show_hud_label": "Mostrar HUD no jogo",
+	"opt_show_hud_desc": "Exibe a caixa de status no canto inferior esquerdo ao jogar. Você também pode recolhê-la no jogo ou ocultá-la aqui para liberar o minimapa.",
+	"hud_collapse": "Recolher HUD",
+	"hud_expand": "Expandir HUD",
+	"popup_copy_diagnostics": "Copiar diagnóstico",
+	"popup_diagnostics_copied": "Copiado ✓",
+	"popup_diagnostics_failed": "Falha ao copiar"
 }

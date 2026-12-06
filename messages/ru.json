@@ -270,5 +270,15 @@
 	"opt_mapping_bulk_reset_title": "Сбросить все привязки?",
 	"opt_mapping_bulk_reset_body": "Сбросить назначения профилей для {count} игр до глобального значения по умолчанию? Зарегистрированные игры и обложки будут сохранены.",
 	"opt_mapping_bulk_reset_confirm": "Сбросить всё",
-	"opt_mapping_bulk_reset_cancel": "Отмена"
+	"opt_mapping_bulk_reset_cancel": "Отмена",
+	"input_meta_left": "Л-Meta",
+	"input_meta_right": "П-Meta",
+	"popup_show_hud": "Показать HUD",
+	"opt_show_hud_label": "Показывать HUD в игре",
+	"opt_show_hud_desc": "Отображает панель состояния слева внизу во время игры. Её можно свернуть в игре или скрыть здесь, чтобы не перекрывать миникарту.",
+	"hud_collapse": "Свернуть HUD",
+	"hud_expand": "Развернуть HUD",
+	"popup_copy_diagnostics": "Копировать диагностику",
+	"popup_diagnostics_copied": "Скопировано ✓",
+	"popup_diagnostics_failed": "Ошибка копирования"
 }

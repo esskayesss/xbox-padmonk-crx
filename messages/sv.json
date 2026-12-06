@@ -270,5 +270,15 @@
 	"opt_mapping_bulk_reset_title": "Återställa alla mappningar?",
 	"opt_mapping_bulk_reset_body": "Återställa profiltilldelningar för {count} spel till global standard? Registrerade spel och omslag behålls.",
 	"opt_mapping_bulk_reset_confirm": "Återställ alla",
-	"opt_mapping_bulk_reset_cancel": "Avbryt"
+	"opt_mapping_bulk_reset_cancel": "Avbryt",
+	"input_meta_left": "V-Meta",
+	"input_meta_right": "H-Meta",
+	"popup_show_hud": "Visa HUD",
+	"opt_show_hud_label": "Visa HUD i spel",
+	"opt_show_hud_desc": "Visar statusrutan längst ned till vänster under spel. Du kan även fälla ihop den i spelet eller dölja den här så att minikartan syns.",
+	"hud_collapse": "Fäll ihop HUD",
+	"hud_expand": "Expandera HUD",
+	"popup_copy_diagnostics": "Kopiera diagnostik",
+	"popup_diagnostics_copied": "Kopierat ✓",
+	"popup_diagnostics_failed": "Kopiering misslyckades"
 }

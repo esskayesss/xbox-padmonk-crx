@@ -139,6 +139,20 @@ describe('normalizeProfilesState', () => {
 		normalizeProfilesState(raw);
 		expect(raw).toEqual(snapshot);
 	});
+	it('preserves backward-compatible showHud omission when true and persists false cleanly', () => {
+		const visible = normalizeProfilesState(undefined);
+		expect('showHud' in visible.globals).toBe(false);
+		expect(isCanonicalProfilesState(visible)).toBe(true);
+		expect(projectProfileConfig(visible, visible.profiles[0].id).showHud).toBe(true);
+
+		const hidden = normalizeProfilesState({ globals: { showHud: false } });
+		expect(hidden.globals.showHud).toBe(false);
+		expect(isCanonicalProfilesState(hidden)).toBe(true);
+		expect(projectProfileConfig(hidden, hidden.profiles[0].id).showHud).toBe(false);
+
+		const nonCanonicalTrue = { ...visible, globals: { ...visible.globals, showHud: true } };
+		expect(isCanonicalProfilesState(nonCanonicalTrue)).toBe(false);
+	});
 });
 
 describe('global shortcut collision persistence', () => {

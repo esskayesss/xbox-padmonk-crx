@@ -180,14 +180,46 @@ describe('bundleFromImport — global-shortcut collisions', () => {
 		expect(imported.profiles[0].mouseLStickInput).toBeNull();
 	});
 
-	it('rejects native v2 binding and mouse-activation collisions', () => {
+	it('rejects native v2 unmodified binding and mouse-activation collisions, while allowing modified combos', () => {
+		const modifiedOk = profilesToBundle(buildState());
+		// buildState() uses Ctrl+F7 and Alt+F10, so bare F7/F10 binds do not collide.
+		modifiedOk.profiles[0].bindings.F7 = { t: 'b', i: 0 };
+		modifiedOk.profiles[0].mouseLStickInput = 'F10';
+		expect(() => bundleFromImport(modifiedOk)).not.toThrow();
+
 		const bindingCollision = profilesToBundle(buildState());
+		bindingCollision.globals.toggleCombo = {
+			code: 'F7',
+			ctrl: false,
+			alt: false,
+			shift: false,
+			meta: false,
+		};
 		bindingCollision.profiles[0].bindings.F7 = { t: 'b', i: 0 };
 		expect(() => bundleFromImport(bindingCollision)).toThrow();
 
 		const mouseCollision = profilesToBundle(buildState());
+		mouseCollision.globals.helpCombo = {
+			code: 'F10',
+			ctrl: false,
+			alt: false,
+			shift: false,
+			meta: false,
+		};
 		mouseCollision.profiles[0].mouseLStickInput = 'F10';
 		expect(() => bundleFromImport(mouseCollision)).toThrow();
+	});
+
+	it('preserves showHud: false on bundle v2 round-trip and accepts legacy bundles without showHud', () => {
+		const hidden = buildState();
+		hidden.globals.showHud = false;
+		const roundTripped = bundleFromImport(profilesToBundle(hidden));
+		expect(roundTripped.globals.showHud).toBe(false);
+
+		const legacyBundle = profilesToBundle(buildState());
+		delete (legacyBundle.globals as { showHud?: boolean }).showHud;
+		const imported = bundleFromImport(legacyBundle);
+		expect(imported.globals.showHud).toBeUndefined();
 	});
 });
 

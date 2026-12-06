@@ -92,6 +92,8 @@ export interface Profile {
  */
 export interface Globals {
 	enabled: boolean;
+	/** Omitted when true (canonical backward-compat with v1.0.x stored/sync shapes); false when hidden. */
+	showHud?: boolean;
 	locale: Locale;
 	toggleCombo: Combo;
 	helpCombo: Combo;
@@ -176,7 +178,7 @@ const PROFILE_KEYS = [
 	'createdAt',
 	'updatedAt',
 ] as const;
-const GLOBAL_KEYS = ['enabled', 'locale', 'toggleCombo', 'helpCombo'] as const;
+const GLOBAL_KEYS = ['enabled', 'showHud', 'locale', 'toggleCombo', 'helpCombo'] as const;
 
 function sameCanonicalJson(left: unknown, right: unknown): boolean {
 	if (left === right) return true;
@@ -233,6 +235,7 @@ export function isCanonicalProfilesState(raw: unknown): raw is ProfilesState {
 		!hasOnlyKeys(raw.globals, GLOBAL_KEYS) ||
 		!isSupportedLocale(raw.globals.locale) ||
 		typeof raw.globals.enabled !== 'boolean' ||
+		('showHud' in raw.globals && raw.globals.showHud !== false) ||
 		!isCombo(raw.globals.toggleCombo) ||
 		!isCombo(raw.globals.helpCombo) ||
 		!isNonEmptyString(raw.globalDefaultProfileId) ||
@@ -280,12 +283,15 @@ export type BindIssueKind = 'in-profile' | 'global-collision' | 'unmapped';
  *   - 'in-profile':       `inputId` + `currentActionKey` (produced at EDIT time
  *                          by `inProfileConflict`, NOT by `validateBindPlan`).
  */
+export type GlobalCollisionKind = 'toggle' | 'help';
+export type GlobalCollisionResult = GlobalCollisionKind | 'both' | null;
+
 export interface BindIssue {
 	kind: BindIssueKind;
 	inputId?: string;
 	actionKey?: string;
 	currentActionKey?: string;
-	comboKind?: 'toggle' | 'help';
+	comboKind?: GlobalCollisionKind;
 	message?: string;
 }
 
@@ -441,12 +447,14 @@ function normalizeGlobals(raw: unknown): Globals {
 	const src = isRecord(raw) ? raw : {};
 	const cfg = normalizeConfig({
 		enabled: src.enabled,
+		showHud: src.showHud,
 		locale: src.locale,
 		toggleCombo: src.toggleCombo,
 		helpCombo: src.helpCombo,
 	});
 	return {
 		enabled: cfg.enabled,
+		...(cfg.showHud ? {} : { showHud: false }),
 		locale: cfg.locale,
 		toggleCombo: cfg.toggleCombo,
 		helpCombo: cfg.helpCombo,
@@ -543,6 +551,7 @@ export function projectProfileConfig(state: ProfilesState, profileId: string): C
 	const profile = state.profiles.find((p) => p.id === profileId) ?? state.profiles[0];
 	return normalizeConfig({
 		enabled: state.globals.enabled,
+		showHud: state.globals.showHud ?? true,
 		locale: state.globals.locale,
 		sensitivity: profile.sensitivity,
 		smoothing: profile.smoothing,
@@ -944,6 +953,7 @@ export function migrateLegacyConfig(rawConfig: unknown): ProfilesState {
 		seenGames: {},
 		globals: {
 			enabled: cfg.enabled,
+			...(cfg.showHud ? {} : { showHud: false }),
 			locale: cfg.locale,
 			toggleCombo: cfg.toggleCombo,
 			helpCombo: cfg.helpCombo,
@@ -956,10 +966,11 @@ export function migrateLegacyConfig(rawConfig: unknown): ProfilesState {
  * Returns typed issues for the two save-time concerns:
  *
  *   - 'global-collision' (BLOCKING): an inputId in the profile equals a global
- *     combo's `code`. The conservative rule is `inputId === combo.code` —
- *     modifiers are intentionally ignored, because a bare key press would fire
- *     BOTH the bind and the global shortcut (double-trigger). Mouse/Wheel input
- *     ids can never equal a keyboard combo code, so they're naturally excluded.
+ *     combo's `code` AND every modifier required by that combo is reachable via
+ *     a binding/activation in the same profile (so an unmodified shortcut always
+ *     collides, while a modified shortcut like `Shift+F9` collides when both
+ *     `F9` and `ShiftLeft`/`ShiftRight` are bound). Mouse/Wheel input ids can
+ *     never equal a keyboard combo code, so they're naturally excluded.
  *     One issue per offending combo (`comboKind: 'toggle' | 'help'`).
  *
  *   - 'unmapped' (BLOCKING): a controller action in the registry has no input
@@ -973,16 +984,21 @@ export function migrateLegacyConfig(rawConfig: unknown): ProfilesState {
  */
 export function validateBindPlan(draftGlobals: Globals, draftProfile: Profile): BindIssue[] {
 	const issues: BindIssue[] = [];
+	const profileInputs = profileInputSet(draftProfile.bindings, draftProfile.mouseLStickInput);
 
-	// Global-shortcut collisions (blocking). Single source of truth: globalCollision.
-	// Controller bindings and mouse→LStick activation share the same bare-code rule.
+	// Global-shortcut collisions (blocking). Single source of truth: globalCollisions.
+	// Controller bindings and mouse→LStick activation share the same reachability rule.
 	for (const inputId of Object.keys(draftProfile.bindings)) {
-		const comboKind = globalCollision(draftGlobals, inputId);
-		if (comboKind) issues.push({ kind: 'global-collision', inputId, comboKind });
+		for (const comboKind of globalCollisions(draftGlobals, inputId, profileInputs)) {
+			issues.push({ kind: 'global-collision', inputId, comboKind });
+		}
 	}
 	if (draftProfile.mouseLStickInput) {
-		const comboKind = globalCollision(draftGlobals, draftProfile.mouseLStickInput);
-		if (comboKind) {
+		for (const comboKind of globalCollisions(
+			draftGlobals,
+			draftProfile.mouseLStickInput,
+			profileInputs,
+		)) {
 			issues.push({
 				kind: 'global-collision',
 				inputId: draftProfile.mouseLStickInput,
@@ -1008,18 +1024,77 @@ export function validateBindPlan(draftGlobals: Globals, draftProfile: Profile): 
  * `inputId` is already bound to a DIFFERENT action (so the UI can confirm the
  * reassignment), else null (the input is free or already drives this action).
  */
+export function profileInputSet(
+	bindings: Record<string, unknown>,
+	mouseLStickInput?: unknown,
+): Set<string> {
+	const inputs = new Set(Object.keys(bindings));
+	if (typeof mouseLStickInput === 'string' && mouseLStickInput) inputs.add(mouseLStickInput);
+	return inputs;
+}
+
+function isUnmodifiedCombo(combo: Combo): boolean {
+	return !combo.ctrl && !combo.alt && !combo.shift && !combo.meta;
+}
+
+function hasAnyInput(set: ReadonlySet<string>, left: string, right: string): boolean {
+	return set.has(left) || set.has(right);
+}
+
+function comboModifiersReachable(combo: Combo, boundInputs: ReadonlySet<string>): boolean {
+	if (combo.ctrl && !hasAnyInput(boundInputs, 'ControlLeft', 'ControlRight')) return false;
+	if (combo.alt && !hasAnyInput(boundInputs, 'AltLeft', 'AltRight')) return false;
+	if (combo.shift && !hasAnyInput(boundInputs, 'ShiftLeft', 'ShiftRight')) return false;
+	if (combo.meta && !hasAnyInput(boundInputs, 'MetaLeft', 'MetaRight')) return false;
+	return true;
+}
+
+function comboCollidesWithInput(
+	combo: Combo,
+	inputId: string,
+	boundInputs?: ReadonlySet<string>,
+): boolean {
+	if (inputId !== combo.code) return false;
+	if (isUnmodifiedCombo(combo)) return true;
+	if (!boundInputs) return false;
+	return comboModifiersReachable(combo, boundInputs);
+}
+
+/**
+ * Return every global shortcut (`toggle` and/or `help`) whose `code` matches
+ * `inputId` and whose modifier keys (if any) are also bound in `profileInputs`.
+ */
+export function globalCollisions(
+	globals: Globals,
+	inputId: string,
+	profileInputs?: Iterable<string>,
+): GlobalCollisionKind[] {
+	const boundSet =
+		profileInputs === undefined
+			? undefined
+			: profileInputs instanceof Set
+				? (profileInputs as ReadonlySet<string>)
+				: new Set(profileInputs);
+	const hits: GlobalCollisionKind[] = [];
+	if (comboCollidesWithInput(globals.toggleCombo, inputId, boundSet)) hits.push('toggle');
+	if (comboCollidesWithInput(globals.helpCombo, inputId, boundSet)) hits.push('help');
+	return hits;
+}
+
 /**
  * The ONE rule for a global-shortcut collision, shared by `validateBindPlan`
  * (profiles.ts), the options editor's `commitBinding` (SettingsPage), and the
- * import paths (`bundleFromImport` + single-profile `applyConfigToDraft`). An
- * inputId equal to a global combo's `code` is a collision because a bare key
- * press would fire BOTH the bind and the global shortcut. Returns which combo it
- * collides with (toggle wins if both share a code), else null.
+ * import paths (`bundleFromImport` + single-profile `applyConfigToDraft`).
+ * Returns `'toggle'`, `'help'`, `'both'` (when both collide), or `null`.
  */
-export function globalCollision(globals: Globals, inputId: string): 'toggle' | 'help' | null {
-	if (inputId === globals.toggleCombo.code) return 'toggle';
-	if (inputId === globals.helpCombo.code) return 'help';
-	return null;
+export function globalCollision(
+	globals: Globals,
+	inputId: string,
+	profileInputs?: Iterable<string>,
+): GlobalCollisionResult {
+	const hits = globalCollisions(globals, inputId, profileInputs);
+	if (hits.length === 2) return 'both';
+	return hits[0] ?? null;
 }
 
 export function inProfileConflict(

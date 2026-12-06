@@ -11,7 +11,7 @@
 		open: boolean;
 		locale: Locale;
 		inputLabel: string;
-		comboKind: 'toggle' | 'help';
+		comboKind: 'toggle' | 'help' | 'both';
 		onClose: () => void;
 	}
 
@@ -21,9 +21,11 @@
 
 	const title = $derived(m.opt_global_block_title({}, { locale }));
 	const shortcutLabel = $derived(
-		comboKind === 'toggle'
-			? m.opt_shortcut_toggle({}, { locale })
-			: m.opt_shortcut_help({}, { locale }),
+		comboKind === 'both'
+			? `${m.opt_shortcut_toggle({}, { locale })} / ${m.opt_shortcut_help({}, { locale })}`
+			: comboKind === 'toggle'
+				? m.opt_shortcut_toggle({}, { locale })
+				: m.opt_shortcut_help({}, { locale }),
 	);
 	const body = $derived(
 		m.opt_global_block_body(

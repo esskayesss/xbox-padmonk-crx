@@ -8,13 +8,15 @@
 	interface Props {
 		bindings: Bindings;
 		locale: Locale;
+		layoutMap?: ReadonlyMap<string, string>;
 		disabled: boolean;
 		capturingId: string | null;
 		onToggleCapture: (action: Action, id: string) => void;
 		onUnbind: (inputId: string) => void;
 	}
 
-	let { bindings, locale, disabled, capturingId, onToggleCapture, onUnbind }: Props = $props();
+	let { bindings, locale, layoutMap, disabled, capturingId, onToggleCapture, onUnbind }: Props =
+		$props();
 
 	const groups = $derived(groupsForOptions(locale));
 
@@ -59,12 +61,15 @@
 						<span
 							class="bg-pad-chip border-pad-border inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-sm"
 						>
-							<b class="text-pad-key font-semibold">{prettyInput(id, locale)}</b>
+							<b class="text-pad-key font-semibold">{prettyInput(id, locale, layoutMap)}</b>
 							<button
 								type="button"
 								class="chip-x text-pad-danger cursor-pointer font-bold"
 								title={m.opt_unbind({}, { locale })}
-								aria-label={m.opt_unbind_aria({ input: prettyInput(id, locale) }, { locale })}
+								aria-label={m.opt_unbind_aria(
+									{ input: prettyInput(id, locale, layoutMap) },
+									{ locale },
+								)}
 								{disabled}
 								onclick={() => onUnbind(id)}>×</button
 							>

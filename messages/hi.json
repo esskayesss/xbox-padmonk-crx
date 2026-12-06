@@ -270,5 +270,15 @@
 	"opt_mapping_bulk_reset_title": "सभी मैपिंग रीसेट करें?",
 	"opt_mapping_bulk_reset_body": "{count} गेम के प्रोफ़ाइल असाइनमेंट को ग्लोबल डिफ़ॉल्ट पर रीसेट करें? पंजीकृत गेम और कवर रखे जाएंगे।",
 	"opt_mapping_bulk_reset_confirm": "सब रीसेट करें",
-	"opt_mapping_bulk_reset_cancel": "रद्द करें"
+	"opt_mapping_bulk_reset_cancel": "रद्द करें",
+	"input_meta_left": "बायाँ Meta",
+	"input_meta_right": "दायाँ Meta",
+	"popup_show_hud": "HUD दिखाएँ",
+	"opt_show_hud_label": "गेम में HUD दिखाएँ",
+	"opt_show_hud_desc": "खेलते समय नीचे-बाएँ स्थिति बॉक्स दिखाता है। मिनिमैप साफ़ रखने के लिए आप इसे गेम में समेट सकते हैं या यहाँ छिपा सकते हैं।",
+	"hud_collapse": "HUD समेटें",
+	"hud_expand": "HUD फैलाएँ",
+	"popup_copy_diagnostics": "डायग्नोस्टिक्स कॉपी करें",
+	"popup_diagnostics_copied": "कॉपी हो गया ✓",
+	"popup_diagnostics_failed": "कॉपी विफल"
 }

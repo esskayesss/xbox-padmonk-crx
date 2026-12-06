@@ -1,11 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import { CONTROLLER_ACTIONS, actionKey } from '../src/core/controller-actions';
-import { inProfileConflict, normalizeProfilesState, validateBindPlan } from '../src/core/profiles';
+import {
+	globalCollision,
+	globalCollisions,
+	inProfileConflict,
+	normalizeProfilesState,
+	profileInputSet,
+	validateBindPlan,
+} from '../src/core/profiles';
 import type { Globals, Profile, ProfilesState } from '../src/core/profiles';
 import type { Bindings } from '../src/core/types';
 
 function baseState(): ProfilesState {
-	return normalizeProfilesState(undefined); // one fully-bound "Default", globals F8/F9
+	return normalizeProfilesState(undefined); // one fully-bound "Default", globals F8 / Shift+F9
 }
 
 function draftFrom(state: ProfilesState, bindings: Bindings): Profile {
@@ -13,19 +20,85 @@ function draftFrom(state: ProfilesState, bindings: Bindings): Profile {
 }
 
 describe('validateBindPlan global-collision', () => {
-	it('flags an inputId equal to the toggle combo code (F8) as comboKind toggle', () => {
+	it('flags an inputId equal to an unmodified toggle combo code (F8) as comboKind toggle', () => {
 		const s = baseState();
-		const globals: Globals = s.globals; // toggle F8 / help F9
+		const globals: Globals = s.globals; // toggle F8 / help Shift+F9
 		const draft = draftFrom(s, { ...s.profiles[0].bindings, F8: { t: 'b', i: 0 } });
 		const issues = validateBindPlan(globals, draft);
 		expect(issues).toContainEqual({ kind: 'global-collision', inputId: 'F8', comboKind: 'toggle' });
 	});
 
-	it('flags an inputId equal to the help combo code (F9) as comboKind help', () => {
+	it('flags an inputId equal to an unmodified help combo code (F9) as comboKind help', () => {
 		const s = baseState();
+		const globals: Globals = {
+			...s.globals,
+			helpCombo: { code: 'F9', ctrl: false, alt: false, shift: false, meta: false },
+		};
 		const draft = draftFrom(s, { ...s.profiles[0].bindings, F9: { t: 'b', i: 1 } });
-		const issues = validateBindPlan(s.globals, draft);
+		const issues = validateBindPlan(globals, draft);
 		expect(issues).toContainEqual({ kind: 'global-collision', inputId: 'F9', comboKind: 'help' });
+	});
+
+	it('collides a modified global combo ONLY when all its modifier keys are also bound in the profile', () => {
+		const s = baseState();
+		const globals: Globals = {
+			...s.globals,
+			toggleCombo: { code: 'KeyT', ctrl: true, alt: false, shift: true, meta: false },
+			helpCombo: { code: 'F9', ctrl: false, alt: false, shift: true, meta: false },
+		};
+
+		// Without bound modifiers, modified shortcuts do not collide with bare keys.
+		expect(globalCollision(globals, 'KeyT')).toBeNull();
+		expect(globalCollision(globals, 'F9')).toBeNull();
+
+		// Default bindings include ShiftLeft (L3), so Shift+F9 IS reachable and collides with F9.
+		const defaultWithF9 = { ...s.profiles[0].bindings, F9: { t: 'b' as const, i: 1 } };
+		expect(globalCollision(globals, 'F9', profileInputSet(defaultWithF9))).toBe('help');
+		expect(validateBindPlan(globals, draftFrom(s, defaultWithF9))).toContainEqual({
+			kind: 'global-collision',
+			inputId: 'F9',
+			comboKind: 'help',
+		});
+
+		// With ShiftLeft unbound (remapped to KeyV), Shift+F9 is NOT reachable via game binds.
+		const noShift = { ...s.profiles[0].bindings };
+		delete noShift.ShiftLeft;
+		noShift.KeyV = { t: 'b', i: 10 };
+		noShift.F9 = { t: 'b', i: 1 };
+		expect(globalCollision(globals, 'F9', profileInputSet(noShift))).toBeNull();
+		expect(
+			validateBindPlan(globals, draftFrom(s, noShift)).some((i) => i.kind === 'global-collision'),
+		).toBe(false);
+
+		// Ctrl+Shift+KeyT collides when BOTH ControlLeft and ShiftLeft are bound, not with ShiftLeft alone.
+		const withKeyTNoCtrl = { ...s.profiles[0].bindings };
+		delete withKeyTNoCtrl.ControlLeft;
+		withKeyTNoCtrl.KeyC = { t: 'b', i: 1 };
+		withKeyTNoCtrl.KeyT = { t: 'b', i: 0 };
+		expect(globalCollision(globals, 'KeyT', profileInputSet(withKeyTNoCtrl))).toBeNull();
+
+		const withKeyTAndBothMods = { ...s.profiles[0].bindings, KeyT: { t: 'b' as const, i: 0 } };
+		expect(globalCollision(globals, 'KeyT', profileInputSet(withKeyTAndBothMods))).toBe('toggle');
+		expect(validateBindPlan(globals, draftFrom(s, withKeyTAndBothMods))).toContainEqual({
+			kind: 'global-collision',
+			inputId: 'KeyT',
+			comboKind: 'toggle',
+		});
+	});
+
+	it('reports both toggle and help when both share an unmodified code', () => {
+		const s = baseState();
+		const globals: Globals = {
+			...s.globals,
+			toggleCombo: { code: 'F8', ctrl: false, alt: false, shift: false, meta: false },
+			helpCombo: { code: 'F8', ctrl: false, alt: false, shift: false, meta: false },
+		};
+		expect(globalCollisions(globals, 'F8')).toEqual(['toggle', 'help']);
+		expect(globalCollision(globals, 'F8')).toBe('both');
+		const draft = draftFrom(s, { ...s.profiles[0].bindings, F8: { t: 'b', i: 0 } });
+		const issues = validateBindPlan(globals, draft);
+		expect(issues).toContainEqual({ kind: 'global-collision', inputId: 'F8', comboKind: 'toggle' });
+		expect(issues).toContainEqual({ kind: 'global-collision', inputId: 'F8', comboKind: 'help' });
 	});
 });
 
@@ -107,15 +180,42 @@ describe('mouse→LStick activation conflict surfaces', () => {
 		});
 	});
 
-	it('validateBindPlan flags mouseLStickInput colliding with global help', () => {
+	it('validateBindPlan flags mouseLStickInput colliding with unmodified global help', () => {
 		const s = baseState();
+		const globals: Globals = {
+			...s.globals,
+			helpCombo: { code: 'F9', ctrl: false, alt: false, shift: false, meta: false },
+		};
 		const draft: Profile = { ...s.profiles[0], mouseLStickInput: 'F9' };
-		const issues = validateBindPlan(s.globals, draft);
+		const issues = validateBindPlan(globals, draft);
 		expect(issues).toContainEqual({
 			kind: 'global-collision',
 			inputId: 'F9',
 			comboKind: 'help',
 		});
+	});
+
+	it('validateBindPlan flags mouseLStickInput colliding with Shift+F9 iff Shift is also bound', () => {
+		const s = baseState();
+		// Default bindings include ShiftLeft -> L3, so F9 + ShiftLeft reaches Shift+F9
+		const collidingDraft: Profile = { ...s.profiles[0], mouseLStickInput: 'F9' };
+		expect(validateBindPlan(s.globals, collidingDraft)).toContainEqual({
+			kind: 'global-collision',
+			inputId: 'F9',
+			comboKind: 'help',
+		});
+
+		// Once ShiftLeft is unbound/remapped, Shift+F9 is unreachable via profile bindings
+		const remappedBindings = { ...s.profiles[0].bindings };
+		delete remappedBindings.ShiftLeft;
+		remappedBindings.KeyV = { t: 'b', i: 10 };
+		const cleanDraft: Profile = {
+			...s.profiles[0],
+			bindings: remappedBindings,
+			mouseLStickInput: 'F9',
+		};
+		const cleanIssues = validateBindPlan(s.globals, cleanDraft);
+		expect(cleanIssues.some((i) => i.kind === 'global-collision')).toBe(false);
 	});
 });
 

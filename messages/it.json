@@ -270,5 +270,15 @@
 	"opt_mapping_bulk_reset_title": "Reimpostare tutte le mappature?",
 	"opt_mapping_bulk_reset_body": "Reimpostare le assegnazioni di profilo per {count} giochi sul valore globale predefinito? I giochi registrati e le copertine saranno mantenuti.",
 	"opt_mapping_bulk_reset_confirm": "Reimposta tutto",
-	"opt_mapping_bulk_reset_cancel": "Annulla"
+	"opt_mapping_bulk_reset_cancel": "Annulla",
+	"input_meta_left": "Meta sin.",
+	"input_meta_right": "Meta des.",
+	"popup_show_hud": "Mostra HUD",
+	"opt_show_hud_label": "Mostra HUD in gioco",
+	"opt_show_hud_desc": "Mostra il riquadro di stato in basso a sinistra durante il gioco. Puoi ridurlo in gioco o nasconderlo qui per non coprire la minimappa.",
+	"hud_collapse": "Comprimi HUD",
+	"hud_expand": "Espandi HUD",
+	"popup_copy_diagnostics": "Copia diagnostica",
+	"popup_diagnostics_copied": "Copiato ✓",
+	"popup_diagnostics_failed": "Copia non riuscita"
 }

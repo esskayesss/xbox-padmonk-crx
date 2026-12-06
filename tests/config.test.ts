@@ -38,6 +38,7 @@ describe('DEFAULT_CONFIG', () => {
 
 	it('scalar defaults match the spec', () => {
 		expect(DEFAULT_CONFIG.enabled).toBe(true);
+		expect(DEFAULT_CONFIG.showHud).toBe(true);
 		expect(DEFAULT_CONFIG.sensitivity).toBe(0.0144);
 		expect(DEFAULT_CONFIG.smoothing).toBe(0.12);
 		expect(DEFAULT_CONFIG.aimMin).toBe(0.12);
@@ -57,7 +58,7 @@ describe('DEFAULT_CONFIG', () => {
 			code: 'F9',
 			ctrl: false,
 			alt: false,
-			shift: false,
+			shift: true,
 			meta: false,
 		});
 	});
@@ -170,6 +171,11 @@ describe('normalizeConfig', () => {
 		expect(normalizeConfig({ mouseLStickInput: ' ' }).mouseLStickInput).toBeNull();
 		expect(normalizeConfig({ mouseLStickInput: 12 }).mouseLStickInput).toBeNull();
 		expect(normalizeConfig({ mouseLStickMode: 'weird' }).mouseLStickMode).toBe('hold');
+	});
+	it('normalizes showHud to boolean defaulting to true', () => {
+		expect(normalizeConfig({ showHud: false }).showHud).toBe(false);
+		expect(normalizeConfig({ showHud: true }).showHud).toBe(true);
+		expect(normalizeConfig({ showHud: 'no' }).showHud).toBe(true);
 	});
 });
 

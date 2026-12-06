@@ -66,6 +66,12 @@ describe('comboLabel', () => {
 			'F9',
 		);
 	});
+	it('labels a modified combo using layoutMap when provided', () => {
+		const azerty = new Map<string, string>([['KeyW', 'z']]);
+		expect(
+			comboLabel({ code: 'KeyW', ctrl: true, alt: false, shift: false, meta: false }, 'en', azerty),
+		).toBe('Ctrl+Z');
+	});
 });
 
 describe('comboMatches', () => {
@@ -82,14 +88,37 @@ describe('comboMatches', () => {
 		expect(comboMatches(combo, ev('KeyP', { ctrl: true, shift: true }))).toBe(false);
 	});
 
-	it('a modifier-key-alone combo does not self-match (faithful legacy quirk)', () => {
-		// comboFromEvent strips the modifier when the key IS the modifier, so the
-		// stored combo has shift:false while any real ShiftLeft event has
-		// shiftKey:true — the two never match. Matches legacy inject.js behavior.
-		const combo = comboFromEvent(ev('ShiftLeft', { shift: true }));
-		expect(combo.shift).toBe(false);
+	it('round-trips bare modifier hotkeys (Shift/Ctrl/Alt/Meta) while rejecting extra modifiers', () => {
+		const pairs: Array<[string, 'ctrl' | 'alt' | 'shift' | 'meta']> = [
+			['ShiftLeft', 'shift'],
+			['ShiftRight', 'shift'],
+			['ControlLeft', 'ctrl'],
+			['ControlRight', 'ctrl'],
+			['AltLeft', 'alt'],
+			['AltRight', 'alt'],
+			['MetaLeft', 'meta'],
+			['MetaRight', 'meta'],
+		];
+		for (const [code, mod] of pairs) {
+			const combo = comboFromEvent(ev(code, { [mod]: true }));
+			expect(combo[mod]).toBe(false);
+			expect(comboMatches(combo, ev(code, { [mod]: true }))).toBe(true);
+			expect(comboMatches(combo, ev(code))).toBe(true);
+			const other = mod === 'ctrl' ? 'alt' : 'ctrl';
+			expect(comboMatches(combo, ev(code, { [mod]: true, [other]: true }))).toBe(false);
+		}
+	});
+
+	it('matches modified modifier combos such as Ctrl+ShiftLeft', () => {
+		const combo = comboFromEvent(ev('ShiftLeft', { shift: true, ctrl: true }));
+		expect(combo).toEqual({
+			code: 'ShiftLeft',
+			ctrl: true,
+			alt: false,
+			shift: false,
+			meta: false,
+		});
+		expect(comboMatches(combo, ev('ShiftLeft', { shift: true, ctrl: true }))).toBe(true);
 		expect(comboMatches(combo, ev('ShiftLeft', { shift: true }))).toBe(false);
-		// It only matches a (physically impossible) ShiftLeft event with no shift.
-		expect(comboMatches(combo, ev('ShiftLeft'))).toBe(true);
 	});
 });

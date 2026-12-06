@@ -9,6 +9,7 @@
 	interface Props {
 		globals: Globals;
 		locale: Locale;
+		layoutMap?: ReadonlyMap<string, string>;
 		dirty: boolean;
 		error: string | null;
 		/** Blocks draft fields/capture. */
@@ -17,6 +18,7 @@
 		saveDisabled?: boolean;
 		capturing: ComboCapture;
 		onEnabledChange: (value: boolean) => void;
+		onShowHudChange: (value: boolean) => void;
 		onLocaleChange: (value: Locale) => void;
 		onToggleCapture: (kind: Exclude<ComboCapture, null>) => void;
 		onSave: () => void | Promise<void>;
@@ -25,19 +27,21 @@
 	let {
 		globals,
 		locale,
+		layoutMap,
 		dirty,
 		error,
 		disabled,
 		saveDisabled = false,
 		capturing,
 		onEnabledChange,
+		onShowHudChange,
 		onLocaleChange,
 		onToggleCapture,
 		onSave,
 	}: Props = $props();
 
-	const toggleLabel = $derived(comboLabel(globals.toggleCombo, locale));
-	const helpLabel = $derived(comboLabel(globals.helpCombo, locale));
+	const toggleLabel = $derived(comboLabel(globals.toggleCombo, locale, layoutMap));
+	const helpLabel = $derived(comboLabel(globals.helpCombo, locale, layoutMap));
 
 	function captureLabel(kind: Exclude<ComboCapture, null>, label: string): string {
 		return capturing === kind ? m.opt_capture_combo({}, { locale }) : label;
@@ -89,6 +93,25 @@
 				checked={globals.enabled}
 				{disabled}
 				onchange={(event) => onEnabledChange(event.currentTarget.checked)}
+			/>
+		</div>
+
+		<div>
+			<label for="settings-showHud" class="text-pad-text/85 block font-semibold"
+				>{m.opt_show_hud_label({}, { locale })}</label
+			>
+			<p class="text-pad-muted mt-1 text-xs leading-snug">
+				{m.opt_show_hud_desc({}, { locale })}
+			</p>
+		</div>
+		<div>
+			<input
+				id="settings-showHud"
+				type="checkbox"
+				class="accent-pad-accent"
+				checked={globals.showHud ?? true}
+				{disabled}
+				onchange={(event) => onShowHudChange(event.currentTarget.checked)}
 			/>
 		</div>
 

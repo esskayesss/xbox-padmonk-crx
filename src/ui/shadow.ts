@@ -34,8 +34,8 @@
 //   - Compiled Tailwind CSS is imported as a string via `?inline` and injected
 //     into a `<style>` inside the shadow root — NOT a page-level `<style>`.
 //     This isolates from the page and dodges page `style-src` CSP.
-//   - Bahnschrift loads directly from Xbox CDN via `@font-face`. Local sources
-//     load first; CDN failure degrades to the Segoe UI/system fallback stack.
+//   - Uses a clean local/system font stack with zero external CDN requests.
+//   - Hosts reparent cleanly into `document.fullscreenElement` on fullscreenchange.
 //
 // =====================================================================
 
@@ -48,22 +48,29 @@ import type { Bindings, Combo } from '../core/types';
 import type { Locale } from '../core/i18n';
 // Compiled Tailwind + theme tokens as a string (CSP-safe shadow injection).
 import compiledCss from './styles/theme.css?inline';
+import {
+	HOST_ATTR,
+	HUD_HOST_SELECTOR,
+	HUD_HOST_VALUE,
+	OVERLAY_HOST_SELECTOR,
+	OVERLAY_HOST_VALUE,
+	SHADOW_FONT_FAMILY,
+	TOAST_HOST_SELECTOR,
+	TOAST_HOST_VALUE,
+	attachFullscreenReparenting,
+	isPadm0nkUiEvent,
+} from './shadow-host';
 
-/** Attribute used to identify our shadow hosts in composedPath. */
-export const HOST_ATTR = 'data-padmonk';
-export const HUD_HOST_VALUE = 'hud';
-export const OVERLAY_HOST_VALUE = 'overlay';
-export const TOAST_HOST_VALUE = 'toast';
-export const HUD_HOST_SELECTOR = `[${HOST_ATTR}="${HUD_HOST_VALUE}"]`;
-export const OVERLAY_HOST_SELECTOR = `[${HOST_ATTR}="${OVERLAY_HOST_VALUE}"]`;
-
-const BAHNSCHRIFT_CDN_URL =
-	'https://assets.play.xbox.com/playxbox/static/media/Bahnschrift.30b0e116.woff';
-
-/** Readable when local and CDN font sources are unavailable. */
-const FONT_FAMILY = `"Bahnschrift", "Segoe UI", system-ui, sans-serif`;
-
-const BAHNSCHRIFT_FONT_FACE = `@font-face{font-family:"Bahnschrift";font-style:normal;font-weight:600;font-stretch:normal;font-display:swap;src:local("Bahnschrift"),local("Bahnschrift Regular"),url("${BAHNSCHRIFT_CDN_URL}") format("woff");}`;
+export {
+	HOST_ATTR,
+	HUD_HOST_SELECTOR,
+	HUD_HOST_VALUE,
+	OVERLAY_HOST_SELECTOR,
+	OVERLAY_HOST_VALUE,
+	TOAST_HOST_SELECTOR,
+	TOAST_HOST_VALUE,
+	isPadm0nkUiEvent,
+};
 
 /** A live handle returned by mountHud / mountOverlay. */
 export interface MountHandle<P> {
@@ -81,6 +88,10 @@ export type HudProps = {
 	iconUrl: string;
 	/** Active UI language. */
 	locale: Locale;
+	/** False when the user hides the passive bottom-left HUD dock. */
+	showHud: boolean;
+	/** Optional layout-aware physical-to-printed key map. */
+	layoutMap?: ReadonlyMap<string, string>;
 	toggleCombo: Combo;
 	helpCombo: Combo;
 	enabled: boolean;
@@ -102,6 +113,8 @@ export type OverlayProps = {
 	open: boolean;
 	/** Active UI language. */
 	locale: Locale;
+	/** Optional layout-aware physical-to-printed key map. */
+	layoutMap?: ReadonlyMap<string, string>;
 	bindings: Bindings;
 	bindIconBase: string;
 	/** Recolored Xbox controller art (center pad-map). */
@@ -149,23 +162,6 @@ export type HudMountOptions = HudProps;
 export type OverlayMountOptions = OverlayProps;
 export type ToastMountOptions = ToastProps;
 
-/**
- * True when an event originated inside one of our shadow hosts. P6 uses this
- * (via composedPath) to skip pointer-lock / game-bind for HUD/overlay clicks.
- */
-export function isPadm0nkUiEvent(e: Event): boolean {
-	const path = typeof e.composedPath === 'function' ? e.composedPath() : [];
-	for (const node of path) {
-		if (
-			node instanceof HTMLElement &&
-			(node.matches?.(HUD_HOST_SELECTOR) || node.matches?.(OVERLAY_HOST_SELECTOR))
-		) {
-			return true;
-		}
-	}
-	return false;
-}
-
 /** Build the `<style>` text: compiled Tailwind + font contract + base. */
 function buildStyleText(): string {
 	// Scoped reset + font on the root wrapper. Colors come only from theme tokens.
@@ -174,8 +170,8 @@ function buildStyleText(): string {
 	// effect inside a shadow root. Without it, var() is guaranteed-invalid and
 	// border-style computes to `none` (visible widths, invisible borders). Seed it
 	// as a normal inherited custom property so every descendant utility works.
-	const base = `:host{all:initial}.padmonk-ui{font-family:${FONT_FAMILY};--tw-border-style:solid;}`;
-	return `${BAHNSCHRIFT_FONT_FACE}\n${compiledCss}\n${base}`;
+	const base = `:host{all:initial}.padmonk-ui{font-family:${SHADOW_FONT_FAMILY};--tw-border-style:solid;}`;
+	return `${compiledCss}\n${base}`;
 }
 
 /**
@@ -207,22 +203,13 @@ function createShadowHost(hostValue: string): {
 	return { host, root, target };
 }
 
-/** Append a host to <body> (or document element if body not ready yet). */
-function attachHost(host: HTMLElement): void {
-	(document.body ?? document.documentElement).appendChild(host);
-}
-
-/**
- * Generic: mount a Svelte component into a fresh shadow host with reactive
- * props. mountHud/mountOverlay are thin typed wrappers over this.
- */
 function mountInShadow<P extends Record<string, any>>(
 	ComponentCtor: Component<P>,
 	hostValue: string,
 	initialProps: P,
 ): MountHandle<P> {
 	const { host, root, target } = createShadowHost(hostValue);
-	attachHost(host);
+	const detachFullscreen = attachFullscreenReparenting(host, document);
 
 	const box = createPropsBox<P>(initialProps);
 	const instance = mount(ComponentCtor, { target, props: box.props });
@@ -257,6 +244,7 @@ function mountInShadow<P extends Record<string, any>>(
 			if (destroyed) return;
 			destroyed = true;
 			pendingPatch = null;
+			detachFullscreen();
 			unmount(instance);
 			host.remove();
 		},

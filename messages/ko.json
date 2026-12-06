@@ -270,5 +270,15 @@
 	"opt_mapping_bulk_reset_title": "모든 매핑을 초기화할까요?",
 	"opt_mapping_bulk_reset_body": "{count}개 게임의 프로필 할당을 전역 기본값으로 초기화할까요? 등록된 게임과 커버는 유지됩니다.",
 	"opt_mapping_bulk_reset_confirm": "모두 초기화",
-	"opt_mapping_bulk_reset_cancel": "취소"
+	"opt_mapping_bulk_reset_cancel": "취소",
+	"input_meta_left": "왼쪽 Meta",
+	"input_meta_right": "오른쪽 Meta",
+	"popup_show_hud": "HUD 표시",
+	"opt_show_hud_label": "게임 내 HUD 표시",
+	"opt_show_hud_desc": "플레이 중 왼쪽 아래 상태 상자를 표시합니다. 게임에서 접거나 여기에서 숨겨 미니맵을 가리지 않게 할 수 있습니다.",
+	"hud_collapse": "HUD 접기",
+	"hud_expand": "HUD 펼치기",
+	"popup_copy_diagnostics": "진단 정보 복사",
+	"popup_diagnostics_copied": "복사됨 ✓",
+	"popup_diagnostics_failed": "복사 실패"
 }

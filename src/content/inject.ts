@@ -52,6 +52,12 @@ import {
 	isInteractiveClickTarget,
 } from './surface-gate';
 import { isActiveGamePath } from './page-match';
+import {
+	DIAGNOSTICS_SNAPSHOT,
+	GET_DIAGNOSTICS,
+	type MainDiagnosticsSnapshot,
+} from '../shared/diagnostics';
+import { subscribeKeyboardLayout } from '../shared/keyboard-layout';
 
 declare global {
 	interface Window {
@@ -78,6 +84,7 @@ function main(): void {
 	let controllerUrl = '';
 	let overlayOpen = false;
 	let gotConfig = false;
+	let layoutMap: ReadonlyMap<string, string> | undefined = undefined;
 
 	// Overlay profile context. Defaults keep off-game documents valid.
 	let profiles: { id: string; name: string }[] = [];
@@ -126,6 +133,8 @@ function main(): void {
 	const hudProps = (): HudProps => ({
 		iconUrl,
 		locale: config.locale,
+		showHud: config.showHud,
+		layoutMap,
 		toggleCombo: config.toggleCombo,
 		helpCombo: config.helpCombo,
 		enabled: config.enabled,
@@ -139,6 +148,7 @@ function main(): void {
 	const overlayProps = (): OverlayProps => ({
 		open: overlayOpen,
 		locale: config.locale,
+		layoutMap,
 		bindings: config.bindings,
 		bindIconBase,
 		controllerUrl,
@@ -187,6 +197,10 @@ function main(): void {
 	// the URL and refresh when we enter/leave /play/launch/... or /stream/...
 	// (a full reload isn't guaranteed). 1s latency is plenty for a passive opacity change.
 	if (isTopFrame) {
+		subscribeKeyboardLayout((map) => {
+			layoutMap = map;
+			refreshUi();
+		});
 		let lastHref = location.href;
 		setInterval(() => {
 			if (location.href === lastHref) return;
@@ -438,6 +452,35 @@ function main(): void {
 		if (e.source !== window) return;
 		const d = e.data as { __padmonk?: string; config?: unknown } & Record<string, unknown>;
 		if (!d) return;
+		if (
+			d.__padmonk === GET_DIAGNOSTICS &&
+			typeof d.requestId === 'string' &&
+			d.requestId.length > 0 &&
+			d.requestId.length <= 64
+		) {
+			const fsEl =
+				document.fullscreenElement ??
+				(document as Document & { webkitFullscreenElement?: Element | null })
+					.webkitFullscreenElement ??
+				null;
+			const snapshotPayload: MainDiagnosticsSnapshot = {
+				virtualPad: {
+					connected: state.connected,
+					virtualIndex: state.virtualIndex,
+				},
+				effectiveEnabled: config.enabled,
+				nativeSuppressed: nativeRuntime.status().autoSuppressed,
+				pointerLock: pointerLock.getDiagnostics(),
+				blockingDialogVisible: hasBlockingPageDialog(document),
+				fullscreenActive: fsEl !== null,
+				overlayOpen,
+			};
+			window.postMessage(
+				{ __padmonk: DIAGNOSTICS_SNAPSHOT, requestId: d.requestId, snapshot: snapshotPayload },
+				'*',
+			);
+			return;
+		}
 		if (d.__padmonk === 'toast') {
 			// Auto-load toast: bump the id so an identical profile/game retriggers it.
 			const profileName = typeof d.profileName === 'string' ? d.profileName : '';

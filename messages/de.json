@@ -270,5 +270,15 @@
 	"opt_mapping_bulk_reset_title": "Alle Zuordnungen zurücksetzen?",
 	"opt_mapping_bulk_reset_body": "Profilzuweisungen für {count} Spiele auf den globalen Standard zurücksetzen? Registrierte Spiele und Cover bleiben erhalten.",
 	"opt_mapping_bulk_reset_confirm": "Alle zurücksetzen",
-	"opt_mapping_bulk_reset_cancel": "Abbrechen"
+	"opt_mapping_bulk_reset_cancel": "Abbrechen",
+	"input_meta_left": "L-Meta",
+	"input_meta_right": "R-Meta",
+	"popup_show_hud": "HUD anzeigen",
+	"opt_show_hud_label": "HUD im Spiel anzeigen",
+	"opt_show_hud_desc": "Zeigt das Statusfeld unten links beim Spielen an. Du kannst es im Spiel einklappen oder hier ausblenden, um Minikarten freizuhalten.",
+	"hud_collapse": "HUD einklappen",
+	"hud_expand": "HUD ausklappen",
+	"popup_copy_diagnostics": "Diagnose kopieren",
+	"popup_diagnostics_copied": "Kopiert ✓",
+	"popup_diagnostics_failed": "Kopieren fehlgeschlagen"
 }

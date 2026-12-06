@@ -1,11 +1,12 @@
 import { normalizeConfig } from '../core/config';
 import { configToProfile } from '../core/profile';
-import { globalCollision, type Globals, type Profile } from '../core/profiles';
+import { globalCollision, profileInputSet, type Globals, type Profile } from '../core/profiles';
 import type { Config } from '../core/types';
 
 export function configFromDraft(globals: Globals, profile: Profile): Config {
 	return normalizeConfig({
 		enabled: globals.enabled,
+		showHud: globals.showHud ?? true,
 		locale: globals.locale,
 		sensitivity: profile.sensitivity,
 		smoothing: profile.smoothing,
@@ -42,19 +43,22 @@ export function importedDraftValues(cfg: Config): {
 } {
 	const globals: Globals = {
 		enabled: cfg.enabled,
+		...(cfg.showHud ? {} : { showHud: false }),
 		locale: cfg.locale,
 		toggleCombo: cfg.toggleCombo,
 		helpCombo: cfg.helpCombo,
 	};
 	const bindings = { ...cfg.bindings };
+	const profileInputs = profileInputSet(bindings, cfg.mouseLStickInput);
 	for (const inputId of Object.keys(bindings)) {
-		if (globalCollision(globals, inputId)) delete bindings[inputId];
+		if (globalCollision(globals, inputId, profileInputs)) delete bindings[inputId];
 	}
 	// Match controller-binding sanitation: strip activation when it collides with
-	// imported global toggle/help (bare-code rule).
+	// imported global toggle/help (reachability rule).
 	const mouseLStickInput =
 		cfg.mouseLStickInput &&
-		(globalCollision(globals, cfg.mouseLStickInput) || bindings[cfg.mouseLStickInput])
+		(globalCollision(globals, cfg.mouseLStickInput, profileInputs) ||
+			bindings[cfg.mouseLStickInput])
 			? null
 			: cfg.mouseLStickInput;
 	return {

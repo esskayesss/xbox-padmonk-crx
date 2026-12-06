@@ -20,23 +20,46 @@ export function comboFromEvent(e: KeyboardEvent): Combo {
 }
 
 /** Render a combo as "Ctrl+Alt+Shift+Meta+Key" in that fixed order. */
-export function comboLabel(combo: Combo, locale: Locale = baseLocale): string {
+export function comboLabel(
+	combo: Combo,
+	locale: Locale = baseLocale,
+	layoutMap?: ReadonlyMap<string, string>,
+): string {
 	const parts: string[] = [];
 	if (combo.ctrl) parts.push(m.combo_ctrl({}, { locale }));
 	if (combo.alt) parts.push(m.combo_alt({}, { locale }));
 	if (combo.shift) parts.push(m.combo_shift({}, { locale }));
 	if (combo.meta) parts.push(m.combo_meta({}, { locale }));
-	parts.push(prettyInput(combo.code, locale));
+	parts.push(prettyInput(combo.code, locale, layoutMap));
 	return parts.join('+');
 }
 
-/** True when a keyboard event exactly matches a combo (code + all modifiers). */
+function isSelfModifier(code: string, mod: 'ctrl' | 'alt' | 'shift' | 'meta'): boolean {
+	switch (mod) {
+		case 'ctrl':
+			return code === 'ControlLeft' || code === 'ControlRight';
+		case 'alt':
+			return code === 'AltLeft' || code === 'AltRight';
+		case 'shift':
+			return code === 'ShiftLeft' || code === 'ShiftRight';
+		case 'meta':
+			return code === 'MetaLeft' || code === 'MetaRight';
+	}
+}
+
+/** True when a keyboard event exactly matches a combo (code + non-self modifiers). */
 export function comboMatches(combo: Combo, e: KeyboardEvent): boolean {
+	if (e.code !== combo.code) return false;
+	// Mirror comboFromEvent: ignore the modifier flag corresponding to e.code
+	// itself so bare modifier hotkeys (e.g. ShiftLeft) match when pressed.
+	const ctrl = Boolean(e.ctrlKey) && !isSelfModifier(e.code, 'ctrl');
+	const alt = Boolean(e.altKey) && !isSelfModifier(e.code, 'alt');
+	const shift = Boolean(e.shiftKey) && !isSelfModifier(e.code, 'shift');
+	const meta = Boolean(e.metaKey) && !isSelfModifier(e.code, 'meta');
 	return (
-		e.code === combo.code &&
-		Boolean(e.ctrlKey) === Boolean(combo.ctrl) &&
-		Boolean(e.altKey) === Boolean(combo.alt) &&
-		Boolean(e.shiftKey) === Boolean(combo.shift) &&
-		Boolean(e.metaKey) === Boolean(combo.meta)
+		ctrl === Boolean(combo.ctrl) &&
+		alt === Boolean(combo.alt) &&
+		shift === Boolean(combo.shift) &&
+		meta === Boolean(combo.meta)
 	);
 }

@@ -270,5 +270,15 @@
 	"opt_mapping_bulk_reset_title": "Zresetować wszystkie mapowania?",
 	"opt_mapping_bulk_reset_body": "Zresetować przypisania profili dla {count} gier do globalnego domyślnego? Zarejestrowane gry i okładki zostaną zachowane.",
 	"opt_mapping_bulk_reset_confirm": "Zresetuj wszystko",
-	"opt_mapping_bulk_reset_cancel": "Anuluj"
+	"opt_mapping_bulk_reset_cancel": "Anuluj",
+	"input_meta_left": "L-Meta",
+	"input_meta_right": "P-Meta",
+	"popup_show_hud": "Pokaż HUD",
+	"opt_show_hud_label": "Pokaż HUD w grze",
+	"opt_show_hud_desc": "Wyświetla panel stanu w lewym dolnym rogu podczas gry. Możesz go zwinąć w grze lub ukryć tutaj, aby nie zasłaniał minimapy.",
+	"hud_collapse": "Zwiń HUD",
+	"hud_expand": "Rozwiń HUD",
+	"popup_copy_diagnostics": "Kopiuj diagnostykę",
+	"popup_diagnostics_copied": "Skopiowano ✓",
+	"popup_diagnostics_failed": "Kopiowanie nie powiodło się"
 }

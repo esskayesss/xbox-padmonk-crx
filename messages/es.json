@@ -270,5 +270,15 @@
 	"opt_mapping_bulk_reset_title": "¿Restablecer todas las asignaciones?",
 	"opt_mapping_bulk_reset_body": "¿Restablecer las asignaciones de perfil de {count} juegos al valor global predeterminado? Se conservarán los juegos registrados y las portadas.",
 	"opt_mapping_bulk_reset_confirm": "Restablecer todo",
-	"opt_mapping_bulk_reset_cancel": "Cancelar"
+	"opt_mapping_bulk_reset_cancel": "Cancelar",
+	"input_meta_left": "Meta izq.",
+	"input_meta_right": "Meta der.",
+	"popup_show_hud": "Mostrar HUD",
+	"opt_show_hud_label": "Mostrar HUD en el juego",
+	"opt_show_hud_desc": "Muestra el cuadro de estado abajo a la izquierda al jugar. También puedes contraerlo en el juego u ocultarlo aquí para despejar el minimapa.",
+	"hud_collapse": "Contraer HUD",
+	"hud_expand": "Expandir HUD",
+	"popup_copy_diagnostics": "Copiar diagnóstico",
+	"popup_diagnostics_copied": "Copiado ✓",
+	"popup_diagnostics_failed": "Error al copiar"
 }

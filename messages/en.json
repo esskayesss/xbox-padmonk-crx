@@ -270,5 +270,15 @@
 	"opt_mouse_lstick_mode_hold": "Hold",
 	"opt_mouse_lstick_mode_toggle": "Toggle",
 	"hud_mouse_lstick_on": "LStick mouse ON",
-	"hud_mouse_lstick_off": "LStick mouse"
+	"hud_mouse_lstick_off": "LStick mouse",
+	"input_meta_left": "L-Meta",
+	"input_meta_right": "R-Meta",
+	"popup_show_hud": "Show HUD",
+	"opt_show_hud_label": "Show in-game HUD",
+	"opt_show_hud_desc": "Display the bottom-left status box while playing. You can also collapse it in-game or hide it here to keep minimaps clear.",
+	"hud_collapse": "Collapse HUD",
+	"hud_expand": "Expand HUD",
+	"popup_copy_diagnostics": "Copy diagnostics",
+	"popup_diagnostics_copied": "Copied ✓",
+	"popup_diagnostics_failed": "Copy failed"
 }

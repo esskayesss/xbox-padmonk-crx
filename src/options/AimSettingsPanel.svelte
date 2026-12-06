@@ -18,6 +18,7 @@
 		config: Config;
 		profile: Profile;
 		locale: Locale;
+		layoutMap?: ReadonlyMap<string, string>;
 		disabled: boolean;
 		capturingActivation: boolean;
 		onNumberChange: (key: AimSettingKey, raw: string) => void;
@@ -31,6 +32,7 @@
 		config,
 		profile,
 		locale,
+		layoutMap,
 		disabled,
 		capturingActivation,
 		onNumberChange,
@@ -153,13 +155,15 @@
 			<span
 				class="bg-pad-chip border-pad-border inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-sm"
 			>
-				<b class="text-pad-key font-semibold">{prettyInput(profile.mouseLStickInput, locale)}</b>
+				<b class="text-pad-key font-semibold"
+					>{prettyInput(profile.mouseLStickInput, locale, layoutMap)}</b
+				>
 				<button
 					type="button"
 					class="chip-x text-pad-danger cursor-pointer font-bold"
 					title={m.opt_unbind({}, { locale })}
 					aria-label={m.opt_unbind_aria(
-						{ input: prettyInput(profile.mouseLStickInput, locale) },
+						{ input: prettyInput(profile.mouseLStickInput, locale, layoutMap) },
 						{ locale },
 					)}
 					{disabled}

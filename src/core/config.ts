@@ -12,6 +12,7 @@ export type MouseLStickMode = 'hold' | 'toggle';
 /** Built once; bindings derived from the controller-actions registry. */
 export const DEFAULT_CONFIG: Config = {
 	enabled: true,
+	showHud: true,
 	locale: baseLocale,
 	sensitivity: 0.0144,
 	smoothing: 0.12,
@@ -22,7 +23,8 @@ export const DEFAULT_CONFIG: Config = {
 	mouseLStickInput: null,
 	mouseLStickMode: 'hold',
 	toggleCombo: { code: 'F8', ctrl: false, alt: false, shift: false, meta: false },
-	helpCombo: { code: 'F9', ctrl: false, alt: false, shift: false, meta: false },
+	// Shift+F9 avoids xCloud's stream HUD ("Press F9 to view remaining playtime").
+	helpCombo: { code: 'F9', ctrl: false, alt: false, shift: true, meta: false },
 	bindings: buildDefaultBindings(),
 };
 
@@ -128,6 +130,7 @@ export function normalizeConfig(raw: unknown): Config {
 
 	return {
 		enabled: bool(src.enabled, DEFAULT_CONFIG.enabled),
+		showHud: bool(src.showHud, DEFAULT_CONFIG.showHud),
 		locale: coerceLocale(src.locale),
 		sensitivity: num(
 			src.sensitivity,

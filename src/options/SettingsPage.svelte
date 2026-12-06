@@ -6,11 +6,13 @@
 	import { bundleFromImport, profileToConfig, profilesToBundle } from '../core/profile';
 	import {
 		createProfile,
-		globalCollision,
+		globalCollisions,
 		inProfileConflict,
 		normalizeProfilesState,
+		profileInputSet,
 		resolveProfileId,
 		validateBindPlan,
+		type GlobalCollisionKind,
 		type Globals,
 		type Profile,
 		type ProfilesMutationCommand,
@@ -19,6 +21,7 @@
 	import { comboFromEvent } from '../core/combos';
 	import { prettyInput } from '../core/labels';
 	import { m } from '../core/i18n';
+	import { subscribeKeyboardLayout } from '../shared/keyboard-layout';
 	import {
 		importProfiles,
 		mutateProfiles,
@@ -86,6 +89,7 @@
 	let globalsGeneration = 0;
 	let profileGeneration = 0;
 	let ready = $state(false);
+	let layoutMap = $state<ReadonlyMap<string, string> | undefined>(undefined);
 
 	const locale = $derived(draftGlobals.locale);
 	const bindsComplete = $derived(allBindsConfigured(draftProfile.bindings));
@@ -100,7 +104,11 @@
 		| null;
 	let capturing = $state<Capturing>(null);
 
-	let globalModal = $state<{ open: boolean; inputLabel: string; comboKind: 'toggle' | 'help' }>({
+	let globalModal = $state<{
+		open: boolean;
+		inputLabel: string;
+		comboKind: 'toggle' | 'help' | 'both';
+	}>({
 		open: false,
 		inputLabel: '',
 		comboKind: 'toggle',
@@ -331,17 +339,44 @@
 		syncProfileDirty();
 	}
 
+	function findEditGlobalCollision(inputId: string): 'toggle' | 'help' | 'both' | null {
+		// Edit-time warning is conservative: either durable globals or unsaved
+		// global draft can become active before this profile draft is saved.
+		// Check both `inputId` and any already-bound global combo codes whose
+		// modifiers become reachable once `inputId` is added to the profile.
+		const nextInputs = profileInputSet(
+			$state.snapshot(draftProfile.bindings),
+			draftProfile.mouseLStickInput,
+		);
+		nextInputs.add(inputId);
+
+		const candidates = new Set<string>([inputId]);
+		for (const g of [committedGlobals, draftGlobals]) {
+			if (nextInputs.has(g.toggleCombo.code)) candidates.add(g.toggleCombo.code);
+			if (nextInputs.has(g.helpCombo.code)) candidates.add(g.helpCombo.code);
+		}
+
+		const hits = new Set<GlobalCollisionKind>();
+		for (const candidate of candidates) {
+			for (const kind of globalCollisions(committedGlobals, candidate, nextInputs)) hits.add(kind);
+			for (const kind of globalCollisions(draftGlobals, candidate, nextInputs)) hits.add(kind);
+		}
+		if (hits.size === 2) return 'both';
+		return hits.has('toggle') ? 'toggle' : hits.has('help') ? 'help' : null;
+	}
+
 	function commitBinding(inputId: string): void {
 		if (editLocked || capturing?.kind !== 'binding') return;
 		const action = capturing.action;
 		capturing = null;
 
-		// Edit-time warning is conservative: either durable globals or unsaved
-		// global draft can become active before this profile draft is saved.
-		const comboKind =
-			globalCollision(committedGlobals, inputId) ?? globalCollision(draftGlobals, inputId);
+		const comboKind = findEditGlobalCollision(inputId);
 		if (comboKind) {
-			globalModal = { open: true, inputLabel: prettyInput(inputId, locale), comboKind };
+			globalModal = {
+				open: true,
+				inputLabel: prettyInput(inputId, locale, layoutMap),
+				comboKind,
+			};
 			return;
 		}
 
@@ -350,7 +385,7 @@
 			pendingBind = { inputId, action, clearActivation: true };
 			conflict = {
 				open: true,
-				inputLabel: prettyInput(inputId, locale),
+				inputLabel: prettyInput(inputId, locale, layoutMap),
 				currentActionKey: 'mouseLStick',
 				newActionKey: actionKey(action),
 			};
@@ -366,7 +401,7 @@
 			pendingBind = { inputId, action };
 			conflict = {
 				open: true,
-				inputLabel: prettyInput(inputId, locale),
+				inputLabel: prettyInput(inputId, locale, layoutMap),
 				currentActionKey: reuse.currentActionKey,
 				newActionKey: actionKey(action),
 			};
@@ -381,10 +416,13 @@
 		capturing = null;
 		if (!isValidMouseLStickInput(inputId)) return;
 
-		const comboKind =
-			globalCollision(committedGlobals, inputId) ?? globalCollision(draftGlobals, inputId);
+		const comboKind = findEditGlobalCollision(inputId);
 		if (comboKind) {
-			globalModal = { open: true, inputLabel: prettyInput(inputId, locale), comboKind };
+			globalModal = {
+				open: true,
+				inputLabel: prettyInput(inputId, locale, layoutMap),
+				comboKind,
+			};
 			return;
 		}
 
@@ -393,7 +431,7 @@
 			pendingActivation = { inputId, clearBinding: true };
 			conflict = {
 				open: true,
-				inputLabel: prettyInput(inputId, locale),
+				inputLabel: prettyInput(inputId, locale, layoutMap),
 				currentActionKey: actionKey(existing),
 				newActionKey: 'mouseLStick',
 			};
@@ -487,6 +525,12 @@
 		globalsGeneration++;
 		globalsDirty = true;
 	}
+	function setShowHud(value: boolean): void {
+		if (editLocked) return;
+		draftGlobals.showHud = value ? undefined : false;
+		globalsGeneration++;
+		globalsDirty = true;
+	}
 	function setLocale(value: Locale): void {
 		if (editLocked) return;
 		draftGlobals.locale = value;
@@ -501,15 +545,23 @@
 		const plans: Profile[] = [...pstate.profiles, $state.snapshot(draftProfile) as Profile];
 		for (const p of plans) {
 			const issues = validateBindPlan(submittedGlobals, p);
-			const hit = issues.find((i) => i.kind === 'global-collision');
-			if (hit) {
+			const collisions = issues.filter((i) => i.kind === 'global-collision');
+			if (collisions.length > 0) {
+				const first = collisions[0]!;
+				const inputId = first.inputId ?? '';
+				const kinds = new Set(
+					collisions.filter((i) => i.inputId === inputId).map((i) => i.comboKind),
+				);
+				const shortcut =
+					kinds.has('toggle') && kinds.has('help')
+						? `${m.opt_shortcut_toggle({}, { locale })} / ${m.opt_shortcut_help({}, { locale })}`
+						: first.comboKind === 'help'
+							? m.opt_shortcut_help({}, { locale })
+							: m.opt_shortcut_toggle({}, { locale });
 				globalError = m.opt_global_block_body(
 					{
-						input: prettyInput(hit.inputId ?? '', locale),
-						shortcut:
-							hit.comboKind === 'help'
-								? m.opt_shortcut_help({}, { locale })
-								: m.opt_shortcut_toggle({}, { locale }),
+						input: prettyInput(inputId, locale, layoutMap),
+						shortcut,
 					},
 					{ locale },
 				);
@@ -563,12 +615,19 @@
 		// Profile save persists only profile data. Validate durable globals, never
 		// unrelated unsaved global draft, so discard cannot create a collision.
 		const issues = validateBindPlan($state.snapshot(committedGlobals) as Globals, submittedProfile);
-		const collision = issues.find((i) => i.kind === 'global-collision');
-		if (collision) {
+		const collisions = issues.filter((i) => i.kind === 'global-collision');
+		if (collisions.length > 0) {
+			const first = collisions[0]!;
+			const inputId = first.inputId ?? '';
+			const kinds = new Set(
+				collisions.filter((i) => i.inputId === inputId).map((i) => i.comboKind),
+			);
+			const comboKind =
+				kinds.has('toggle') && kinds.has('help') ? 'both' : (first.comboKind ?? 'toggle');
 			globalModal = {
 				open: true,
-				inputLabel: prettyInput(collision.inputId ?? '', locale),
-				comboKind: collision.comboKind ?? 'toggle',
+				inputLabel: prettyInput(inputId, locale, layoutMap),
+				comboKind,
 			};
 			return;
 		}
@@ -804,6 +863,9 @@
 				console.error('padmonk: settings initialization failed:', error);
 			}
 		})();
+		const unsubLayout = subscribeKeyboardLayout((map) => {
+			layoutMap = map;
+		});
 		const unsub = onProfilesChanged(acceptStorageAuthority);
 
 		const onKey = (e: KeyboardEvent): void => {
@@ -854,6 +916,7 @@
 		return () => {
 			onImportPendingChange(false);
 			onSavePendingChange(false);
+			unsubLayout();
 			unsub();
 			if (savedTimer) clearTimeout(savedTimer);
 			window.removeEventListener('keydown', onKey, true);
@@ -911,12 +974,14 @@
 <GlobalSettingsCard
 	globals={draftGlobals}
 	{locale}
+	{layoutMap}
 	dirty={globalsDirty}
 	error={globalError}
 	disabled={editLocked}
 	saveDisabled={actionLocked}
 	capturing={capturing?.kind === 'toggle' || capturing?.kind === 'help' ? capturing.kind : null}
 	onEnabledChange={setEnabled}
+	onShowHudChange={setShowHud}
 	onLocaleChange={setLocale}
 	onToggleCapture={toggleGlobalCapture}
 	onSave={saveGlobal}
@@ -967,6 +1032,7 @@
 	<BindingsEditor
 		bindings={draftProfile.bindings}
 		{locale}
+		{layoutMap}
 		disabled={editLocked}
 		capturingId={capturing?.kind === 'binding' ? capturing.id : null}
 		onToggleCapture={toggleBindingCapture}
@@ -976,6 +1042,7 @@
 		config={draftConfig}
 		profile={draftProfile}
 		{locale}
+		{layoutMap}
 		disabled={editLocked}
 		capturingActivation={capturing?.kind === 'activation'}
 		onNumberChange={setNumber}

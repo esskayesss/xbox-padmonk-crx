@@ -1,7 +1,7 @@
 import type { BindingDelta, Globals, Profile, ProfilePatch } from '../core/profiles';
 import type { Bindings } from '../core/types';
 
-const GLOBAL_KEYS = ['enabled', 'locale', 'toggleCombo', 'helpCombo'] as const;
+const GLOBAL_KEYS = ['enabled', 'showHud', 'locale', 'toggleCombo', 'helpCombo'] as const;
 const PROFILE_KEYS = [
 	'sensitivity',
 	'smoothing',
@@ -21,6 +21,12 @@ function same(left: unknown, right: unknown): boolean {
 export function globalsPatch(base: Globals, draft: Globals): Partial<Globals> {
 	const patch: Partial<Globals> = {};
 	for (const key of GLOBAL_KEYS) {
+		if (key === 'showHud') {
+			const baseVal = base.showHud ?? true;
+			const draftVal = draft.showHud ?? true;
+			if (baseVal !== draftVal) patch.showHud = draftVal;
+			continue;
+		}
 		if (!same(base[key], draft[key])) Object.assign(patch, { [key]: structuredClone(draft[key]) });
 	}
 	return patch;

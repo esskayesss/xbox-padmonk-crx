@@ -18,7 +18,7 @@
 	// Colors come from theme tokens (text-pad-*/bg-pad-*); gradients, glows,
 	// aspect-ratio, and absolute positioning use inline var(--color-pad-*)/rgba
 	// matched to the legacy CSS — no raw hex.
-	import { prettyInput } from '../../core/labels';
+	import { formatLeftStickLabel, prettyInput } from '../../core/labels';
 	import { actionEq, allBindsConfigured } from '../../core/controller-actions';
 	import { m, t } from '../../core/i18n';
 	import ProfileSelect from './ProfileSelect.svelte';
@@ -28,6 +28,7 @@
 	interface Props {
 		open: boolean;
 		locale: Locale;
+		layoutMap?: ReadonlyMap<string, string>;
 		bindings: Bindings;
 		bindIconBase: string;
 		controllerUrl: string;
@@ -50,6 +51,7 @@
 	let {
 		open,
 		locale,
+		layoutMap,
 		bindings,
 		bindIconBase,
 		controllerUrl,
@@ -69,11 +71,12 @@
 		onSaveAsDefault,
 	}: Props = $props();
 
-	/** A rail/system row: either a bound action or a static INFO value. */
+	/** A rail/system row: a bound action, dynamic Left Stick summary, or static INFO value. */
 	type Row = {
 		icon: string;
 		labelKey: MessageKey;
 		action?: Action;
+		leftStick?: boolean;
 		valueKey?: MessageKey;
 		dpad?: boolean;
 	};
@@ -84,7 +87,7 @@
 		{
 			icon: 'left-stick.svg',
 			labelKey: 'overlay_left_stick',
-			valueKey: 'overlay_left_stick_value',
+			leftStick: true,
 		},
 		{ icon: 'left-stick-press.svg', labelKey: 'overlay_l3', action: { t: 'b', i: 10 } },
 		{ icon: 'dpad-up.svg', labelKey: 'overlay_dpad_up', action: { t: 'b', i: 12 }, dpad: true },
@@ -151,11 +154,26 @@
 						class="bg-pad-chip border-pad-border inline-flex max-w-full items-center rounded-sm border px-1.5 py-0.5"
 					>
 						<span class="text-pad-key truncate font-semibold {compact ? 'text-2xs' : 'text-xs'}"
-							>{prettyInput(id, locale)}</span
+							>{prettyInput(id, locale, layoutMap)}</span
 						>
 					</span>
 				{/each}
 			</div>
+		{:else}
+			<span class="text-pad-muted mt-1 block {compact ? 'text-2xs' : 'text-xs'} tracking-wide"
+				>{m.overlay_unmapped({}, { locale })}</span
+			>
+		{/if}
+	{:else if row.leftStick}
+		{@const stickLabel = formatLeftStickLabel(bindings, locale, layoutMap)}
+		{#if stickLabel}
+			<span
+				class="bg-pad-chip border-pad-border inline-flex max-w-full items-center rounded-sm border px-1.5 py-0.5"
+			>
+				<span class="text-pad-key truncate font-semibold {compact ? 'text-2xs' : 'text-xs'}"
+					>{stickLabel}</span
+				>
+			</span>
 		{:else}
 			<span class="text-pad-muted mt-1 block {compact ? 'text-2xs' : 'text-xs'} tracking-wide"
 				>{m.overlay_unmapped({}, { locale })}</span
@@ -172,14 +190,15 @@
 	<!-- Backdrop: pointer-events on (host is click-through); click closes. -->
 	<div
 		class="pad-backdrop pointer-events-auto fixed inset-0 grid place-items-center p-4"
-		onpointerdowncapture={stop}
-		onmousedowncapture={stop}
-		onmouseupcapture={stop}
+		onpointerdown={stop}
+		onmousedown={stop}
+		onmouseup={stop}
 		onwheel={(e) => {
 			e.preventDefault();
 			e.stopPropagation();
 		}}
 		onclick={(e) => {
+			e.stopPropagation();
 			if (e.target === e.currentTarget) onClose();
 		}}
 		onkeydown={(e) => {
@@ -190,9 +209,9 @@
 		<!-- Panel -->
 		<div
 			class="text-pad-text pad-panel-bg pad-binds-panel border-pad-accent/40 select-none overflow-auto rounded-lg border p-5"
-			onpointerdowncapture={stop}
-			onmousedowncapture={stop}
-			onmouseupcapture={stop}
+			onpointerdown={stop}
+			onmousedown={stop}
+			onmouseup={stop}
 			role="dialog"
 			aria-modal="true"
 			aria-label={m.overlay_title({}, { locale })}

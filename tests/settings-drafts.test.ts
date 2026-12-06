@@ -148,4 +148,25 @@ describe('settings draft patches', () => {
 			[deletedId]: base.bindings[deletedId],
 		});
 	});
+
+	it('diffs and rebases showHud toggles accurately across omitted true and explicit false', () => {
+		const state = normalizeProfilesState(undefined);
+		const base = structuredClone(state.globals); // showHud omitted (true)
+		expect(globalsPatch(base, { ...base, showHud: true })).toEqual({});
+		expect(globalsPatch(base, { ...base, showHud: false })).toEqual({ showHud: false });
+
+		const hiddenBase: Globals = { ...base, showHud: false };
+		expect(globalsPatch(hiddenBase, { ...hiddenBase, showHud: undefined })).toEqual({
+			showHud: true,
+		});
+
+		const rebased = rebaseGlobalsDraft(
+			base,
+			{ ...base, showHud: false },
+			{ ...base, enabled: false },
+		);
+		expect(rebased.dirty).toBe(true);
+		expect(rebased.draft.enabled).toBe(false);
+		expect(rebased.draft.showHud).toBe(false);
+	});
 });

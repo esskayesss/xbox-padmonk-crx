@@ -42,7 +42,7 @@ const PROFILE_PATCH_KEYS = [
 	'mouseLStickInput',
 	'mouseLStickMode',
 ] as const;
-const GLOBAL_PATCH_KEYS = ['enabled', 'locale', 'toggleCombo', 'helpCombo'] as const;
+const GLOBAL_PATCH_KEYS = ['enabled', 'showHud', 'locale', 'toggleCombo', 'helpCombo'] as const;
 const PROFILE_KEYS = [
 	'id',
 	'name',
@@ -131,6 +131,7 @@ function isGlobalsPatch(value: unknown): value is Partial<Globals> {
 	}
 	return (
 		(!('enabled' in value) || typeof value.enabled === 'boolean') &&
+		(!('showHud' in value) || typeof value.showHud === 'boolean') &&
 		(!('locale' in value) || isSupportedLocale(value.locale)) &&
 		(!('toggleCombo' in value) || isCombo(value.toggleCombo)) &&
 		(!('helpCombo' in value) || isCombo(value.helpCombo))

@@ -270,5 +270,15 @@
 	"opt_mapping_bulk_reset_title": "Réinitialiser tous les mappages ?",
 	"opt_mapping_bulk_reset_body": "Réinitialiser les attributions de profil de {count} jeux à la valeur par défaut globale ? Les jeux enregistrés et les jaquettes seront conservés.",
 	"opt_mapping_bulk_reset_confirm": "Tout réinitialiser",
-	"opt_mapping_bulk_reset_cancel": "Annuler"
+	"opt_mapping_bulk_reset_cancel": "Annuler",
+	"input_meta_left": "Meta gauche",
+	"input_meta_right": "Meta droite",
+	"popup_show_hud": "Afficher le HUD",
+	"opt_show_hud_label": "Afficher le HUD en jeu",
+	"opt_show_hud_desc": "Affiche la boîte d’état en bas à gauche en jeu. Vous pouvez aussi la réduire en jeu ou la masquer ici pour dégager la minicarte.",
+	"hud_collapse": "Réduire le HUD",
+	"hud_expand": "Développer le HUD",
+	"popup_copy_diagnostics": "Copier le diagnostic",
+	"popup_diagnostics_copied": "Copié ✓",
+	"popup_diagnostics_failed": "Échec de copie"
 }

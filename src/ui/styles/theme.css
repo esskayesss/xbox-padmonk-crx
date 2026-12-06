@@ -22,7 +22,7 @@
  */
 @theme {
 	/* Type — Bahnschrift first, matching the shadow UI fallback stack. */
-	--font-sans: 'Bahnschrift', 'Segoe UI', system-ui, sans-serif;
+	--font-sans: 'Bahnschrift', 'DIN Alternate', system-ui, sans-serif;
 	--font-mono: 'Cascadia Mono', 'Consolas', ui-monospace, monospace;
 
 	/* Palette — single source of color truth. */

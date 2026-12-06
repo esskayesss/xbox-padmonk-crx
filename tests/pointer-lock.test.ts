@@ -238,4 +238,50 @@ describe('createPointerLockCoordinator', () => {
 		h.coord.exitOwnLock();
 		expect(h.exitCalls).toHaveLength(0);
 	});
+
+	it('tracks local diagnostics for lock state, ownership, target tag, request count, and errors', async () => {
+		const h = createHarness();
+		expect(h.coord.getDiagnostics()).toEqual({
+			locked: false,
+			ownsLock: false,
+			lockTargetTag: null,
+			lockRequestCount: 0,
+			lockErrorCount: 0,
+			lastLockError: null,
+		});
+
+		h.setRequestImpl(() => {
+			const err = new Error('denied');
+			err.name = 'NotAllowedError';
+			return Promise.reject(err);
+		});
+		h.coord.scheduleDeferredLock();
+		await vi.runAllTimersAsync();
+		// Browser error event firing immediately after rejection preserves NotAllowedError.
+		h.coord.handlePointerLockError();
+		expect(h.coord.getDiagnostics()).toEqual({
+			locked: false,
+			ownsLock: false,
+			lockTargetTag: null,
+			lockRequestCount: 1,
+			lockErrorCount: 2,
+			lastLockError: 'NotAllowedError',
+		});
+
+		h.setNow(5000);
+		h.setRequestImpl(() => {
+			h.setLockedElement(htmlEl);
+			return Promise.resolve();
+		});
+		h.coord.scheduleDeferredLock();
+		await vi.runAllTimersAsync();
+		expect(h.coord.getDiagnostics()).toEqual({
+			locked: true,
+			ownsLock: true,
+			lockTargetTag: 'html',
+			lockRequestCount: 2,
+			lockErrorCount: 2,
+			lastLockError: 'NotAllowedError',
+		});
+	});
 });

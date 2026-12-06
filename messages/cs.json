@@ -270,5 +270,15 @@
 	"opt_mapping_bulk_reset_title": "Obnovit všechna přiřazení?",
 	"opt_mapping_bulk_reset_body": "Obnovit přiřazení profilů pro {count} her na globální výchozí? Registrované hry a obaly zůstanou zachovány.",
 	"opt_mapping_bulk_reset_confirm": "Obnovit vše",
-	"opt_mapping_bulk_reset_cancel": "Zrušit"
+	"opt_mapping_bulk_reset_cancel": "Zrušit",
+	"input_meta_left": "L-Meta",
+	"input_meta_right": "P-Meta",
+	"popup_show_hud": "Zobrazit HUD",
+	"opt_show_hud_label": "Zobrazit HUD ve hře",
+	"opt_show_hud_desc": "Zobrazí stavové okno vlevo dole během hraní. Můžete ho sbalit ve hře nebo skrýt zde, aby nezakrývalo minimapu.",
+	"hud_collapse": "Sbalit HUD",
+	"hud_expand": "Rozbalit HUD",
+	"popup_copy_diagnostics": "Kopírovat diagnostiku",
+	"popup_diagnostics_copied": "Zkopírováno ✓",
+	"popup_diagnostics_failed": "Kopírování selhalo"
 }

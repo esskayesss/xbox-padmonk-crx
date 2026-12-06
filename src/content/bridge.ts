@@ -37,7 +37,17 @@ import {
 import { SelectionCoordinator } from './selection-coordinator';
 import { explicitOverrideForDocument } from './tab-profile-resolution';
 import { parseMainBridgeCommand } from './bridge-command';
+import { comboLabel } from '../core/combos';
+import { normalizeConfig } from '../core/config';
 import type { Config } from '../core/types';
+import {
+	DIAGNOSTICS_SNAPSHOT,
+	GET_DIAGNOSTICS,
+	parseMainDiagnosticsSnapshot,
+	sanitizeDiagnosticsPath,
+	type MainDiagnosticsSnapshot,
+	type TabDiagnosticsSnapshot,
+} from '../shared/diagnostics';
 
 /**
  * Payload posted to MAIN: resolved Config, assets, profile list, and current
@@ -417,6 +427,14 @@ function teardownOnInvalidation(): void {
 	cancelMetadataSession();
 	unsubscribeProfiles?.();
 	unsubscribeProfiles = null;
+	if (runtimeMessageListener) {
+		try {
+			chrome.runtime?.onMessage?.removeListener?.(runtimeMessageListener);
+		} catch {
+			/* ignore */
+		}
+		runtimeMessageListener = null;
+	}
 }
 
 /** Serialize session writes so a newer explicit selection always writes last. */
@@ -804,3 +822,93 @@ navPollInterval = setInterval(() => {
 // Store-change watch: any Options/popup edit re-resolves this tab and re-posts.
 // resolveAndPost reads fresh state itself, so we ignore the callback's argument.
 unsubscribeProfiles = onProfilesChanged(() => scheduleResolve(false));
+
+// Local-only diagnostics request from Popup ("Copy diagnostics").
+let diagnosticsSeq = 0;
+function requestMainDiagnostics(timeoutMs = 500): Promise<MainDiagnosticsSnapshot | null> {
+	return new Promise((resolve) => {
+		const requestId = `diag-${Date.now()}-${++diagnosticsSeq}`;
+		let settled = false;
+		const cleanup = (): void => {
+			window.removeEventListener('message', onMessage);
+			clearTimeout(timer);
+		};
+		const finish = (result: MainDiagnosticsSnapshot | null): void => {
+			if (settled) return;
+			settled = true;
+			cleanup();
+			resolve(result);
+		};
+		const onMessage = (event: MessageEvent): void => {
+			if (event.source !== window) return;
+			const data = event.data as Record<string, unknown> | null;
+			if (!data || data.__padmonk !== DIAGNOSTICS_SNAPSHOT || data.requestId !== requestId) {
+				return;
+			}
+			finish(parseMainDiagnosticsSnapshot(data.snapshot));
+		};
+		const timer = setTimeout(() => finish(null), timeoutMs);
+		window.addEventListener('message', onMessage);
+		window.postMessage({ __padmonk: GET_DIAGNOSTICS, requestId }, '*');
+	});
+}
+
+function buildTabDiagnosticsReport(main: MainDiagnosticsSnapshot | null): TabDiagnosticsSnapshot {
+	const cfg =
+		pstate && activeProfileId
+			? projectProfileConfig(pstate, activeProfileId)
+			: normalizeConfig(undefined);
+	const activeProfileName =
+		pstate?.profiles.find((p) => p.id === activeProfileId)?.name ??
+		pstate?.profiles[0]?.name ??
+		'Default';
+	let extensionVersion = 'unknown';
+	try {
+		extensionVersion = chrome.runtime?.getManifest?.().version ?? 'unknown';
+	} catch {
+		extensionVersion = 'unknown';
+	}
+	const { host, pathname } = sanitizeDiagnosticsPath({
+		host: location.host,
+		pathname: location.pathname,
+	});
+	return {
+		matchedTab: true,
+		extensionVersion,
+		host,
+		pathname,
+		productId,
+		activeProfileName,
+		durableEnabled: cfg.enabled,
+		showHud: cfg.showHud,
+		lockPointerOnClick: cfg.lockPointerOnClick,
+		locale: cfg.locale,
+		toggleCombo: comboLabel(cfg.toggleCombo, 'en'),
+		helpCombo: comboLabel(cfg.helpCombo, 'en'),
+		main,
+	};
+}
+
+let runtimeMessageListener:
+	| ((
+			msg: unknown,
+			sender: chrome.runtime.MessageSender,
+			sendResponse: (response?: unknown) => void,
+	  ) => boolean | void)
+	| null = null;
+
+try {
+	runtimeMessageListener = (msg, sender, sendResponse) => {
+		const record = msg as { __padmonk?: unknown } | null;
+		if (!record || record.__padmonk !== GET_DIAGNOSTICS) return;
+		if (sender.id !== chrome.runtime?.id) return;
+		void requestMainDiagnostics().then(
+			(main) => sendResponse(buildTabDiagnosticsReport(main)),
+			() => sendResponse(buildTabDiagnosticsReport(null)),
+		);
+		return true;
+	};
+	chrome.runtime?.onMessage?.addListener?.(runtimeMessageListener);
+} catch {
+	/* chrome.runtime unavailable */
+}

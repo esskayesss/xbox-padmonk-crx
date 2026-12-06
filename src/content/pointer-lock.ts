@@ -24,6 +24,15 @@ export interface PointerLockCoordinatorOptions {
 	env?: PointerLockEnv;
 }
 
+export interface PointerLockDiagnostics {
+	locked: boolean;
+	ownsLock: boolean;
+	lockTargetTag: string | null;
+	lockRequestCount: number;
+	lockErrorCount: number;
+	lastLockError: string | null;
+}
+
 export interface PointerLockCoordinator {
 	/** Schedule a deferred lock attempt (runs after page pointerup/click + settle window). */
 	scheduleDeferredLock(): void;
@@ -39,6 +48,8 @@ export interface PointerLockCoordinator {
 	ownsLock(): boolean;
 	/** True when any element holds pointer lock (site-owned or Padmonk-owned). */
 	isLocked(): boolean;
+	/** Local-only diagnostic counters and target state for bug reports. */
+	getDiagnostics(): PointerLockDiagnostics;
 }
 
 function defaultEnv(): PointerLockEnv {
@@ -74,6 +85,17 @@ function isNotSupportedError(error: unknown): boolean {
 	);
 }
 
+function errorNameOf(error: unknown, fallback = 'Error'): string {
+	if (typeof error === 'object' && error !== null) {
+		const name = (error as { name?: unknown }).name;
+		if (typeof name === 'string' && name.trim().length > 0) return name.trim().slice(0, 80);
+	}
+	if (error instanceof Error && error.message.trim().length > 0) {
+		return error.message.trim().slice(0, 80);
+	}
+	return fallback;
+}
+
 /** Create a pointer-lock coordinator scoped to one document. */
 export function createPointerLockCoordinator(
 	options: PointerLockCoordinatorOptions,
@@ -87,6 +109,10 @@ export function createPointerLockCoordinator(
 	let requestInFlight = false;
 	let ownLock = false;
 	let blockedUntil = -Infinity;
+	let lockRequestCount = 0;
+	let lockErrorCount = 0;
+	let lastLockError: string | null = null;
+	let attemptErrored = false;
 
 	function cancelPending(): void {
 		if (pendingTimer !== undefined) {
@@ -95,10 +121,13 @@ export function createPointerLockCoordinator(
 		}
 	}
 
-	function engageBackoff(): void {
+	function engageBackoff(reason?: string): void {
 		requestInFlight = false;
 		ownLock = false;
 		blockedUntil = env.now() + backoffMs;
+		lockErrorCount += 1;
+		if (reason) lastLockError = reason;
+		attemptErrored = true;
 	}
 
 	function isOwnElementLocked(): boolean {
@@ -126,7 +155,7 @@ export function createPointerLockCoordinator(
 				runRequest(token, false);
 				return;
 			}
-			engageBackoff();
+			engageBackoff(errorNameOf(error));
 			return;
 		}
 
@@ -144,7 +173,7 @@ export function createPointerLockCoordinator(
 					runRequest(token, false);
 					return;
 				}
-				engageBackoff();
+				engageBackoff(errorNameOf(error));
 			},
 		);
 	}
@@ -153,6 +182,8 @@ export function createPointerLockCoordinator(
 		pendingTimer = undefined;
 		if (!canAttemptNow()) return;
 		requestInFlight = true;
+		attemptErrored = false;
+		lockRequestCount += 1;
 		const token = ++requestToken;
 		runRequest(token, true);
 	}
@@ -182,7 +213,8 @@ export function createPointerLockCoordinator(
 	function handlePointerLockError(): void {
 		cancelPending();
 		requestToken += 1;
-		engageBackoff();
+		const preserveSpecificReason = attemptErrored && lastLockError !== null;
+		engageBackoff(preserveSpecificReason ? undefined : 'pointerlockerror');
 	}
 
 	function exitOwnLock(): void {
@@ -195,6 +227,22 @@ export function createPointerLockCoordinator(
 		}
 	}
 
+	function getDiagnostics(): PointerLockDiagnostics {
+		const lockEl = env.getPointerLockElement();
+		const tag =
+			lockEl && typeof (lockEl as { tagName?: unknown }).tagName === 'string'
+				? (lockEl as { tagName: string }).tagName.toLowerCase()
+				: null;
+		return {
+			locked: lockEl !== null,
+			ownsLock: ownLock,
+			lockTargetTag: tag,
+			lockRequestCount,
+			lockErrorCount,
+			lastLockError,
+		};
+	}
+
 	return {
 		scheduleDeferredLock,
 		cancelPending,
@@ -203,5 +251,6 @@ export function createPointerLockCoordinator(
 		exitOwnLock,
 		ownsLock: () => ownLock,
 		isLocked: () => env.getPointerLockElement() !== null,
+		getDiagnostics,
 	};
 }

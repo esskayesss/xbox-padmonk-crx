@@ -270,5 +270,15 @@
 	"opt_mapping_bulk_reset_title": "Alle toewijzingen terugzetten?",
 	"opt_mapping_bulk_reset_body": "Profieltoewijzingen voor {count} games terugzetten naar de globale standaard? Geregistreerde games en covers blijven behouden.",
 	"opt_mapping_bulk_reset_confirm": "Alles terugzetten",
-	"opt_mapping_bulk_reset_cancel": "Annuleren"
+	"opt_mapping_bulk_reset_cancel": "Annuleren",
+	"input_meta_left": "L-Meta",
+	"input_meta_right": "R-Meta",
+	"popup_show_hud": "HUD tonen",
+	"opt_show_hud_label": "HUD in game tonen",
+	"opt_show_hud_desc": "Toont het statusvak linksonder tijdens het spelen. Je kunt het in de game inklappen of hier verbergen om minimaps vrij te houden.",
+	"hud_collapse": "HUD inklappen",
+	"hud_expand": "HUD uitklappen",
+	"popup_copy_diagnostics": "Diagnose kopiëren",
+	"popup_diagnostics_copied": "Gekopieerd ✓",
+	"popup_diagnostics_failed": "Kopiëren mislukt"
 }

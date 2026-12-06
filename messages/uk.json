@@ -270,5 +270,15 @@
 	"opt_mapping_bulk_reset_title": "Скинути всі прив’язки?",
 	"opt_mapping_bulk_reset_body": "Скинути призначення профілів для {count} ігор до глобальних за замовчуванням? Поточні ігри та їх обкладинки будуть збережені.",
 	"opt_mapping_bulk_reset_confirm": "Скинути все",
-	"opt_mapping_bulk_reset_cancel": "Скасувати"
+	"opt_mapping_bulk_reset_cancel": "Скасувати",
+	"input_meta_left": "Лівий Meta",
+	"input_meta_right": "Правий Meta",
+	"popup_show_hud": "Показувати HUD",
+	"opt_show_hud_label": "Показувати HUD у грі",
+	"opt_show_hud_desc": "Показує панель стану внизу ліворуч під час гри. Її можна згорнути в грі або приховати тут, щоб не перекривати мінікарту.",
+	"hud_collapse": "Згорнути HUD",
+	"hud_expand": "Розгорнути HUD",
+	"popup_copy_diagnostics": "Копіювати діагностику",
+	"popup_diagnostics_copied": "Скопійовано ✓",
+	"popup_diagnostics_failed": "Помилка копіювання"
 }

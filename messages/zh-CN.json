@@ -270,5 +270,15 @@
 	"opt_mapping_bulk_reset_title": "重置所有映射？",
 	"opt_mapping_bulk_reset_body": "将 {count} 款游戏的配置文件分配重置为全局默认？已注册游戏和封面将保留。",
 	"opt_mapping_bulk_reset_confirm": "全部重置",
-	"opt_mapping_bulk_reset_cancel": "取消"
+	"opt_mapping_bulk_reset_cancel": "取消",
+	"input_meta_left": "左 Meta",
+	"input_meta_right": "右 Meta",
+	"popup_show_hud": "显示 HUD",
+	"opt_show_hud_label": "显示游戏内 HUD",
+	"opt_show_hud_desc": "在游戏时显示左下角状态栏。你也可以在游戏中折叠它或在此隐藏，以免遮挡小地图。",
+	"hud_collapse": "折叠 HUD",
+	"hud_expand": "展开 HUD",
+	"popup_copy_diagnostics": "复制诊断信息",
+	"popup_diagnostics_copied": "已复制 ✓",
+	"popup_diagnostics_failed": "复制失败"
 }

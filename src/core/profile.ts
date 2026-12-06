@@ -21,6 +21,7 @@ import {
 	type SeenGame,
 	globalCollision,
 	normalizeProfilesState,
+	profileInputSet,
 } from './profiles';
 import type { Bindings, Config } from './types';
 
@@ -45,7 +46,7 @@ const REQUIRED_CONFIG_KEYS = [
 	'bindings',
 ] as const;
 /** Optional keys accepted on historical + current single-profile documents. */
-const OPTIONAL_CONFIG_KEYS = ['mouseLStickInput', 'mouseLStickMode'] as const;
+const OPTIONAL_CONFIG_KEYS = ['showHud', 'mouseLStickInput', 'mouseLStickMode'] as const;
 const CONFIG_KEYS = [...REQUIRED_CONFIG_KEYS, ...OPTIONAL_CONFIG_KEYS] as const;
 const LEGACY_CONFIG_KEYS = [...CONFIG_KEYS, 'toggleKey'] as const;
 const HISTORICAL_PROFILE_V2_KEYS = [...CONFIG_KEYS, 'version', 'toggleKey'] as const;
@@ -146,6 +147,7 @@ function isFlatConfigFields(value: Record<string, unknown>, requireAll: boolean)
 	}
 	return (
 		(!('enabled' in value) || typeof value.enabled === 'boolean') &&
+		(!('showHud' in value) || typeof value.showHud === 'boolean') &&
 		(!('locale' in value) || isSupportedLocale(value.locale)) &&
 		(!('sensitivity' in value) || isFiniteNumber(value.sensitivity)) &&
 		(!('smoothing' in value) || isFiniteNumber(value.smoothing)) &&
@@ -295,8 +297,9 @@ function isBundleProfile(value: unknown, strictAim: boolean): value is Record<st
 function isGlobals(value: unknown): value is Record<string, unknown> {
 	return (
 		isRecord(value) &&
-		hasOnlyKeys(value, ['enabled', 'locale', 'toggleCombo', 'helpCombo']) &&
+		hasOnlyKeys(value, ['enabled', 'showHud', 'locale', 'toggleCombo', 'helpCombo']) &&
 		typeof value.enabled === 'boolean' &&
+		(!('showHud' in value) || typeof value.showHud === 'boolean') &&
 		isSupportedLocale(value.locale) &&
 		isCombo(value.toggleCombo) &&
 		isCombo(value.helpCombo)
@@ -339,10 +342,11 @@ function hasGlobalShortcutCollisions(
 ): boolean {
 	return profiles.some((profile) => {
 		const bindings = profile.bindings as Record<string, unknown>;
+		const inputs = profileInputSet(bindings, profile.mouseLStickInput);
 		return (
-			Object.keys(bindings).some((inputId) => globalCollision(globals, inputId)) ||
+			Object.keys(bindings).some((inputId) => globalCollision(globals, inputId, inputs)) ||
 			(typeof profile.mouseLStickInput === 'string' &&
-				globalCollision(globals, profile.mouseLStickInput))
+				globalCollision(globals, profile.mouseLStickInput, inputs))
 		);
 	});
 }
@@ -427,6 +431,7 @@ export function migrateV0ToV1(raw: Record<string, unknown>): ImportWireEnvelope 
 			],
 			globals: {
 				enabled: config.enabled,
+				...(config.showHud ? {} : { showHud: false }),
 				locale: config.locale,
 				toggleCombo: config.toggleCombo,
 				helpCombo: config.helpCombo,
@@ -444,16 +449,16 @@ export function migrateV1ToV2(raw: Record<string, unknown>): ImportWireEnvelope 
 	const { version: _version, ...document } = raw;
 	const globals = raw.globals as Globals;
 	const profiles = (raw.profiles as Record<string, unknown>[]).map((profile) => {
+		const rawBindings = profile.bindings as Record<string, unknown>;
+		const inputs = profileInputSet(rawBindings, profile.mouseLStickInput);
 		const bindings = Object.fromEntries(
-			Object.entries(profile.bindings as Record<string, unknown>).filter(
-				([inputId]) => !globalCollision(globals, inputId),
-			),
+			Object.entries(rawBindings).filter(([inputId]) => !globalCollision(globals, inputId, inputs)),
 		);
 		const { mouseLStickInput, ...profileFields } = profile;
 		const migrated: Record<string, unknown> = { ...profileFields, bindings };
 		if ('mouseLStickInput' in profile) {
 			migrated.mouseLStickInput =
-				typeof mouseLStickInput === 'string' && globalCollision(globals, mouseLStickInput)
+				typeof mouseLStickInput === 'string' && globalCollision(globals, mouseLStickInput, inputs)
 					? null
 					: mouseLStickInput;
 		}
