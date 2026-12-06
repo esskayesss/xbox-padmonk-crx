@@ -14,6 +14,7 @@
 // Profile, Globals, and Config all compose the same atomic field primitives
 // (core/fields.ts), so the cleaning rules cannot drift between shapes.
 
+import { AIM_LIMITS, type AimSettingKey } from './aim-settings';
 import { buildDefaultBindings } from './controller-actions';
 import { DEFAULT_CONFIG, normalizeConfig } from './config';
 import {
@@ -21,6 +22,7 @@ import {
 	DEFAULT_TOGGLE_COMBO,
 	bool,
 	isValidMouseLStickInput,
+	migrateV1Smoothing,
 	normalizeAimFields,
 	normalizeBindings,
 	normalizeCombo,
@@ -62,6 +64,23 @@ const PROFILES_STATE_KEYS = [
 	'globals',
 ] as const;
 export const PROFILE_KEYS = [
+	'id',
+	'name',
+	'bindings',
+	'sensitivity',
+	'verticalScale',
+	'smoothing',
+	'aimMin',
+	'aimCurve',
+	'invertY',
+	'lockPointerOnClick',
+	'rawMouseInput',
+	'mouseLStickInput',
+	'mouseLStickMode',
+	'createdAt',
+	'updatedAt',
+] as const;
+const V1_PROFILE_KEYS = [
 	'id',
 	'name',
 	'bindings',
@@ -149,6 +168,7 @@ export function normalizeProfileFields(src: Record<string, unknown>): ProfileFie
 		...normalizeAimFields(src),
 		invertY: bool(src.invertY, DEFAULT_CONFIG.invertY),
 		lockPointerOnClick: bool(src.lockPointerOnClick, DEFAULT_CONFIG.lockPointerOnClick),
+		rawMouseInput: bool(src.rawMouseInput, DEFAULT_CONFIG.rawMouseInput),
 		...normalizeMouseLStick(src, bindings),
 	};
 }
@@ -188,9 +208,13 @@ export function normalizeProfilesState(raw: unknown): ProfilesState {
 	const src = isRecord(raw) ? raw : {};
 	const now = Date.now();
 
-	const profiles = (Array.isArray(src.profiles) ? src.profiles : []).map((p) =>
-		normalizeProfile(p, now),
-	);
+	const isV1 = isRecord(raw) && raw.version === 1;
+	const profiles = (Array.isArray(src.profiles) ? src.profiles : []).map((p) => {
+		if (isV1 && isRecord(p) && typeof p.smoothing === 'number' && Number.isFinite(p.smoothing)) {
+			return normalizeProfile({ ...p, smoothing: migrateV1Smoothing(p.smoothing) }, now);
+		}
+		return normalizeProfile(p, now);
+	});
 	if (profiles.length === 0) profiles.push(normalizeProfile({ name: 'Default' }, now));
 
 	const ids = new Set<string>();
@@ -228,28 +252,39 @@ export function normalizeProfilesState(raw: unknown): ProfilesState {
 	};
 }
 
-/** Strictly accept only fully normalized state on privileged wire boundaries. */
-export function isCanonicalProfilesState(raw: unknown): raw is ProfilesState {
+function isAimWithinLimits(key: AimSettingKey, value: unknown): value is number {
+	return isFiniteNumber(value) && value >= AIM_LIMITS[key].min && value <= AIM_LIMITS[key].max;
+}
+
+function hasCanonicalStateInvariants(
+	raw: unknown,
+	expectedVersion: number,
+	profileKeys: readonly string[],
+	requireV2Fields: boolean,
+): raw is Record<string, unknown> {
 	if (
 		!isRecord(raw) ||
 		!hasOnlyKeys(raw, PROFILES_STATE_KEYS) ||
-		raw.version !== SCHEMA_VERSION ||
+		raw.version !== expectedVersion ||
 		!isNonnegativeInteger(raw.revision) ||
 		!Array.isArray(raw.profiles) ||
 		raw.profiles.length === 0 ||
 		!raw.profiles.every(
 			(profile) =>
 				isRecord(profile) &&
-				hasOnlyKeys(profile, PROFILE_KEYS) &&
+				hasOnlyKeys(profile, profileKeys) &&
 				isNonEmptyString(profile.id) &&
 				isNonEmptyString(profile.name) &&
+				sanitizeName(profile.name) === profile.name &&
 				isBindings(profile.bindings) &&
-				isFiniteNumber(profile.sensitivity) &&
-				isFiniteNumber(profile.smoothing) &&
-				isFiniteNumber(profile.aimMin) &&
-				isFiniteNumber(profile.aimCurve) &&
+				isAimWithinLimits('sensitivity', profile.sensitivity) &&
+				(!requireV2Fields || isAimWithinLimits('verticalScale', profile.verticalScale)) &&
+				isAimWithinLimits('smoothing', profile.smoothing) &&
+				isAimWithinLimits('aimMin', profile.aimMin) &&
+				isAimWithinLimits('aimCurve', profile.aimCurve) &&
 				typeof profile.invertY === 'boolean' &&
 				typeof profile.lockPointerOnClick === 'boolean' &&
+				(!requireV2Fields || typeof profile.rawMouseInput === 'boolean') &&
 				(profile.mouseLStickInput === null ||
 					(typeof profile.mouseLStickInput === 'string' &&
 						isValidMouseLStickInput(profile.mouseLStickInput) &&
@@ -269,8 +304,9 @@ export function isCanonicalProfilesState(raw: unknown): raw is ProfilesState {
 		!isNonEmptyString(raw.globalDefaultProfileId) ||
 		!isNonEmptyStringMap(raw.gameDefaults) ||
 		!isSeenGames(raw.seenGames)
-	)
+	) {
 		return false;
+	}
 	const profiles = raw.profiles as Profile[];
 	const ids = new Set(profiles.map((profile) => profile.id));
 	const names = new Set(profiles.map((profile) => profile.name));
@@ -278,9 +314,21 @@ export function isCanonicalProfilesState(raw: unknown): raw is ProfilesState {
 		ids.size === profiles.length &&
 		names.size === profiles.length &&
 		ids.has(raw.globalDefaultProfileId) &&
-		Object.values(raw.gameDefaults).every((id) => ids.has(id)) &&
+		Object.values(raw.gameDefaults).every((id) => ids.has(id))
+	);
+}
+
+/** Strictly accept only fully normalized v2 state on privileged wire boundaries. */
+export function isCanonicalProfilesState(raw: unknown): raw is ProfilesState {
+	return (
+		hasCanonicalStateInvariants(raw, SCHEMA_VERSION, PROFILE_KEYS, true) &&
 		sameCanonicalJson(raw, normalizeProfilesState(raw))
 	);
+}
+
+/** Accept canonical v1.0.x / v1.1.0 stored/synced states so Sync restore can migrate them to v2. */
+export function isCanonicalV1ProfilesState(raw: unknown): boolean {
+	return hasCanonicalStateInvariants(raw, 1, V1_PROFILE_KEYS, false);
 }
 
 /**
@@ -293,11 +341,13 @@ export function projectProfileConfig(state: ProfilesState, profileId: string): C
 		...state.globals,
 		showHud: state.globals.showHud ?? true,
 		sensitivity: profile.sensitivity,
+		verticalScale: profile.verticalScale,
 		smoothing: profile.smoothing,
 		aimMin: profile.aimMin,
 		aimCurve: profile.aimCurve,
 		invertY: profile.invertY,
 		lockPointerOnClick: profile.lockPointerOnClick,
+		rawMouseInput: profile.rawMouseInput,
 		mouseLStickInput: profile.mouseLStickInput,
 		mouseLStickMode: profile.mouseLStickMode,
 		bindings: profile.bindings,
@@ -347,11 +397,20 @@ export function createProfile(name: string, base?: Partial<Profile>): Profile {
  */
 export function migrateLegacyConfig(rawConfig: unknown): ProfilesState {
 	const cfg = normalizeConfig(rawConfig);
+	const migratedSmoothing =
+		isRecord(rawConfig) &&
+		typeof rawConfig.smoothing === 'number' &&
+		Number.isFinite(rawConfig.smoothing)
+			? migrateV1Smoothing(rawConfig.smoothing)
+			: cfg.smoothing;
 	const now = Date.now();
 	const profile: Profile = {
 		id: genId(),
 		name: 'Default',
-		...normalizeProfileFields(cfg as unknown as Record<string, unknown>),
+		...normalizeProfileFields({
+			...(cfg as unknown as Record<string, unknown>),
+			smoothing: migratedSmoothing,
+		}),
 		createdAt: now,
 		updatedAt: now,
 	};

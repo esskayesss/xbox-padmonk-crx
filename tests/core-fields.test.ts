@@ -72,7 +72,13 @@ describe('atomic field normalizers', () => {
 	});
 
 	it('aim display helpers accept just the aim fields', () => {
-		const aim = { sensitivity: 0.018, smoothing: 0.5, aimMin: 0.1, aimCurve: 1 };
+		const aim = {
+			sensitivity: 0.018,
+			verticalScale: 1,
+			smoothing: 0.5,
+			aimMin: 0.1,
+			aimCurve: 1,
+		};
 		expect(aimDisplayValue(aim, 'sensitivity')).toBeCloseTo(100);
 		expect(aimDisplayFill(aim, 'smoothing')).toBeGreaterThan(0);
 	});

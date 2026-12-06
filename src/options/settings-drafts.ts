@@ -11,11 +11,13 @@ const GLOBAL_KEYS = [
 ] as const;
 const PROFILE_KEYS = [
 	'sensitivity',
+	'verticalScale',
 	'smoothing',
 	'aimMin',
 	'aimCurve',
 	'invertY',
 	'lockPointerOnClick',
+	'rawMouseInput',
 	'mouseLStickInput',
 	'mouseLStickMode',
 ] as const;

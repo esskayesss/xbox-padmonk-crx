@@ -5,7 +5,7 @@ import type { GameImageKind, GameSurface } from './game-surfaces';
 import type { Action, Bindings, Combo } from './types';
 
 /** Schema marker persisted with the store; bump on a breaking shape change. */
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 
 /** Upper bound on a profile name (single line, trimmed, deduped). */
 export const MAX_NAME_LEN = 40;
@@ -18,11 +18,13 @@ export interface Profile {
 	name: string;
 	bindings: Bindings;
 	sensitivity: number;
+	verticalScale: number;
 	smoothing: number;
 	aimMin: number;
 	aimCurve: number;
 	invertY: boolean;
 	lockPointerOnClick: boolean;
+	rawMouseInput: boolean;
 	/** Optional activation input for temporary mouse→left-stick mode. */
 	mouseLStickInput: string | null;
 	/** Hold while pressed, or toggle latch on fresh non-repeat press. */
@@ -36,11 +38,13 @@ export type ProfileFields = Pick<
 	Profile,
 	| 'bindings'
 	| 'sensitivity'
+	| 'verticalScale'
 	| 'smoothing'
 	| 'aimMin'
 	| 'aimCurve'
 	| 'invertY'
 	| 'lockPointerOnClick'
+	| 'rawMouseInput'
 	| 'mouseLStickInput'
 	| 'mouseLStickMode'
 >;

@@ -38,11 +38,13 @@ const PROFILE_PATCH_KEYS = [
 	'name',
 	'bindings',
 	'sensitivity',
+	'verticalScale',
 	'smoothing',
 	'aimMin',
 	'aimCurve',
 	'invertY',
 	'lockPointerOnClick',
+	'rawMouseInput',
 	'mouseLStickInput',
 	'mouseLStickMode',
 ] as const;
@@ -80,11 +82,13 @@ function isProfilePatch(value: unknown, allowEmpty = false): value is ProfilePat
 		(!('name' in value) || typeof value.name === 'string') &&
 		(!('bindings' in value) || isBindings(value.bindings)) &&
 		(!('sensitivity' in value) || isFiniteNumber(value.sensitivity)) &&
+		(!('verticalScale' in value) || isFiniteNumber(value.verticalScale)) &&
 		(!('smoothing' in value) || isFiniteNumber(value.smoothing)) &&
 		(!('aimMin' in value) || isFiniteNumber(value.aimMin)) &&
 		(!('aimCurve' in value) || isFiniteNumber(value.aimCurve)) &&
 		(!('invertY' in value) || typeof value.invertY === 'boolean') &&
 		(!('lockPointerOnClick' in value) || typeof value.lockPointerOnClick === 'boolean') &&
+		(!('rawMouseInput' in value) || typeof value.rawMouseInput === 'boolean') &&
 		(!('mouseLStickInput' in value) || isMouseLStickInputValue(value.mouseLStickInput)) &&
 		(!('mouseLStickMode' in value) ||
 			value.mouseLStickMode === 'hold' ||
@@ -131,11 +135,13 @@ function isProfile(value: unknown): value is Profile {
 		isNonEmptyString(value.name) &&
 		isBindings(value.bindings) &&
 		isFiniteNumber(value.sensitivity) &&
+		isFiniteNumber(value.verticalScale) &&
 		isFiniteNumber(value.smoothing) &&
 		isFiniteNumber(value.aimMin) &&
 		isFiniteNumber(value.aimCurve) &&
 		typeof value.invertY === 'boolean' &&
 		typeof value.lockPointerOnClick === 'boolean' &&
+		typeof value.rawMouseInput === 'boolean' &&
 		isMouseLStickInputValue(value.mouseLStickInput) &&
 		(value.mouseLStickMode === 'hold' || value.mouseLStickMode === 'toggle') &&
 		isFiniteNumber(value.createdAt) &&

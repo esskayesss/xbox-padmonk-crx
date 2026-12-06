@@ -15,6 +15,7 @@ function createHarness(
 	const exitCalls: number[] = [];
 	const lockEscapeCalls: number[] = [];
 	const unlockKeyboardCalls: number[] = [];
+	const rawMouseCalls: boolean[] = [];
 	let lockEscapeImpl: () => Promise<void> | void = () => Promise.resolve();
 	let nextImpl: () => Promise<void> | void = () => {
 		lockedElement = htmlEl;
@@ -24,8 +25,9 @@ function createHarness(
 	const env: PointerLockEnv = {
 		getPointerLockElement: () => lockedElement,
 		getLockTarget: () => htmlEl,
-		requestPointerLock: () => {
+		requestPointerLock: (unadjusted = false) => {
 			calls.push(nowMs);
+			rawMouseCalls.push(unadjusted);
 			return nextImpl();
 		},
 		exitPointerLock: () => {
@@ -58,6 +60,7 @@ function createHarness(
 		exitCalls,
 		lockEscapeCalls,
 		unlockKeyboardCalls,
+		rawMouseCalls,
 		setNow: (ms: number) => {
 			nowMs = ms;
 		},
@@ -459,5 +462,34 @@ describe('createPointerLockCoordinator', () => {
 		h.coord.handleFullscreenChange();
 		expect(h.unlockKeyboardCalls).toHaveLength(1);
 		expect(h.coord.getDiagnostics().keyboardLocked).toBe(false);
+	});
+
+	it('forwards useRawMouseInput preference to requestPointerLock', async () => {
+		let raw = false;
+		const seen: boolean[] = [];
+		const env: PointerLockEnv = {
+			getPointerLockElement: () => null,
+			getLockTarget: () => htmlEl,
+			requestPointerLock: (unadjusted = false) => {
+				seen.push(unadjusted);
+				return Promise.resolve();
+			},
+			exitPointerLock: () => {},
+			now: () => 1000,
+			setTimeout: (fn, ms) => globalThis.setTimeout(fn, ms),
+			clearTimeout: (id) => globalThis.clearTimeout(id),
+		};
+		const coord = createPointerLockCoordinator({
+			canRequestLock: () => true,
+			useRawMouseInput: () => raw,
+			env,
+		});
+
+		coord.scheduleDeferredLock();
+		await vi.runAllTimersAsync();
+		raw = true;
+		coord.scheduleDeferredLock();
+		await vi.runAllTimersAsync();
+		expect(seen).toEqual([false, true]);
 	});
 });

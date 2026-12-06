@@ -4,7 +4,7 @@
 import { clamp } from './math';
 import type { Config } from './types';
 
-export type AimSettingKey = 'sensitivity' | 'smoothing' | 'aimMin' | 'aimCurve';
+export type AimSettingKey = 'sensitivity' | 'verticalScale' | 'smoothing' | 'aimMin' | 'aimCurve';
 
 export type AimSettingControl = {
 	key: AimSettingKey;
@@ -25,7 +25,8 @@ export type AimSettingControl = {
 const BASE_SENSITIVITY = 0.018;
 
 export const AIM_LIMITS = {
-	sensitivity: { min: 0.0018, max: 0.0504 },
+	sensitivity: { min: 0.0018, max: 0.09 },
+	verticalScale: { min: 0.25, max: 2.5 },
 	smoothing: { min: 0, max: 0.95 },
 	aimMin: { min: 0, max: 0.5 },
 	aimCurve: { min: 0.25, max: 2 },
@@ -44,7 +45,7 @@ export const AIM_CONTROLS: readonly AimSettingControl[] = [
 		label: 'aim_sensitivity_label',
 		hint: 'aim_sensitivity_hint',
 		min: 10,
-		max: 280,
+		max: 500,
 		step: 5,
 		dp: 0,
 		unit: '%',
@@ -53,6 +54,19 @@ export const AIM_CONTROLS: readonly AimSettingControl[] = [
 			(clamp(v, AIM_LIMITS.sensitivity.min, AIM_LIMITS.sensitivity.max) / BASE_SENSITIVITY) * 100,
 		toConfig: (v) =>
 			clamp((v * BASE_SENSITIVITY) / 100, AIM_LIMITS.sensitivity.min, AIM_LIMITS.sensitivity.max),
+	},
+	{
+		key: 'verticalScale',
+		label: 'aim_vertical_scale_label',
+		hint: 'aim_vertical_scale_hint',
+		min: 25,
+		max: 250,
+		step: 5,
+		dp: 0,
+		unit: '%',
+		fallback: 100,
+		toDisplay: (v) => clamp(v, AIM_LIMITS.verticalScale.min, AIM_LIMITS.verticalScale.max) * 100,
+		toConfig: (v) => clamp(v / 100, AIM_LIMITS.verticalScale.min, AIM_LIMITS.verticalScale.max),
 	},
 	{
 		key: 'smoothing',

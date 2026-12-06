@@ -18,6 +18,7 @@ export function createGamepadState(): GamepadState {
 		velY: 0,
 		lastAimT: AIM_UNSET,
 		lastMoveT: AIM_UNSET,
+		lastMoveGapMs: Infinity,
 		aimTarget: null,
 		mouseLStickHoldDown: false,
 		mouseLStickToggleOn: false,
@@ -36,6 +37,7 @@ export function clearMouseAim(state: GamepadState): void {
 	state.velY = 0;
 	state.lastAimT = AIM_UNSET;
 	state.lastMoveT = AIM_UNSET;
+	state.lastMoveGapMs = Infinity;
 }
 
 /**

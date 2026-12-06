@@ -7,7 +7,7 @@
 export interface PointerLockEnv {
 	getPointerLockElement(): Element | null;
 	getLockTarget?(): Element | null;
-	requestPointerLock(): Promise<void> | void;
+	requestPointerLock(unadjusted?: boolean): Promise<void> | void;
 	exitPointerLock(): void;
 	isFullscreen?(): boolean;
 	lockEscapeKey?(): Promise<void> | void;
@@ -20,8 +20,10 @@ export interface PointerLockEnv {
 export interface PointerLockCoordinatorOptions {
 	/** Live eligibility check (enabled && lockPointerOnClick && !overlayOpen && !blockingDialog). */
 	canRequestLock(): boolean;
-	/** Whether bare Escape is the active unlock shortcut (locks Escape in fullscreen). */
+	/** Whether Escape is locked in fullscreen (defaults to true). */
 	shouldLockEscape?(): boolean;
+	/** Whether to request raw unaccelerated movement (`unadjustedMovement: true`) when locking pointer. */
+	useRawMouseInput?(): boolean;
 	/** Delay before requesting lock after user click, allowing page handlers to settle (default: 150ms). */
 	deferMs?: number;
 	/** Cooldown duration after pointerlockerror or rejection (default: 2000ms). */
@@ -68,8 +70,31 @@ function defaultEnv(): PointerLockEnv {
 	return {
 		getPointerLockElement: () => document.pointerLockElement,
 		getLockTarget: () => document.documentElement,
-		requestPointerLock: () =>
-			document.documentElement.requestPointerLock?.() as Promise<void> | void,
+		requestPointerLock: (unadjusted = false) => {
+			const target = document.documentElement;
+			if (!unadjusted) return target.requestPointerLock?.() as Promise<void> | void;
+			try {
+				const maybePromise = target.requestPointerLock?.({
+					unadjustedMovement: true,
+				} as PointerLockOptions) as Promise<void> | undefined;
+				if (isPromiseLike(maybePromise)) {
+					return maybePromise.catch((error: unknown) => {
+						const name = errorNameOf(error);
+						if (name === 'NotSupportedError' || name === 'TypeError') {
+							return target.requestPointerLock?.() as Promise<void> | void;
+						}
+						throw error;
+					});
+				}
+				return maybePromise;
+			} catch (error: unknown) {
+				const name = errorNameOf(error);
+				if (name === 'NotSupportedError' || name === 'TypeError') {
+					return target.requestPointerLock?.() as Promise<void> | void;
+				}
+				throw error;
+			}
+		},
 		exitPointerLock: () => {
 			document.exitPointerLock?.();
 		},
@@ -259,7 +284,7 @@ export function createPointerLockCoordinator(
 	function runRequest(token: number): void {
 		let result: Promise<void> | void;
 		try {
-			result = env.requestPointerLock();
+			result = env.requestPointerLock(Boolean(options.useRawMouseInput?.()));
 		} catch (error: unknown) {
 			if (token !== requestToken) return;
 			engageBackoff(errorNameOf(error));

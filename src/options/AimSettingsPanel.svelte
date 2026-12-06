@@ -11,6 +11,10 @@
 
 	const OPT_AIM_COPY = {
 		sensitivity: { label: 'opt_aim_sensitivity_label', desc: 'opt_aim_sensitivity_desc' },
+		verticalScale: {
+			label: 'opt_aim_vertical_scale_label',
+			desc: 'opt_aim_vertical_scale_desc',
+		},
 		smoothing: { label: 'opt_aim_smoothing_label', desc: 'opt_aim_smoothing_desc' },
 		aimMin: { label: 'opt_aim_deadzone_label', desc: 'opt_aim_deadzone_desc' },
 		aimCurve: { label: 'opt_aim_curve_label', desc: 'opt_aim_curve_desc' },
@@ -24,7 +28,10 @@
 		disabled: boolean;
 		capturingActivation: boolean;
 		onNumberChange: (key: AimSettingKey, raw: string) => void;
-		onBooleanChange: (key: 'invertY' | 'lockPointerOnClick', value: boolean) => void;
+		onBooleanChange: (
+			key: 'invertY' | 'lockPointerOnClick' | 'rawMouseInput',
+			value: boolean,
+		) => void;
 		onToggleActivationCapture: () => void;
 		onUnbindActivation: () => void;
 		onModeChange: (mode: 'hold' | 'toggle') => void;
@@ -152,6 +159,27 @@
 			checked={profile.lockPointerOnClick}
 			{disabled}
 			onchange={(event) => onBooleanChange('lockPointerOnClick', event.currentTarget.checked)}
+		/>
+	</div>
+
+	<div>
+		<label
+			id="settings-rawMouseInput-label"
+			for="settings-rawMouseInput"
+			class="text-pad-text/85 block font-semibold">{m.opt_raw_mouse_label({}, { locale })}</label
+		>
+		<p class="text-pad-muted mt-1 text-xs leading-snug">
+			{m.opt_behavior_raw_mouse_desc({}, { locale })}
+		</p>
+	</div>
+	<div>
+		<input
+			id="settings-rawMouseInput"
+			type="checkbox"
+			class="accent-pad-accent"
+			checked={profile.rawMouseInput}
+			{disabled}
+			onchange={(event) => onBooleanChange('rawMouseInput', event.currentTarget.checked)}
 		/>
 	</div>
 

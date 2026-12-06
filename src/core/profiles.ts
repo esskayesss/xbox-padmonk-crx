@@ -12,6 +12,7 @@ export {
 	PROFILE_KEYS,
 	createProfile,
 	isCanonicalProfilesState,
+	isCanonicalV1ProfilesState,
 	migrateLegacyConfig,
 	normalizeGlobals,
 	normalizeProfileFields,

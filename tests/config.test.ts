@@ -40,11 +40,13 @@ describe('DEFAULT_CONFIG', () => {
 		expect(DEFAULT_CONFIG.enabled).toBe(true);
 		expect(DEFAULT_CONFIG.showHud).toBe(true);
 		expect(DEFAULT_CONFIG.sensitivity).toBe(0.0144);
+		expect(DEFAULT_CONFIG.verticalScale).toBe(1);
 		expect(DEFAULT_CONFIG.smoothing).toBe(0.12);
 		expect(DEFAULT_CONFIG.aimMin).toBe(0.12);
 		expect(DEFAULT_CONFIG.aimCurve).toBe(0.75);
 		expect(DEFAULT_CONFIG.invertY).toBe(false);
 		expect(DEFAULT_CONFIG.lockPointerOnClick).toBe(true);
+		expect(DEFAULT_CONFIG.rawMouseInput).toBe(false);
 		expect(DEFAULT_CONFIG.mouseLStickInput).toBeNull();
 		expect(DEFAULT_CONFIG.mouseLStickMode).toBe('hold');
 		expect(DEFAULT_CONFIG.toggleCombo).toEqual({
@@ -74,22 +76,26 @@ describe('normalizeConfig', () => {
 	it('clamps out-of-range numerics', () => {
 		const high = normalizeConfig({
 			sensitivity: 999,
+			verticalScale: 99,
 			smoothing: 5,
 			aimMin: 9,
 			aimCurve: 100,
 		});
-		expect(high.sensitivity).toBe(0.0504);
+		expect(high.sensitivity).toBe(0.09);
+		expect(high.verticalScale).toBe(2.5);
 		expect(high.smoothing).toBe(0.95);
 		expect(high.aimMin).toBe(0.5);
 		expect(high.aimCurve).toBe(2);
 
 		const low = normalizeConfig({
 			sensitivity: -1,
+			verticalScale: -1,
 			smoothing: -1,
 			aimMin: -1,
 			aimCurve: 0,
 		});
 		expect(low.sensitivity).toBe(0.0018);
+		expect(low.verticalScale).toBe(0.25);
 		expect(low.smoothing).toBe(0);
 		expect(low.aimMin).toBe(0);
 		expect(low.aimCurve).toBe(0.25);

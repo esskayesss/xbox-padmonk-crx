@@ -128,7 +128,7 @@ function main(): void {
 			config.lockPointerOnClick &&
 			!overlayOpen &&
 			!hasBlockingPageDialog(document),
-		shouldLockEscape: () => isBareEscapeCombo(effectiveUnlockCombo()),
+		useRawMouseInput: () => config.rawMouseInput,
 	});
 	/** Site-owned pointer lock = native mouse & keyboard mode: never double-drive. */
 	function yieldingToSite(): boolean {
@@ -244,13 +244,13 @@ function main(): void {
 	nativePad = pad;
 
 	// --- Frame loop (runs only while the pad is live) ---------------------------
-	function loop(): void {
+	function loop(frameNow: number): void {
 		rafHandle = null;
 		if (tornDown) return;
 		// Browsers may miss lifecycle events while backgrounded; polling reconciles.
 		pad.reconcile(readNative());
 		if (!config.enabled && !state.connected) return; // paused while off
-		step(config, state, performance.now());
+		step(config, state, frameNow);
 		runtime.monitorNativeGamepads();
 		rafHandle = requestAnimationFrame(loop);
 	}
@@ -358,7 +358,6 @@ function main(): void {
 				if (profileId !== null && nextProfileId !== profileId) resetMouseLStickLatch();
 				profileId = nextProfileId;
 				pad.setDurable(normalizeConfig(raw), message.enableAnyway);
-				pointerLock.handleFullscreenChange();
 				publishStatus(true);
 				return;
 			}

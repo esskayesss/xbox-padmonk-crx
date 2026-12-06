@@ -9,11 +9,13 @@ export function configFromDraft(globals: Globals, profile: Profile): Config {
 		showHud: globals.showHud ?? true,
 		locale: globals.locale,
 		sensitivity: profile.sensitivity,
+		verticalScale: profile.verticalScale,
 		smoothing: profile.smoothing,
 		aimMin: profile.aimMin,
 		aimCurve: profile.aimCurve,
 		invertY: profile.invertY,
 		lockPointerOnClick: profile.lockPointerOnClick,
+		rawMouseInput: profile.rawMouseInput,
 		mouseLStickInput: profile.mouseLStickInput,
 		mouseLStickMode: profile.mouseLStickMode,
 		toggleCombo: globals.toggleCombo,
@@ -33,11 +35,13 @@ export function importedDraftValues(cfg: Config): {
 		Profile,
 		| 'bindings'
 		| 'sensitivity'
+		| 'verticalScale'
 		| 'smoothing'
 		| 'aimMin'
 		| 'aimCurve'
 		| 'invertY'
 		| 'lockPointerOnClick'
+		| 'rawMouseInput'
 		| 'mouseLStickInput'
 		| 'mouseLStickMode'
 	>;
@@ -68,11 +72,13 @@ export function importedDraftValues(cfg: Config): {
 		profile: {
 			bindings,
 			sensitivity: cfg.sensitivity,
+			verticalScale: cfg.verticalScale,
 			smoothing: cfg.smoothing,
 			aimMin: cfg.aimMin,
 			aimCurve: cfg.aimCurve,
 			invertY: cfg.invertY,
 			lockPointerOnClick: cfg.lockPointerOnClick,
+			rawMouseInput: cfg.rawMouseInput,
 			mouseLStickInput,
 			mouseLStickMode: cfg.mouseLStickMode,
 		},

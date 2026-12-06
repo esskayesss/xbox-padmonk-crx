@@ -12,6 +12,7 @@ export type MouseLStickMode = 'hold' | 'toggle';
 
 export const DEFAULT_AIM: Readonly<Record<AimSettingKey, number>> = {
 	sensitivity: 0.0144,
+	verticalScale: 1,
 	smoothing: 0.12,
 	aimMin: 0.12,
 	aimCurve: 0.75,
@@ -131,12 +132,26 @@ export function isBareEscapeCombo(combo: Combo): boolean {
 	return combo.code === 'Escape' && !combo.ctrl && !combo.alt && !combo.shift && !combo.meta;
 }
 
+/**
+ * Map pre-v2 smoothing (tau = 25 + 240*s) to v2 smoothing (tau = 8 + 120*s),
+ * preserving the user's effective filter time constant (clamped to [0, 0.95]).
+ */
+export function migrateV1Smoothing(oldSmoothing: number): number {
+	const clampedOld = clamp(oldSmoothing, AIM_LIMITS.smoothing.min, AIM_LIMITS.smoothing.max);
+	const equivalent = (17 + 240 * clampedOld) / 120;
+	const pct = Math.round(
+		clamp(equivalent, AIM_LIMITS.smoothing.min, AIM_LIMITS.smoothing.max) * 100,
+	);
+	return clamp(pct / 100, AIM_LIMITS.smoothing.min, AIM_LIMITS.smoothing.max);
+}
+
 /** Clamp every aim numeric to AIM_LIMITS, defaulting non-finite values. */
 export function normalizeAimFields(src: Record<string, unknown>): Record<AimSettingKey, number> {
 	const field = (key: AimSettingKey): number =>
 		num(src[key], DEFAULT_AIM[key], AIM_LIMITS[key].min, AIM_LIMITS[key].max);
 	return {
 		sensitivity: field('sensitivity'),
+		verticalScale: field('verticalScale'),
 		smoothing: field('smoothing'),
 		aimMin: field('aimMin'),
 		aimCurve: field('aimCurve'),

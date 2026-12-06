@@ -32,6 +32,12 @@ export const PROFILE_VERSION = 2;
 export const BUNDLE_VERSION = 2;
 
 const AIM_KEYS: readonly AimSettingKey[] = AIM_CONTROLS.map((control) => control.key);
+const REQUIRED_AIM_KEYS: readonly AimSettingKey[] = [
+	'sensitivity',
+	'smoothing',
+	'aimMin',
+	'aimCurve',
+];
 /** Keys always required on marked single-profile exports. */
 const REQUIRED_CONFIG_KEYS = [
 	'enabled',
@@ -48,6 +54,8 @@ const REQUIRED_CONFIG_KEYS = [
 ] as const;
 /** Optional keys accepted on historical + current single-profile documents. */
 const OPTIONAL_CONFIG_KEYS = [
+	'verticalScale',
+	'rawMouseInput',
 	'showHud',
 	'unlockCombo',
 	'mouseLStickInput',
@@ -65,12 +73,17 @@ function isMouseLStickModeValue(value: unknown): boolean {
 	return value === 'hold' || value === 'toggle';
 }
 
-export type ProfileExport = Omit<Config, 'sensitivity' | 'smoothing' | 'aimMin' | 'aimCurve'> & {
+export type ProfileExport = Omit<
+	Config,
+	'sensitivity' | 'verticalScale' | 'smoothing' | 'aimMin' | 'aimCurve' | 'rawMouseInput'
+> & {
 	version: number;
 	sensitivity: number;
+	verticalScale?: number;
 	smoothing: number;
 	aimMin: number;
 	aimCurve: number;
+	rawMouseInput?: boolean;
 };
 
 export interface BundleProfile {
@@ -78,11 +91,13 @@ export interface BundleProfile {
 	name: string;
 	bindings: Bindings;
 	sensitivity: number;
+	verticalScale?: number;
 	smoothing: number;
 	aimMin: number;
 	aimCurve: number;
 	invertY: boolean;
 	lockPointerOnClick: boolean;
+	rawMouseInput?: boolean;
 	mouseLStickInput: string | null;
 	mouseLStickMode: 'hold' | 'toggle';
 }
@@ -131,10 +146,15 @@ function encodeAim(key: AimSettingKey, raw: number): number {
 }
 
 function decodeAimFields(record: Record<string, unknown>): void {
-	for (const key of AIM_KEYS) {
+	for (const key of REQUIRED_AIM_KEYS) {
 		const value = record[key];
 		if (!isFiniteNumber(value)) invalidBundle(`Invalid ${key}`);
 		record[key] = aimControlFor(key).toConfig(value);
+	}
+	if ('verticalScale' in record) {
+		const value = record.verticalScale;
+		if (!isFiniteNumber(value)) invalidBundle('Invalid verticalScale');
+		record.verticalScale = aimControlFor('verticalScale').toConfig(value);
 	}
 }
 
@@ -156,11 +176,13 @@ function isFlatConfigFields(value: Record<string, unknown>, requireAll: boolean)
 		(!('showHud' in value) || typeof value.showHud === 'boolean') &&
 		(!('locale' in value) || isSupportedLocale(value.locale)) &&
 		(!('sensitivity' in value) || isFiniteNumber(value.sensitivity)) &&
+		(!('verticalScale' in value) || isFiniteNumber(value.verticalScale)) &&
 		(!('smoothing' in value) || isFiniteNumber(value.smoothing)) &&
 		(!('aimMin' in value) || isFiniteNumber(value.aimMin)) &&
 		(!('aimCurve' in value) || isFiniteNumber(value.aimCurve)) &&
 		(!('invertY' in value) || typeof value.invertY === 'boolean') &&
 		(!('lockPointerOnClick' in value) || typeof value.lockPointerOnClick === 'boolean') &&
+		(!('rawMouseInput' in value) || typeof value.rawMouseInput === 'boolean') &&
 		(!('mouseLStickInput' in value) || isMouseLStickInputValue(value.mouseLStickInput)) &&
 		(!('mouseLStickMode' in value) || isMouseLStickModeValue(value.mouseLStickMode)) &&
 		(!('toggleCombo' in value) || isCombo(value.toggleCombo)) &&
@@ -198,6 +220,7 @@ function isLegacyConfigDocument(value: unknown): value is Record<string, unknown
 	return (
 		('bindings' in value && Object.keys(value.bindings as Record<string, unknown>).length > 0) ||
 		'sensitivity' in value ||
+		'verticalScale' in value ||
 		'smoothing' in value ||
 		'aimMin' in value ||
 		'aimCurve' in value ||
@@ -246,11 +269,13 @@ export function profilesToBundle(state: ProfilesState): ProfileBundle {
 			name: profile.name,
 			bindings: profile.bindings,
 			sensitivity: encodeAim('sensitivity', profile.sensitivity),
+			verticalScale: encodeAim('verticalScale', profile.verticalScale),
 			smoothing: encodeAim('smoothing', profile.smoothing),
 			aimMin: encodeAim('aimMin', profile.aimMin),
 			aimCurve: encodeAim('aimCurve', profile.aimCurve),
 			invertY: profile.invertY,
 			lockPointerOnClick: profile.lockPointerOnClick,
+			rawMouseInput: profile.rawMouseInput,
 			mouseLStickInput: profile.mouseLStickInput,
 			mouseLStickMode: profile.mouseLStickMode,
 		})),
@@ -276,11 +301,13 @@ function isBundleProfile(value: unknown, strictAim: boolean): value is Record<st
 			'name',
 			'bindings',
 			'sensitivity',
+			'verticalScale',
 			'smoothing',
 			'aimMin',
 			'aimCurve',
 			'invertY',
 			'lockPointerOnClick',
+			'rawMouseInput',
 			'mouseLStickInput',
 			'mouseLStickMode',
 		]) &&
@@ -288,10 +315,13 @@ function isBundleProfile(value: unknown, strictAim: boolean): value is Record<st
 		isNonEmptyString(value.name) &&
 		isBindings(value.bindings) &&
 		(strictAim
-			? AIM_KEYS.every((key) => isAimDisplayValue(key, value[key]))
-			: AIM_KEYS.every((key) => isFiniteNumber(value[key]))) &&
+			? REQUIRED_AIM_KEYS.every((key) => isAimDisplayValue(key, value[key])) &&
+				(!('verticalScale' in value) || isAimDisplayValue('verticalScale', value.verticalScale))
+			: REQUIRED_AIM_KEYS.every((key) => isFiniteNumber(value[key])) &&
+				(!('verticalScale' in value) || isFiniteNumber(value.verticalScale))) &&
 		typeof value.invertY === 'boolean' &&
 		typeof value.lockPointerOnClick === 'boolean' &&
+		(!('rawMouseInput' in value) || typeof value.rawMouseInput === 'boolean') &&
 		(!('mouseLStickInput' in value) || isMouseLStickInputValue(value.mouseLStickInput)) &&
 		(!('mouseLStickMode' in value) || isMouseLStickModeValue(value.mouseLStickMode)) &&
 		// Current bundles come from canonical state, where activation never doubles
@@ -437,11 +467,13 @@ export function migrateV0ToV1(raw: Record<string, unknown>): ImportWireEnvelope 
 					name: 'Default',
 					bindings: config.bindings,
 					sensitivity: encodeAim('sensitivity', config.sensitivity),
+					verticalScale: encodeAim('verticalScale', config.verticalScale),
 					smoothing: encodeAim('smoothing', config.smoothing),
 					aimMin: encodeAim('aimMin', config.aimMin),
 					aimCurve: encodeAim('aimCurve', config.aimCurve),
 					invertY: config.invertY,
 					lockPointerOnClick: config.lockPointerOnClick,
+					rawMouseInput: config.rawMouseInput,
 					mouseLStickInput: config.mouseLStickInput,
 					mouseLStickMode: config.mouseLStickMode,
 				},
@@ -483,7 +515,9 @@ export function migrateV1ToV2(raw: Record<string, unknown>): ImportWireEnvelope 
 					: mouseLStickInput;
 		}
 		for (const key of AIM_KEYS) {
-			migrated[key] = encodeAim(key, aimControlFor(key).toConfig(profile[key] as number));
+			if (key in profile) {
+				migrated[key] = encodeAim(key, aimControlFor(key).toConfig(profile[key] as number));
+			}
 		}
 		return migrated;
 	});

@@ -435,6 +435,7 @@
 		cancelPendingSliderPatchesForProfile(pendingSliderPatches, sliderDispatcher, profileId);
 		queueProfilePatch({
 			sensitivity: DEFAULT_CONFIG.sensitivity,
+			verticalScale: DEFAULT_CONFIG.verticalScale,
 			smoothing: DEFAULT_CONFIG.smoothing,
 			aimMin: DEFAULT_CONFIG.aimMin,
 			aimCurve: DEFAULT_CONFIG.aimCurve,

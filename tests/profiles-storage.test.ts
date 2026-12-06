@@ -207,7 +207,7 @@ describe('readProfilesState', () => {
 		localStore.profiles = raw;
 		const { initializeProfilesState } = await loadStorage();
 		const state = await initializeProfilesState();
-		expect(state.profiles[0].sensitivity).toBe(0.0504); // clamped
+		expect(state.profiles[0].sensitivity).toBe(0.09); // clamped
 		expect(syncStore.profiles).toBeUndefined(); // local hit: sync untouched
 	});
 
@@ -265,6 +265,100 @@ describe('readProfilesState', () => {
 			globals: { locale: 'ja' },
 		});
 		expect((localStore.profiles as ProfilesState).revision).toBe(0);
+	});
+
+	it('recovers a frozen v1.1.0 chunked Sync backup (no verticalScale/rawMouseInput) and migrates to v2 once', async () => {
+		const v1Backup = {
+			version: 1,
+			revision: 4,
+			profiles: [
+				{
+					id: 'p_v1',
+					name: 'Default',
+					bindings: DEFAULT_CONFIG.bindings,
+					sensitivity: 0.0144,
+					smoothing: 0.12,
+					aimMin: 0.12,
+					aimCurve: 0.75,
+					invertY: false,
+					lockPointerOnClick: true,
+					mouseLStickInput: null,
+					mouseLStickMode: 'hold',
+					createdAt: 1700000000000,
+					updatedAt: 1700000000000,
+				},
+			],
+			globalDefaultProfileId: 'p_v1',
+			gameDefaults: {},
+			seenGames: {},
+			globals: {
+				enabled: true,
+				locale: 'en',
+				toggleCombo: DEFAULT_CONFIG.toggleCombo,
+				helpCombo: DEFAULT_CONFIG.helpCombo,
+			},
+		};
+		const json = JSON.stringify(v1Backup);
+		const byteLength = Buffer.byteLength(json, 'utf8');
+		syncStore[`${SYNC_CHUNK_PREFIX}v1gen:0`] = Buffer.from(json, 'utf8').toString('base64');
+		syncStore[SYNC_INDEX_KEY] = {
+			format: 1,
+			generation: 'v1gen',
+			chunkCount: 1,
+			byteLength,
+			revision: 4,
+		};
+
+		const { initializeProfilesState } = await loadStorage();
+		const first = await initializeProfilesState();
+		expect(first.version).toBe(2);
+		expect(first.revision).toBe(4);
+		expect(first.profiles[0].smoothing).toBeCloseTo(0.38, 10);
+		expect(first.profiles[0].verticalScale).toBe(1);
+		expect(first.profiles[0].rawMouseInput).toBe(false);
+
+		const second = await initializeProfilesState();
+		expect(second.profiles[0].smoothing).toBeCloseTo(0.38, 10);
+	});
+
+	it('recovers a frozen v1.0.x monolith Sync backup without revision and migrates to v2 once', async () => {
+		syncStore.profiles = {
+			version: 1,
+			profiles: [
+				{
+					id: 'p_v1_mono',
+					name: 'Default',
+					bindings: DEFAULT_CONFIG.bindings,
+					sensitivity: 0.018,
+					smoothing: 0.12,
+					aimMin: 0.12,
+					aimCurve: 0.75,
+					invertY: false,
+					lockPointerOnClick: true,
+					mouseLStickInput: null,
+					mouseLStickMode: 'hold',
+					createdAt: 1700000000000,
+					updatedAt: 1700000000000,
+				},
+			],
+			globalDefaultProfileId: 'p_v1_mono',
+			gameDefaults: {},
+			seenGames: {},
+			globals: {
+				enabled: true,
+				locale: 'en',
+				toggleCombo: DEFAULT_CONFIG.toggleCombo,
+				helpCombo: DEFAULT_CONFIG.helpCombo,
+			},
+		};
+
+		const { initializeProfilesState } = await loadStorage();
+		const state = await initializeProfilesState();
+		expect(state.version).toBe(2);
+		expect(state.revision).toBe(0);
+		expect(state.profiles[0].smoothing).toBeCloseTo(0.38, 10);
+		expect(state.profiles[0].verticalScale).toBe(1);
+		expect(state.profiles[0].rawMouseInput).toBe(false);
 	});
 
 	it.each([
@@ -876,7 +970,7 @@ describe('onProfilesChanged', () => {
 			profiles: raw,
 		});
 		expect(seen).toHaveLength(1);
-		expect(seen[0].profiles[0].sensitivity).toBe(0.0504); // clamped
+		expect(seen[0].profiles[0].sensitivity).toBe(0.09); // clamped
 
 		off();
 		(globalThis as unknown as { chrome: typeof chrome }).chrome.storage.local.set({

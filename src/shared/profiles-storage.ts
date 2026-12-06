@@ -29,6 +29,7 @@ import {
 	type ProfilesState,
 	SCHEMA_VERSION,
 	isCanonicalProfilesState,
+	isCanonicalV1ProfilesState,
 	migrateLegacyConfig,
 	normalizeProfilesState,
 	sameCanonicalJson,
@@ -251,6 +252,10 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+function isValidSyncedProfilesState(value: unknown): value is ProfilesState {
+	return isCanonicalProfilesState(value) || isCanonicalV1ProfilesState(value);
+}
+
 /**
  * Old monolithic Sync records predate `revision`. Recognize their complete
  * ProfilesState envelope before assigning revision 0; never normalize arbitrary
@@ -269,7 +274,7 @@ function migrateLegacySyncMonolith(value: unknown): ProfilesState | null {
 	if (
 		Object.keys(value).length !== expectedKeys.length ||
 		!expectedKeys.every((key) => Object.hasOwn(value, key)) ||
-		value.version !== SCHEMA_VERSION ||
+		(value.version !== 1 && value.version !== SCHEMA_VERSION) ||
 		!Array.isArray(value.profiles) ||
 		value.profiles.length === 0 ||
 		typeof value.globalDefaultProfileId !== 'string' ||
@@ -288,11 +293,11 @@ function migrateLegacySyncMonolith(value: unknown): ProfilesState | null {
 		return null;
 
 	const migrated = { ...value, revision: 0 };
-	return isCanonicalProfilesState(migrated) ? normalizeProfilesState(migrated) : null;
+	return isValidSyncedProfilesState(migrated) ? normalizeProfilesState(migrated) : null;
 }
 
 function readLegacySyncMonolith(value: unknown): ProfilesState | null {
-	if (isCanonicalProfilesState(value)) return normalizeProfilesState(value);
+	if (isValidSyncedProfilesState(value)) return normalizeProfilesState(value);
 	return migrateLegacySyncMonolith(value);
 }
 
@@ -311,7 +316,7 @@ function readChunkedSyncBackup(
 	try {
 		const parsed: unknown = JSON.parse(json);
 		if (
-			!isCanonicalProfilesState(parsed) ||
+			!isValidSyncedProfilesState(parsed) ||
 			parsed.revision !== index.revision ||
 			Object.keys(parsed.seenGames).length !== 0
 		)
