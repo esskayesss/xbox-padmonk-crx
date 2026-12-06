@@ -140,7 +140,13 @@ export function formatLeftStickLabel(
 
 /** Prettify a hyphen-slug into a Title-Case label ("forza-horizon-5" -> "Forza Horizon 5"). */
 export function prettifySlug(slug: string): string {
-	return slug
+	let decoded = slug;
+	try {
+		decoded = decodeURIComponent(slug);
+	} catch {
+		/* keep raw slug */
+	}
+	return decoded
 		.split('-')
 		.filter((w) => w.length > 0)
 		.map((w) => w.charAt(0).toUpperCase() + w.slice(1))

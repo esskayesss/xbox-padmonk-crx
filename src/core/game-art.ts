@@ -26,9 +26,6 @@ export function normalizeStoreImageUrl(raw: string): string | null {
 	}
 }
 
-/** @deprecated Use normalizeStoreImageUrl */
-export const normalizeCatalogImageUrl = normalizeStoreImageUrl;
-
 export function isValidStoreImageUrl(value: unknown): value is string {
 	return typeof value === 'string' && normalizeStoreImageUrl(value) !== null;
 }
@@ -72,68 +69,35 @@ export function coerceSeenGameImageFields(
 }
 
 /**
- * Atomic merge for seen-game image observations. Quality is poster > tile > hero.
- * Hero fills missing/legacy art or replaces hero only; tile upgrades hero and
- * poster upgrades everything. URL without kind does not keep an old kind for a
- * different URL. imageKind without imageUrl is ignored.
+ * Atomic merge for seen-game image observations. Quality is poster > tile > hero
+ * > unclassified. An observation replaces existing art only when its quality is
+ * at least as high; a URL without kind never keeps an unrelated old kind and
+ * never displaces classified art. imageKind without imageUrl is ignored.
  */
 export function mergeSeenGameImageFields(
 	existing: SeenGameImageFields | undefined,
 	observation: { imageUrl?: string; imageKind?: GameImageKind },
 ): SeenGameImageFields {
-	const obsUrlRaw = observation.imageUrl?.trim();
-	const obsKind = isValidImageKind(observation.imageKind) ? observation.imageKind : undefined;
-
-	if (!obsUrlRaw && obsKind) {
-		return {
-			...(existing?.imageUrl ? { imageUrl: existing.imageUrl } : {}),
-			...(existing?.imageUrl && existing?.imageKind ? { imageKind: existing.imageKind } : {}),
-		};
-	}
-
-	if (!obsUrlRaw) {
-		return {
-			...(existing?.imageUrl ? { imageUrl: existing.imageUrl } : {}),
-			...(existing?.imageUrl && existing?.imageKind ? { imageKind: existing.imageKind } : {}),
-		};
-	}
-
-	const obsUrl = normalizeStoreImageUrl(obsUrlRaw);
-	if (!obsUrl) {
-		return {
-			...(existing?.imageUrl ? { imageUrl: existing.imageUrl } : {}),
-			...(existing?.imageUrl && existing?.imageKind ? { imageKind: existing.imageKind } : {}),
-		};
-	}
+	const keep = (): SeenGameImageFields =>
+		existing?.imageUrl
+			? {
+					imageUrl: existing.imageUrl,
+					...(existing.imageKind ? { imageKind: existing.imageKind } : {}),
+				}
+			: {};
+	const obsUrl = normalizeStoreImageUrl(observation.imageUrl ?? '');
+	if (!obsUrl) return keep();
 
 	const exUrl = existing?.imageUrl;
 	const exKind = existing?.imageKind;
+	const obsKind = isValidImageKind(observation.imageKind)
+		? observation.imageKind
+		: obsUrl === exUrl
+			? exKind
+			: undefined;
 
-	let kind: GameImageKind | undefined;
-	if (obsKind) {
-		kind = obsKind;
-	} else if (exUrl === obsUrl) {
-		kind = exKind;
-	} else {
-		kind = undefined;
-	}
-
-	if (!exUrl) {
-		return kind ? { imageUrl: obsUrl, imageKind: kind } : { imageUrl: obsUrl };
-	}
-
-	if (kind) {
-		if (imageKindRank(exKind) > imageKindRank(kind)) {
-			return exKind ? { imageUrl: exUrl, imageKind: exKind } : { imageUrl: exUrl };
-		}
-		return { imageUrl: obsUrl, imageKind: kind };
-	}
-
-	if (obsUrl !== exUrl) {
-		return { imageUrl: obsUrl };
-	}
-
-	return exKind ? { imageUrl: exUrl, imageKind: exKind } : { imageUrl: exUrl };
+	if (exUrl && imageKindRank(exKind) > imageKindRank(obsKind)) return keep();
+	return obsKind ? { imageUrl: obsUrl, imageKind: obsKind } : { imageUrl: obsUrl };
 }
 
 export function seenGameImageImportValid(entry: Record<string, unknown>): boolean {

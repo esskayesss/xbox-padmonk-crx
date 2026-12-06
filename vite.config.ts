@@ -30,6 +30,8 @@ export default defineConfig({
 	build: {
 		outDir: 'dist',
 		emptyOutDir: true,
+		// chrome.action.setIcon needs real files: never inline toolbar icons as data URIs.
+		assetsInlineLimit: (file) => (/[\\/]icons[\\/]/.test(file) ? false : undefined),
 		rollupOptions: {
 			// The what's-new page is NOT manifest-referenced (the SW opens it via
 			// chrome.tabs.create), so crxjs won't discover it. Register it as an

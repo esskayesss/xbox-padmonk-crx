@@ -2,12 +2,14 @@
 	// Popup command deck: quick power state + aim tuning. Persists through the
 	// profiles store; external edits live-refresh through onProfilesChanged. The
 	// display Config is projected from active profile plus global settings.
-	import { onMount } from 'svelte';
+	import { onMount, tick } from 'svelte';
 	import {
 		AIM_CONTROLS,
 		aimConfigValue,
 		aimDisplayFill,
 		aimDisplayValue,
+		type AimSettingControl,
+		type AimSettingKey,
 	} from '../core/aim-settings';
 	import { comboLabel } from '../core/combos';
 	import { DEFAULT_CONFIG } from '../core/config';
@@ -20,23 +22,25 @@
 		updateProfile,
 		type Globals,
 		type ProfilePatch,
+		type ProfilesMutationCommand,
 		type ProfilesState,
-		type TabProfile,
 	} from '../core/profiles';
-	import { mutateProfiles, readProfilesAuthority } from '../shared/profiles-mutation-client';
+	import {
+		mutateProfiles,
+		readProfilesAuthority,
+		type ProfilesMutationResponse,
+	} from '../shared/profiles-mutation-client';
 	import { CoalescedMutationDispatcher } from './coalesced-mutation-dispatch';
 	import { registerPopupFlushLifecycle } from './flush-on-lifecycle';
-	import { dispatchImmediately } from './immediate-mutation-dispatch';
+	import { isAuthorityAdvance, onProfilesChanged } from '../shared/profiles-storage';
+	import { queryTabState } from '../shared/tab-state';
 	import {
-		onProfilesChanged,
-		onTabProfileChanged,
-		readTabProfile,
-	} from '../shared/profiles-storage';
-	import {
+		cancelPendingSliderPatch,
 		cancelPendingSliderPatchesForProfile,
 		pruneDeletedPendingSliderPatches,
 		reapplyLiveProfilePatches,
 		resolveLiveProfileId,
+		sliderPatchKey,
 		type QueuedProfilePatch,
 	} from './pending-patches';
 	import {
@@ -60,13 +64,19 @@
 		'https://redirects.esskayesss.dev/padmonk-issues?utm_source=padmonk-ext&utm_medium=popup&utm_campaign=bug-report&skip';
 
 	let pstate = $state<ProfilesState>(normalizeProfilesState(undefined));
+	// Last committed worker authority (pstate additionally carries optimistic patches).
+	let authority: ProfilesState | null = null;
 	let activeProfileId = $state<string>('');
 	let ready = $state(false);
 	let activeTabId = $state<number | null>(null);
 	let layoutMap = $state<ReadonlyMap<string, string> | undefined>(undefined);
 	let diagnosticsState = $state<'idle' | 'copied' | 'failed'>('idle');
+	let diagnosticsBusy = $state(false);
 	let diagnosticsTimer: ReturnType<typeof setTimeout> | null = null;
 	let resetConfirmOpen = $state(false);
+	let resetTrigger = $state<HTMLButtonElement | undefined>();
+	let resetConfirm = $state<HTMLDivElement | undefined>();
+	let resetCancel = $state<HTMLButtonElement | undefined>();
 	type PersistenceQueue = 'profile' | 'globals';
 	let persistenceErrors = $state({
 		profile: null as string | null,
@@ -91,11 +101,10 @@
 		},
 	);
 
-	const config = $derived(
-		projectProfileConfig(pstate, activeProfileId || resolveProfileId(pstate, null, null)),
-	);
+	const liveProfileId = $derived(resolveLiveProfileId(pstate, activeProfileId));
+	const config = $derived(projectProfileConfig(pstate, liveProfileId));
 	const activeProfileName = $derived(
-		(pstate.profiles.find((p) => p.id === activeProfileId) ?? pstate.profiles[0]).name,
+		(pstate.profiles.find((p) => p.id === liveProfileId) ?? pstate.profiles[0]).name,
 	);
 	const toggleLabel = $derived(comboLabel(config.toggleCombo, config.locale, layoutMap));
 	const helpLabel = $derived(comboLabel(config.helpCombo, config.locale, layoutMap));
@@ -112,19 +121,20 @@
 		const removeLifecycleFlush = registerPopupFlushLifecycle(() => sliderDispatcher.flushAll());
 		void (async () => {
 			try {
-				const state = await readProfilesAuthority();
-				adoptAuthority(state);
+				adoptAuthority(await readProfilesAuthority());
 				let sessionProfileId: string | null = null;
 				try {
 					const tabs = await chrome.tabs?.query?.({ active: true, currentWindow: true });
 					activeTabId = tabs?.[0]?.id ?? null;
 					if (activeTabId != null) {
-						sessionProfileId = (await readTabProfile(activeTabId, 0))?.profileId ?? null;
+						// The active tab's bridge answers with its live (in-memory) pick.
+						sessionProfileId = (await queryTabState(activeTabId))?.activeProfileId ?? null;
 					}
 				} catch (error) {
 					console.error('padmonk: popup tab resolution failed:', error);
 				}
-				activeProfileId = resolveProfileId(state, null, sessionProfileId);
+				// Resolve against live pstate: authority may have advanced while awaiting the tab.
+				activeProfileId = resolveProfileId(pstate, null, sessionProfileId);
 				ready = true; // no control can queue before target identity is final.
 			} catch (error) {
 				recordPersistenceError('globals', error instanceof Error ? error.message : String(error));
@@ -134,15 +144,12 @@
 		const unsubLayout = subscribeKeyboardLayout((map) => {
 			layoutMap = map;
 		});
-		const unsub = onProfilesChanged(adoptAuthority);
-		const unsubTab = onTabProfileChanged((tabId, frameId, tab) => {
-			if (tabId !== activeTabId || frameId !== 0) return;
-			applyTopFrameProfile(tab);
-		});
+		// A storage wipe/reseed restarts revisions: adopt it unconditionally.
+		const unsub = onProfilesChanged((state, info) => adoptAuthority(state, info.reset));
 		const onKeyDown = (event: KeyboardEvent): void => {
 			if (event.key === 'Escape' && resetConfirmOpen) {
 				event.preventDefault();
-				resetConfirmOpen = false;
+				void closeResetConfirm();
 			}
 		};
 		window.addEventListener('keydown', onKeyDown);
@@ -151,22 +158,23 @@
 			removeLifecycleFlush();
 			unsubLayout();
 			unsub();
-			unsubTab();
 			if (diagnosticsTimer) clearTimeout(diagnosticsTimer);
 			// Cleanup supports tests and non-browser teardown; lifecycle handlers are production path.
 			sliderDispatcher.flushAll();
 		};
 	});
 
-	function adoptAuthority(state: ProfilesState): void {
-		if (state.revision < pstate.revision) return;
+	/** Adopt committed worker authority (storage event, read, or mutation response). */
+	function adoptAuthority(state: ProfilesState, force = false): void {
+		if (!force && !isAuthorityAdvance(authority, state)) return;
+		authority = state;
+		const prevProfileId = activeProfileId;
+		activeProfileId = resolveLiveProfileId(state, activeProfileId);
+		if (prevProfileId !== activeProfileId) void closeResetConfirm();
 		pstate = applyPendingPatches(state);
 	}
 
 	function applyPendingPatches(state: ProfilesState): ProfilesState {
-		const prevProfileId = activeProfileId;
-		activeProfileId = resolveLiveProfileId(state, activeProfileId);
-		if (prevProfileId !== activeProfileId) resetConfirmOpen = false;
 		const profiles = reapplyLiveProfilePatches(state, inFlightProfilePatches);
 		inFlightProfilePatches = profiles.patches;
 		const droppedSliders = pruneDeletedPendingSliderPatches(
@@ -174,11 +182,10 @@
 			pendingSliderPatches,
 			sliderDispatcher,
 		);
-		const firstDropped = profiles.dropped[0] ?? droppedSliders[0];
-		if (firstDropped) {
+		if (profiles.dropped.length > 0 || droppedSliders.length > 0) {
 			recordPersistenceError(
 				'profile',
-				`Profile ${firstDropped.profileId} was deleted; its pending change was dropped.`,
+				m.popup_profile_deleted({}, { locale: state.globals.locale }),
 			);
 		}
 		const withGlobals = inFlightGlobalsPatches.reduce(updateGlobals, profiles.state);
@@ -186,14 +193,6 @@
 			(state, entry) => updateProfile(state, entry.profileId, entry.patch),
 			withGlobals,
 		);
-	}
-
-	function applyTopFrameProfile(tab: TabProfile | null): void {
-		const nextProfileId = resolveProfileId(pstate, null, tab?.profileId ?? null);
-		if (nextProfileId !== activeProfileId) resetConfirmOpen = false;
-		activeProfileId = nextProfileId;
-		// Reapply handed-off patches against live profiles; deleted targets drop.
-		pstate = applyPendingPatches(pstate);
 	}
 
 	async function reloadAuthority(): Promise<void> {
@@ -204,80 +203,82 @@
 		}
 	}
 
+	/** Pin and return the mutation target, resolved against live pstate. */
+	function targetProfileId(): string {
+		activeProfileId = resolveLiveProfileId(pstate, activeProfileId);
+		return activeProfileId;
+	}
+
+	/** Start one mutation now; worker, not popup lifetime, serializes writes. */
+	function dispatch(
+		queue: PersistenceQueue,
+		command: ProfilesMutationCommand,
+		settled: () => void,
+	): void {
+		const settle = (response: ProfilesMutationResponse): void => {
+			settled();
+			if (!response.ok) {
+				recordPersistenceError(queue, response.error);
+				void reloadAuthority();
+				return;
+			}
+			recordPersistenceError(queue, null);
+			adoptAuthority(response.state); // worker returns committed authority; no reread.
+		};
+		void mutateProfiles(command).then(settle, (error: unknown) =>
+			settle({ ok: false, error: error instanceof Error ? error.message : String(error) }),
+		);
+	}
+
 	/** Start one profile mutation without waiting for other requests. */
 	function startProfilePatch(entry: QueuedProfilePatch): void {
 		inFlightProfilePatches = [...inFlightProfilePatches, entry];
-		dispatchImmediately(
-			mutateProfiles,
-			{ type: 'update-profile', id: entry.profileId, patch: entry.patch },
-			(response) => void settleProfilePatch(entry, response),
-		);
+		dispatch('profile', { type: 'update-profile', id: entry.profileId, patch: entry.patch }, () => {
+			inFlightProfilePatches = inFlightProfilePatches.filter((pending) => pending !== entry);
+		});
 	}
 
 	/** Optimistically patch resolved profile and synchronously hand mutation to worker. */
 	function queueProfilePatch(patch: ProfilePatch): void {
 		if (!ready) return;
-		activeProfileId = resolveLiveProfileId(pstate, activeProfileId);
-		const entry = { profileId: activeProfileId, patch };
+		const entry = { profileId: targetProfileId(), patch };
 		pstate = updateProfile(pstate, entry.profileId, patch);
 		startProfilePatch(entry);
-	}
-
-	async function settleProfilePatch(
-		entry: QueuedProfilePatch,
-		response: Awaited<ReturnType<typeof mutateProfiles>>,
-	): Promise<void> {
-		inFlightProfilePatches = inFlightProfilePatches.filter((pending) => pending !== entry);
-		if (!response.ok) {
-			recordPersistenceError('profile', response.error);
-			await reloadAuthority();
-			return;
-		}
-		recordPersistenceError('profile', null);
 	}
 
 	function queueGlobalsPatch(patch: Partial<Globals>): void {
 		if (!ready) return;
 		pstate = updateGlobals(pstate, patch);
 		inFlightGlobalsPatches = [...inFlightGlobalsPatches, patch];
-		dispatchImmediately(
-			mutateProfiles,
-			{ type: 'update-globals', patch },
-			(response) => void settleGlobalsPatch(patch, response),
+		dispatch('globals', { type: 'update-globals', patch }, () => {
+			inFlightGlobalsPatches = inFlightGlobalsPatches.filter((pending) => pending !== patch);
+		});
+	}
+
+	/** Typed value wins: drop any trailing slider write, then show the clamped value. */
+	function setNumber(control: AimSettingControl, input: HTMLInputElement): void {
+		if (!ready) return;
+		void closeResetConfirm();
+		cancelPendingSliderPatch(
+			pendingSliderPatches,
+			sliderDispatcher,
+			targetProfileId(),
+			control.key,
 		);
-	}
-
-	async function settleGlobalsPatch(
-		patch: Partial<Globals>,
-		response: Awaited<ReturnType<typeof mutateProfiles>>,
-	): Promise<void> {
-		inFlightGlobalsPatches = inFlightGlobalsPatches.filter((pending) => pending !== patch);
-		if (!response.ok) {
-			recordPersistenceError('globals', response.error);
-			await reloadAuthority();
-			return;
-		}
-		recordPersistenceError('globals', null);
-	}
-
-	function setNumber(key: (typeof AIM_CONTROLS)[number]['key'], raw: string): void {
-		resetConfirmOpen = false;
-		queueProfilePatch({ [key]: aimConfigValue(key, raw) });
+		queueProfilePatch({ [control.key]: aimConfigValue(control.key, input.value) });
+		// An unchanged clamped value would not re-render, leaving the typed text visible.
+		input.value = aimDisplayValue(config, control.key).toFixed(control.dp);
 	}
 
 	/** Keep slider UI live on input, emit at most one trailing patch every 80ms. */
-	function setSliderNumber(
-		key: (typeof AIM_CONTROLS)[number]['key'],
-		raw: string,
-		terminal = false,
-	): void {
+	function setSliderNumber(key: AimSettingKey, raw: string, terminal = false): void {
 		if (!ready) return;
-		resetConfirmOpen = false;
+		void closeResetConfirm();
 		const value = aimConfigValue(key, raw);
-		activeProfileId = resolveLiveProfileId(pstate, activeProfileId);
-		const group = `${activeProfileId}:${key}`;
+		const profileId = targetProfileId();
+		const group = sliderPatchKey(profileId, key);
 		if (config[key] !== value) {
-			const entry = { profileId: activeProfileId, patch: { [key]: value } };
+			const entry = { profileId, patch: { [key]: value } };
 			pstate = updateProfile(pstate, entry.profileId, entry.patch);
 			pendingSliderPatches.set(group, entry);
 			sliderDispatcher.schedule(group, entry);
@@ -329,16 +330,27 @@
 	}
 
 	async function copyDiagnostics(): Promise<void> {
-		let tabSnapshot = null;
+		if (!ready || diagnosticsBusy) return;
+		diagnosticsBusy = true;
+		try {
+			const ok = await writeClipboardText(formatDiagnosticsReport(await diagnosticsReport()));
+			setDiagnosticsFeedback(ok ? 'copied' : 'failed');
+		} finally {
+			diagnosticsBusy = false;
+		}
+	}
+
+	async function diagnosticsReport() {
 		if (activeTabId != null) {
 			try {
 				const raw = await Promise.race([
 					chrome.tabs?.sendMessage?.(activeTabId, { __padmonk: GET_DIAGNOSTICS }, { frameId: 0 }),
 					new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), 800)),
 				]);
-				tabSnapshot = parseTabDiagnosticsSnapshot(raw);
+				const tabSnapshot = parseTabDiagnosticsSnapshot(raw);
+				if (tabSnapshot) return tabSnapshot;
 			} catch {
-				tabSnapshot = null;
+				/* fall back to popup snapshot */
 			}
 		}
 
@@ -348,41 +360,49 @@
 		} catch {
 			extensionVersion = 'unknown';
 		}
-
-		const report =
-			tabSnapshot ??
-			({
-				matchedTab: false,
-				extensionVersion,
-				activeProfileName,
-				durableEnabled: config.enabled,
-				showHud: config.showHud,
-				lockPointerOnClick: config.lockPointerOnClick,
-				locale: config.locale,
-				toggleCombo: comboLabel(config.toggleCombo, 'en', layoutMap),
-				helpCombo: comboLabel(config.helpCombo, 'en', layoutMap),
-				profileCount: pstate.profiles.length,
-				note: 'Active tab is not a matched Xbox/tester surface or content bridge did not reply.',
-			} satisfies FallbackDiagnosticsSnapshot);
-
-		const ok = await writeClipboardText(formatDiagnosticsReport(report));
-		setDiagnosticsFeedback(ok ? 'copied' : 'failed');
+		// Read after the await so the fallback reflects live pstate, not a click-time snapshot.
+		return {
+			matchedTab: false,
+			extensionVersion,
+			activeProfileName,
+			durableEnabled: config.enabled,
+			showHud: config.showHud,
+			lockPointerOnClick: config.lockPointerOnClick,
+			locale: config.locale,
+			toggleCombo: comboLabel(config.toggleCombo, 'en', layoutMap),
+			helpCombo: comboLabel(config.helpCombo, 'en', layoutMap),
+			profileCount: pstate.profiles.length,
+			note: 'Active tab is not a matched Xbox/tester surface or content bridge did not reply.',
+		} satisfies FallbackDiagnosticsSnapshot;
 	}
 
-	function requestResetSliders(): void {
+	async function requestResetSliders(): Promise<void> {
 		if (!ready) return;
 		resetConfirmOpen = true;
+		await tick();
+		resetCancel?.focus(); // land on the safe action
 	}
 
-	function cancelResetSliders(): void {
+	/**
+	 * Close the inline confirm. Focus returns to the Reset trigger only when it was
+	 * inside the confirm UI (or forced), so closes caused by edits elsewhere never
+	 * steal focus from the control being used.
+	 */
+	async function closeResetConfirm(restoreFocus?: boolean): Promise<void> {
+		if (!resetConfirmOpen) return;
+		const active = document.activeElement;
+		const hadFocus = active === document.body || (!!active && !!resetConfirm?.contains(active));
 		resetConfirmOpen = false;
+		if (!(restoreFocus ?? hadFocus)) return;
+		await tick();
+		resetTrigger?.focus();
 	}
 
 	function confirmResetSliders(): void {
 		if (!ready) return;
-		resetConfirmOpen = false;
-		activeProfileId = resolveLiveProfileId(pstate, activeProfileId);
-		cancelPendingSliderPatchesForProfile(pendingSliderPatches, sliderDispatcher, activeProfileId);
+		void closeResetConfirm(true);
+		const profileId = targetProfileId();
+		cancelPendingSliderPatchesForProfile(pendingSliderPatches, sliderDispatcher, profileId);
 		queueProfilePatch({
 			sensitivity: DEFAULT_CONFIG.sensitivity,
 			smoothing: DEFAULT_CONFIG.smoothing,
@@ -481,10 +501,11 @@
 				</h2>
 				{#if !resetConfirmOpen}
 					<button
+						bind:this={resetTrigger}
 						type="button"
 						class="text-pad-muted hover:text-pad-accent cursor-pointer text-2xs uppercase tracking-widest"
 						disabled={!ready}
-						onclick={requestResetSliders}
+						onclick={() => void requestResetSliders()}
 					>
 						{m.popup_reset({}, { locale: config.locale })}
 					</button>
@@ -492,6 +513,7 @@
 			</div>
 			{#if resetConfirmOpen}
 				<div
+					bind:this={resetConfirm}
 					role="alertdialog"
 					aria-label={m.popup_reset({}, { locale: config.locale })}
 					class="border-pad-border bg-pad-bg/60 flex items-center justify-between gap-2 rounded-sm border px-2 py-1.5"
@@ -501,9 +523,10 @@
 					</span>
 					<div class="flex shrink-0 items-center gap-1.5">
 						<button
+							bind:this={resetCancel}
 							type="button"
 							class="border-pad-border text-pad-muted hover:text-pad-text cursor-pointer rounded-sm border px-1.5 py-0.5 text-2xs font-semibold"
-							onclick={cancelResetSliders}
+							onclick={() => void closeResetConfirm(true)}
 						>
 							{m.opt_conflict_cancel({}, { locale: config.locale })}
 						</button>
@@ -545,7 +568,7 @@
 							step={s.step}
 							value={aimDisplayValue(config, s.key).toFixed(s.dp)}
 							disabled={!ready}
-							onchange={(e) => setNumber(s.key, e.currentTarget.value)}
+							onchange={(e) => setNumber(s, e.currentTarget)}
 						/>
 					</div>
 					<input
@@ -589,6 +612,8 @@
 				class:text-pad-accent={diagnosticsState === 'copied'}
 				class:border-pad-danger-border={diagnosticsState === 'failed'}
 				class:text-pad-danger={diagnosticsState === 'failed'}
+				disabled={!ready}
+				aria-busy={diagnosticsBusy}
 				onclick={() => void copyDiagnostics()}
 			>
 				{diagnosticsState === 'copied'

@@ -1,7 +1,9 @@
-// URL/path helpers for Xbox Cloud Gaming surfaces.
+// Pure URL/path helpers for Xbox Cloud Gaming surfaces: route parsing, surface
+// detection, and canonical game URLs. Shared by content, worker, and Options.
 
-import { prettifySlug } from '../core/labels';
-import { playLocaleFromPathname } from '../core/game-locale';
+import { prettifySlug } from './labels';
+import { normalizePlayLocale, playLocaleFromPathname } from './game-locale';
+import type { GameSurface } from './game-surfaces';
 
 /**
  * True on an active game stream route. Used only to fade the HUD during play,
@@ -46,13 +48,25 @@ export interface GameRef {
 }
 
 const SAFE_SLUG_SEGMENT_RE = /^[a-zA-Z0-9][a-zA-Z0-9._~-]*$/;
+const ENCODED_SLUG_SEGMENT_RE = /^(?:[a-zA-Z0-9._~-]|%[0-9A-Fa-f]{2})+$/;
+const DECODED_SLUG_RE = /^[\p{L}\p{N}][\p{L}\p{N}\p{M}._~-]*$/u;
 
-/** Preserve a localized slug path segment when URL-safe; otherwise omit. */
+/**
+ * Preserve a localized slug path segment when URL-safe; otherwise omit.
+ * Percent-encoded localized slugs (e.g. Japanese titles) are kept in their
+ * encoded form when they decode to letters/numbers/hyphens only.
+ */
 export function safeSlugFromPathSegment(segment: string | undefined): string {
 	if (!segment || !segment.trim()) return '';
 	const trimmed = segment.trim();
 	if (PRODUCT_ID_LENIENT_RE.test(trimmed)) return '';
-	return SAFE_SLUG_SEGMENT_RE.test(trimmed) ? trimmed : '';
+	if (SAFE_SLUG_SEGMENT_RE.test(trimmed)) return trimmed;
+	if (!trimmed.includes('%') || !ENCODED_SLUG_SEGMENT_RE.test(trimmed)) return '';
+	try {
+		return DECODED_SLUG_RE.test(decodeURIComponent(trimmed)) ? trimmed : '';
+	} catch {
+		return '';
+	}
 }
 
 function segments(pathname: string): string[] {
@@ -153,4 +167,132 @@ export function titleGameName(title: string): string {
 
 export function gameNameFromTitle(title: string, slug: string): string {
 	return titleGameName(title) || prettifySlug(typeof slug === 'string' ? slug : '');
+}
+
+/** Classify an absolute page URL (or URL + pathname) into a supported game surface. */
+export function detectGameSurface(input: string | URL): GameSurface | null {
+	let url: URL;
+	try {
+		url = typeof input === 'string' ? new URL(input) : input;
+	} catch {
+		return null;
+	}
+	if (url.protocol !== 'https:') return null;
+	const host = url.hostname.toLowerCase();
+	const path = url.pathname;
+	if (host === 'play.xbox.com') return 'play-preview';
+	if (host === 'www.xbox.com') {
+		if (/\/play(\/|$)/.test(path)) return 'xbox-play';
+	}
+	return null;
+}
+
+function sanitizeSlugSegment(slug: string): string {
+	let decoded = slug;
+	try {
+		decoded = decodeURIComponent(slug);
+	} catch {
+		/* keep raw slug */
+	}
+	return decoded
+		.trim()
+		.toLowerCase()
+		.replace(/[^\p{L}\p{N}-]+/gu, '-')
+		.replace(/-+/g, '-')
+		.replace(/^-|-$/g, '');
+}
+
+function encodeSlugPathSegment(slug: string): string {
+	return slug
+		.split('/')
+		.map((part) => encodeURIComponent(part))
+		.join('/');
+}
+
+/**
+ * Build launch URL for an explicit game action. Never returns product/store or
+ * metadata-detail routes. Product ID must already be canonical uppercase Xbox ID.
+ */
+export function buildGameLaunchUrl(
+	surface: GameSurface,
+	productId: string,
+	options?: { slug?: string; locale?: string },
+): string | null {
+	if (!PRODUCT_ID_RE.test(productId)) return null;
+	const slug = options?.slug ? sanitizeSlugSegment(options.slug) : '';
+	const suffix = slug ? `/${encodeSlugPathSegment(slug)}` : '';
+	if (surface === 'play-preview') {
+		return `https://play.xbox.com/stream/${productId}${suffix}`;
+	}
+	const locale = options?.locale ? normalizePlayLocale(options.locale) : undefined;
+	const launchPath = slug ? `${suffix}/${productId}` : `/${productId}`;
+	return `https://www.xbox.com/${locale ?? 'en-US'}/play/launch${launchPath}`;
+}
+
+/**
+ * Build a canonical game route URL for the active surface. Returns null when
+ * productId is invalid or required slug is missing/unsafe.
+ *
+ * Note: xbox-play without slug falls back to the launch route; use
+ * {@link buildGameDetailsUrl} when a launch route is never acceptable.
+ */
+export function buildGameRouteUrl(
+	surface: GameSurface,
+	productId: string,
+	options?: { slug?: string; locale?: string },
+): string | null {
+	if (!PRODUCT_ID_RE.test(productId)) return null;
+	const slugRaw = options?.slug ? sanitizeSlugSegment(options.slug) : '';
+	if (surface === 'play-preview') {
+		if (slugRaw) {
+			return `https://play.xbox.com/products/${productId}/${encodeSlugPathSegment(slugRaw)}`;
+		}
+		return `https://play.xbox.com/products/${productId}`;
+	}
+	const locale = options?.locale ? normalizePlayLocale(options.locale) : undefined;
+	const loc = locale ?? 'en-US';
+	if (slugRaw) {
+		return `https://www.xbox.com/${loc}/play/games/${encodeSlugPathSegment(slugRaw)}/${productId}`;
+	}
+	return `https://www.xbox.com/${loc}/play/launch/${productId}`;
+}
+
+/**
+ * Stable user-facing game detail URL (never a launch route): stored preview
+ * surface → play.xbox.com product page; otherwise xbox.com games page when a
+ * usable slug exists, else the play.xbox.com product page.
+ */
+export function buildGameDetailsUrl(
+	productId: string,
+	game: { slug?: string; surface?: GameSurface; locale?: string },
+): string | null {
+	if (!PRODUCT_ID_RE.test(productId)) return null;
+	const options = { slug: game.slug, locale: game.locale };
+	if (game.surface !== 'play-preview' && game.slug && sanitizeSlugSegment(game.slug)) {
+		return buildGameRouteUrl('xbox-play', productId, options);
+	}
+	return buildGameRouteUrl('play-preview', productId, options);
+}
+
+/** Resolve product id + optional locale from a location URL on a known surface. */
+export function gameContextFromUrl(
+	url: string | URL,
+): { surface: GameSurface; productId: string; slug?: string; locale?: string } | null {
+	const surface = detectGameSurface(url);
+	if (!surface) return null;
+	let parsed: URL;
+	try {
+		parsed = typeof url === 'string' ? new URL(url) : url;
+	} catch {
+		return null;
+	}
+	const ref = gameRefFromPath(parsed.pathname);
+	if (!ref) return null;
+	const locale = playLocaleFromPathname(parsed.pathname);
+	return {
+		surface,
+		productId: ref.productId,
+		slug: ref.slug || undefined,
+		locale,
+	};
 }

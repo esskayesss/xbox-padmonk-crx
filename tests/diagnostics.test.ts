@@ -13,6 +13,7 @@ const VALID_MAIN: MainDiagnosticsSnapshot = {
 	virtualPad: { connected: true, virtualIndex: 0 },
 	effectiveEnabled: true,
 	nativeSuppressed: false,
+	yieldingToSite: false,
 	pointerLock: {
 		locked: true,
 		ownsLock: false,

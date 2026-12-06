@@ -2,7 +2,9 @@
 // No side effects beyond mutating the passed state's buttons/axes/timestamp and
 // consuming (zeroing) its mouse delta. Deterministic + unit-testable.
 
-import { AXIS } from './constants';
+import { AIM_UNSET, AXIS } from './constants';
+
+export { AIM_UNSET };
 import { AIM_LIMITS } from './aim-settings';
 import { DEFAULT_CONFIG } from './config';
 import { clearMouseAim } from './gamepad-state';
@@ -13,6 +15,8 @@ const MIN_TAU_MS = 8;
 const IDLE_HOLD_MS = 30;
 const IDLE_FADE_MS = 60;
 const REST_RAW_THRESHOLD = 0.02;
+/** Upper bound on one tick's dt: GC pauses / tab resume must not divide deltas by seconds. */
+const MAX_DT_MS = 250;
 
 /**
  * Aim response curve: shapes a raw normalized mouse delta into a stick output.
@@ -118,7 +122,7 @@ export function syncInputs(config: Config, state: GamepadState, now: number): vo
 	}
 	state.aimTarget = nextTarget;
 
-	const aimCleared = state.lastAimT === 0;
+	const aimCleared = state.lastAimT < 0;
 	const axes = state.axes;
 	let changed = heldScratch.buttonsChanged;
 
@@ -177,12 +181,12 @@ export function step(config: Config, state: GamepadState, now: number): void {
 		clearMouseAim(state);
 	}
 
-	const dtMs = state.lastAimT > 0 ? Math.max(1, now - state.lastAimT) : 1000 / 60;
+	const dtMs = state.lastAimT >= 0 ? clamp(now - state.lastAimT, 1, MAX_DT_MS) : 1000 / 60;
 	state.lastAimT = now;
 	const dtS = dtMs / 1000;
 
 	if (state.mouseDX !== 0 || state.mouseDY !== 0) state.lastMoveT = now;
-	const idleMs = state.lastMoveT > 0 ? Math.max(0, now - state.lastMoveT) : Infinity;
+	const idleMs = state.lastMoveT >= 0 ? Math.max(0, now - state.lastMoveT) : Infinity;
 
 	const instVx = state.mouseDX / dtS;
 	const instVy = state.mouseDY / dtS;
@@ -200,13 +204,19 @@ export function step(config: Config, state: GamepadState, now: number): void {
 
 	const activeFactor =
 		idleMs <= IDLE_HOLD_MS ? 1 : clamp(1 - (idleMs - IDLE_HOLD_MS) / IDLE_FADE_MS, 0, 1);
-	const effectiveMin = config.aimMin * activeFactor;
+	const effectiveMin =
+		clamp(config.aimMin, AIM_LIMITS.aimMin.min, AIM_LIMITS.aimMin.max) * activeFactor;
+	const sensitivity = clamp(
+		config.sensitivity,
+		AIM_LIMITS.sensitivity.min,
+		AIM_LIMITS.sensitivity.max,
+	);
 	const baseCurve = clamp(config.aimCurve, AIM_LIMITS.aimCurve.min, AIM_LIMITS.aimCurve.max);
 	const effectiveCurve = baseCurve < 1 ? 1 - (1 - baseCurve) * activeFactor : baseCurve;
 
 	const invertYSign = nextTarget === 'rstick' && config.invertY ? -1 : 1;
-	const rawX = (state.velX / 60) * config.sensitivity;
-	const rawY = (state.velY / 60) * config.sensitivity * invertYSign;
+	const rawX = (state.velX / 60) * sensitivity;
+	const rawY = (state.velY / 60) * sensitivity * invertYSign;
 	const rawMag = Math.hypot(rawX, rawY);
 
 	let nx = 0;

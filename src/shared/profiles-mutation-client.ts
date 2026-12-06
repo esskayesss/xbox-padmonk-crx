@@ -48,12 +48,3 @@ export function mutateProfiles(
 export function importProfiles(state: ProfilesState): Promise<ProfilesMutationResponse> {
 	return sendProfilesMessage(profilesImportRequest(state));
 }
-
-/** ACK carries no snapshot: reread committed worker authority before settling UI. */
-export async function mutateProfilesAndReread(
-	command: ProfilesMutationCommand,
-	reread: () => Promise<ProfilesState | null>,
-): Promise<{ response: ProfilesMutationResponse; authority: ProfilesState | null }> {
-	const response = await mutateProfiles(command);
-	return { response, authority: await reread() };
-}

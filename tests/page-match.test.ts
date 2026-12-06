@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { gameRefFromPath, isActiveGamePath } from '../src/content/page-match';
+import { gameRefFromPath, isActiveGamePath } from '../src/core/game-route';
 
 describe('Xbox game-route detection', () => {
 	it('recognizes legacy xbox.com launch routes', () => {

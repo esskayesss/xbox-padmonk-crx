@@ -5,10 +5,12 @@ import {
 	type CoalescingClock,
 } from '../src/popup/coalesced-mutation-dispatch';
 import {
+	cancelPendingSliderPatch,
 	cancelPendingSliderPatchesForProfile,
 	pruneDeletedPendingSliderPatches,
 	reapplyLiveProfilePatches,
 	resolveLiveProfileId,
+	sliderPatchKey,
 	type QueuedProfilePatch,
 } from '../src/popup/pending-patches';
 
@@ -123,5 +125,34 @@ describe('popup pending profile patches', () => {
 		runAll();
 		expect(send).toHaveBeenCalledTimes(1);
 		expect(send).toHaveBeenCalledWith(live);
+	});
+
+	it('cancels only the pending slider patch for the typed field', () => {
+		const { clock, runAll } = fakeClock();
+		const send = vi.fn();
+		const pending = new Map<string, QueuedProfilePatch>();
+		const dispatcher = new CoalescedMutationDispatcher<string, QueuedProfilePatch>(
+			(key, entry) => {
+				pending.delete(key);
+				send(entry);
+			},
+			80,
+			clock,
+		);
+		const typed: QueuedProfilePatch = { profileId: 'a', patch: { sensitivity: 0.04 } };
+		const other: QueuedProfilePatch = { profileId: 'a', patch: { smoothing: 0.3 } };
+		for (const entry of [typed, other]) {
+			const key = sliderPatchKey(entry.profileId, Object.keys(entry.patch)[0]);
+			pending.set(key, entry);
+			dispatcher.schedule(key, entry);
+		}
+
+		expect(cancelPendingSliderPatch(pending, dispatcher, 'a', 'sensitivity')).toBe(typed);
+		expect([...pending.keys()]).toEqual(['a:smoothing']);
+		expect(cancelPendingSliderPatch(pending, dispatcher, 'a', 'sensitivity')).toBeUndefined();
+
+		runAll();
+		expect(send).toHaveBeenCalledTimes(1);
+		expect(send).toHaveBeenCalledWith(other);
 	});
 });

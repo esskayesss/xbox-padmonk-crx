@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { PRODUCT_ID_RE, gameRefFromPath } from '../src/content/page-match';
+import { PRODUCT_ID_RE, gameRefFromPath } from '../src/core/game-route';
 
 describe('gameRefFromPath', () => {
 	it('legacy detail picks slug BEFORE the id (id is last)', () => {

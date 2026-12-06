@@ -18,7 +18,12 @@
 	// Colors come from theme tokens (text-pad-*/bg-pad-*); gradients, glows,
 	// aspect-ratio, and absolute positioning use inline var(--color-pad-*)/rgba
 	// matched to the legacy CSS — no raw hex.
+	//
+	// Focus: opening moves focus to the dialog panel; closing returns it to the
+	// element focused before opening (when still connected and nothing outside
+	// the overlay grabbed focus meanwhile). See ./focus-return.ts.
 	import { formatLeftStickLabel, prettyInput } from '../../core/labels';
+	import { deepActiveElement, returnFocus } from './focus-return';
 	import { actionEq, allBindsConfigured } from '../../core/controller-actions';
 	import { m, t } from '../../core/i18n';
 	import ProfileSelect from './ProfileSelect.svelte';
@@ -30,6 +35,8 @@
 		locale: Locale;
 		layoutMap?: ReadonlyMap<string, string>;
 		bindings: Bindings;
+		/** Mouse→left-stick activation input for the active profile, when bound. */
+		mouseLStickInput?: string | null;
 		bindIconBase: string;
 		controllerUrl: string;
 		iconUrl: string;
@@ -47,12 +54,15 @@
 		contextScope: 'game' | 'global';
 		onSelectProfile: (id: string) => void;
 		onSaveAsDefault: () => void;
+		/** Registers a nested-popup dismiss hook for the trusted Escape handler. */
+		onRegisterDismiss?: (dismiss: (() => boolean) | null) => void;
 	}
 	let {
 		open,
 		locale,
 		layoutMap,
 		bindings,
+		mouseLStickInput = null,
 		bindIconBase,
 		controllerUrl,
 		iconUrl,
@@ -69,6 +79,7 @@
 		contextScope,
 		onSelectProfile,
 		onSaveAsDefault,
+		onRegisterDismiss,
 	}: Props = $props();
 
 	/** A rail/system row: a bound action, dynamic Left Stick summary, or static INFO value. */
@@ -77,6 +88,8 @@
 		labelKey: MessageKey;
 		action?: Action;
 		leftStick?: boolean;
+		/** The mouse→left-stick activation input (shown only when bound). */
+		mouseLStick?: boolean;
 		valueKey?: MessageKey;
 		dpad?: boolean;
 	};
@@ -100,6 +113,19 @@
 			dpad: true,
 		},
 	];
+
+	const mouseLStickRow: Row = {
+		icon: 'left-stick.svg',
+		labelKey: 'opt_mouse_lstick_label',
+		mouseLStick: true,
+	};
+
+	// The activation row sits right after the Left stick summary, only when bound.
+	const visibleLeftRows = $derived.by(() => {
+		if (!mouseLStickInput) return leftRows;
+		const stickAt = leftRows.findIndex((row) => row.leftStick) + 1;
+		return [...leftRows.slice(0, stickAt), mouseLStickRow, ...leftRows.slice(stickAt)];
+	});
 
 	const rightRows: Row[] = [
 		{ icon: 'right-trigger.svg', labelKey: 'action_btn_rt', action: { t: 'b', i: 7 } },
@@ -130,6 +156,21 @@
 
 	// Second line of defense (see shadow.ts CLICK-SAFETY): swallow on the panel.
 	const stop = (e: Event) => e.stopPropagation();
+
+	let panel = $state<HTMLElement | null>(null);
+
+	// Runs once per open cycle (panel mounts with `open`); cleanup on close/destroy.
+	$effect(() => {
+		if (!open || !panel) return;
+		const dialog = panel;
+		const previous = deepActiveElement(document) as HTMLElement | null;
+		const root = dialog.getRootNode();
+		const overlayHost = root instanceof ShadowRoot ? root.host : null;
+		dialog.focus({ preventScroll: true });
+		return () => {
+			returnFocus(previous, document, dialog, overlayHost);
+		};
+	});
 
 	// Warn when one or more controller actions have no input bound.
 	const bindsComplete = $derived(allBindsConfigured(bindings));
@@ -163,6 +204,16 @@
 			<span class="text-pad-muted mt-1 block {compact ? 'text-2xs' : 'text-xs'} tracking-wide"
 				>{m.overlay_unmapped({}, { locale })}</span
 			>
+		{/if}
+	{:else if row.mouseLStick}
+		{#if mouseLStickInput}
+			<span
+				class="bg-pad-chip border-pad-border inline-flex max-w-full items-center rounded-sm border px-1.5 py-0.5"
+			>
+				<span class="text-pad-key truncate font-semibold {compact ? 'text-2xs' : 'text-xs'}"
+					>{prettyInput(mouseLStickInput, locale, layoutMap)}</span
+				>
+			</span>
 		{/if}
 	{:else if row.leftStick}
 		{@const stickLabel = formatLeftStickLabel(bindings, locale, layoutMap)}
@@ -212,7 +263,8 @@
 	>
 		<!-- Panel -->
 		<div
-			class="text-pad-text pad-panel-bg pad-binds-panel border-pad-accent/40 select-none overscroll-contain overflow-auto rounded-lg border p-5"
+			bind:this={panel}
+			class="text-pad-text pad-panel-bg pad-binds-panel border-pad-accent/40 select-none overscroll-contain overflow-auto rounded-lg border p-5 outline-none"
 			onpointerdown={stop}
 			onmousedown={stop}
 			onmouseup={stop}
@@ -280,7 +332,13 @@
 							{m.overlay_enable_anyway({}, { locale })}
 						</button>
 					{/if}
-					<ProfileSelect {profiles} {activeProfileId} {locale} onSelect={onSelectProfile} />
+					<ProfileSelect
+						{profiles}
+						{activeProfileId}
+						{locale}
+						onSelect={onSelectProfile}
+						{onRegisterDismiss}
+					/>
 					{#if showSaveDefault}
 						<button
 							type="button"
@@ -291,7 +349,8 @@
 							onmousedown={stop}
 							onclick={(e) => {
 								e.stopPropagation();
-								onSaveAsDefault();
+								// Open shadow root: page script can .click() this. Trusted input only.
+								if (e.isTrusted) onSaveAsDefault();
 							}}
 						>
 							<!-- Floppy-disk "save" glyph (clearer than a star = bookmark). -->
@@ -313,7 +372,9 @@
 					<button
 						type="button"
 						class="bg-pad-white text-pad-ink hover:bg-pad-key flex cursor-pointer items-center gap-1.5 rounded-sm px-3 py-2"
-						onclick={onConfigure}
+						onclick={(e) => {
+							if (e.isTrusted) onConfigure();
+						}}
 					>
 						<span class="text-sm">{m.overlay_configure({}, { locale })}</span>
 						<span class="text-base leading-none" aria-hidden="true">↗</span>
@@ -369,7 +430,7 @@
 					>
 						{m.overlay_left_side({}, { locale })}
 					</div>
-					{#each leftRows as row (row.labelKey)}
+					{#each visibleLeftRows as row (row.labelKey)}
 						<div class="pad-surface flex min-h-11 items-center gap-2 rounded-sm border px-2 py-2">
 							<div class="grid size-9 shrink-0 place-items-center">
 								{#if bindIconBase}

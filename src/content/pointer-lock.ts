@@ -24,14 +24,9 @@ export interface PointerLockCoordinatorOptions {
 	env?: PointerLockEnv;
 }
 
-export interface PointerLockDiagnostics {
-	locked: boolean;
-	ownsLock: boolean;
-	lockTargetTag: string | null;
-	lockRequestCount: number;
-	lockErrorCount: number;
-	lastLockError: string | null;
-}
+import type { PointerLockDiagnostics } from '../shared/diagnostics';
+
+export type { PointerLockDiagnostics };
 
 export interface PointerLockCoordinator {
 	/** Schedule a deferred lock attempt (runs after page pointerup/click + settle window). */

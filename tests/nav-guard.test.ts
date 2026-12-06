@@ -4,6 +4,7 @@ import {
 	hasNavMouseInput,
 	isNavMouseInputActive,
 	isNavSentinel,
+	navButtonForDirection,
 	shouldArmNavGuard,
 	installNavGuard,
 	type NavGuardEnv,
@@ -170,5 +171,47 @@ describe('installNavGuard', () => {
 		guard.disarm();
 		f.firePopNoChange();
 		expect(onNavInput).not.toHaveBeenCalled();
+	});
+
+	it('reports back/forward direction from session-history indexes when available', () => {
+		const onNavInput = vi.fn();
+		let index = 5;
+		const f = makeFakeEnv({ page: 'game' });
+		const guard = installNavGuard(
+			{ onNavInput },
+			{
+				...f.env,
+				pushSentinel: (s) => {
+					f.stack.push(s);
+					index += 1;
+				},
+				getIndex: () => index,
+			},
+		);
+		guard.arm();
+		index -= 1;
+		f.fireBack();
+		expect(onNavInput).toHaveBeenLastCalledWith('back');
+		index += 2;
+		f.firePopNoChange();
+		// Same-sentinel pops are ignored; a forward traversal off a foreign entry maps to forward.
+		f.stack.push({ page: 'foreign' });
+		f.firePopNoChange();
+		expect(onNavInput).toHaveBeenLastCalledWith('forward');
+	});
+});
+
+describe('navButtonForDirection (Mouse3 + Mouse4 fallback)', () => {
+	const only = (ids: string[]) => (id: string) => ids.includes(id);
+	it('maps back to Mouse3 and forward to Mouse4 when active', () => {
+		expect(navButtonForDirection('back', only(['Mouse3', 'Mouse4']))).toBe('Mouse3');
+		expect(navButtonForDirection('forward', only(['Mouse3', 'Mouse4']))).toBe('Mouse4');
+		expect(navButtonForDirection('forward', only(['Mouse3']))).toBeNull();
+	});
+
+	it('falls back to whichever nav button is active when direction is unknown', () => {
+		expect(navButtonForDirection('unknown', only(['Mouse3', 'Mouse4']))).toBe('Mouse3');
+		expect(navButtonForDirection('unknown', only(['Mouse4']))).toBe('Mouse4');
+		expect(navButtonForDirection('unknown', only([]))).toBeNull();
 	});
 });

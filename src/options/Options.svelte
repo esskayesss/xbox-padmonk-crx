@@ -1,19 +1,12 @@
 <script lang="ts">
-	// Two-page Advanced Settings shell. See plan §7.
-	//
-	// Thin shell only: it owns the page-level chrome (sponsor banner + footer) and
-	// a hash-routed top tab bar ("Settings" / "Game mapping"). The pages
-	// themselves (SettingsPage / MappingPage) are self-contained — they load and
-	// persist their own state. The language selector that used to live in this
-	// header now lives inside SettingsPage's Global Settings card.
+	// Two-page Advanced Settings shell: sponsor banner, hash-routed tabs, footer,
+	// and ownership of the single shared OptionsStore (one authority read, one
+	// storage subscription, one pending flag, one locale for every page).
 	import { onMount } from 'svelte';
-	import { baseLocale, m } from '../core/i18n';
-	import type { ProfilesState } from '../core/profiles';
-	import { readProfilesAuthority } from '../shared/profiles-mutation-client';
-	import { onProfilesChanged } from '../shared/profiles-storage';
+	import { m } from '../core/i18n';
+	import { OptionsStore } from './options-store.svelte';
 	import SettingsPage from './SettingsPage.svelte';
 	import MappingPage from './MappingPage.svelte';
-	import type { Locale } from '../core/i18n';
 
 	const GITHUB_SPONSORS_URL =
 		'https://redirects.esskayesss.dev/sponsor-github?utm_source=padmonk-ext&utm_medium=options&utm_campaign=support';
@@ -33,50 +26,27 @@
 		return location.hash.replace(/^#\/?/, '') === 'mapping' ? 'mapping' : 'settings';
 	}
 
+	const store = new OptionsStore();
 	let page = $state<Page>('settings');
-	let locale = $state<Locale>(baseLocale);
-	let importPending = $state(false);
-	let savePending = $state(false);
-	let structuralPending = $state(false);
-	let mappingPending = $state(false);
-	let observedAuthority = $state<ProfilesState | null>(null);
-	const otherAuthorityActionPending = $derived(importPending || savePending || structuralPending);
-	const authorityActionPending = $derived(otherAuthorityActionPending || mappingPending);
+	const locale = $derived(store.locale);
 
 	function go(next: Page): void {
-		if (authorityActionPending) return;
+		if (store.pending) return;
 		location.hash = `#/${next}`;
-	}
-
-	function onMappingPendingChange(pending: boolean): void {
-		if (mappingPending !== pending) mappingPending = pending;
-	}
-
-	function adoptAuthority(state: ProfilesState): void {
-		if (observedAuthority && state.revision < observedAuthority.revision) return;
-		observedAuthority = state;
-		locale = state.globals.locale;
 	}
 
 	onMount(() => {
 		page = pageFromHash();
 		const onHash = (): void => {
-			if (authorityActionPending) {
-				location.hash = `#/${page}`;
-				return;
-			}
-			page = pageFromHash();
+			// Never switch pages under an in-flight authority action.
+			if (store.pending) location.hash = `#/${page}`;
+			else page = pageFromHash();
 		};
 		window.addEventListener('hashchange', onHash);
-		void readProfilesAuthority()
-			.then(adoptAuthority)
-			.catch((error: unknown) =>
-				console.error('padmonk: options locale initialization failed:', error),
-			);
-		const unsub = onProfilesChanged(adoptAuthority);
+		const stop = store.start();
 		return () => {
 			window.removeEventListener('hashchange', onHash);
-			unsub();
+			stop();
 		};
 	});
 
@@ -131,7 +101,7 @@
 			type="button"
 			class={tabClass(page === 'settings')}
 			aria-current={page === 'settings' ? 'page' : undefined}
-			disabled={authorityActionPending}
+			disabled={store.pending}
 			onclick={() => go('settings')}
 		>
 			{m.opt_tab_settings({}, { locale })}
@@ -140,7 +110,7 @@
 			type="button"
 			class={tabClass(page === 'mapping')}
 			aria-current={page === 'mapping' ? 'page' : undefined}
-			disabled={authorityActionPending}
+			disabled={store.pending}
 			onclick={() => go('mapping')}
 		>
 			{m.opt_tab_mapping({}, { locale })}
@@ -151,20 +121,10 @@
 	     SettingsPage's unsaved draft across tab switches (unmounting would silently
 	     discard it — the beforeunload guard only fires on real unload). -->
 	<div class:hidden={page !== 'settings'}>
-		<SettingsPage
-			active={page === 'settings'}
-			importBlocked={mappingPending}
-			onImportPendingChange={(pending) => (importPending = pending)}
-			onSavePendingChange={(pending) => (savePending = pending)}
-			onStructuralPendingChange={(pending) => (structuralPending = pending)}
-		/>
+		<SettingsPage {store} active={page === 'settings'} />
 	</div>
 	<div class:hidden={page !== 'mapping'}>
-		<MappingPage
-			disabled={otherAuthorityActionPending}
-			{importPending}
-			onPendingChange={onMappingPendingChange}
-		/>
+		<MappingPage {store} active={page === 'mapping'} />
 	</div>
 
 	<footer

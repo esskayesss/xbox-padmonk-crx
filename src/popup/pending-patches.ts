@@ -87,3 +87,25 @@ export function pruneDeletedPendingSliderPatches(
 	dispatcher.cancelWhere((_key, entry) => !liveIds.has(entry.profileId));
 	return dropped;
 }
+
+/** Coalescer group for one profile's slider field. */
+export function sliderPatchKey(profileId: string, field: string): string {
+	return `${profileId}:${field}`;
+}
+
+/**
+ * Cancel the pending slider patch for one profile field, so a stale trailing
+ * slider value cannot land after a value typed into the matching number input.
+ */
+export function cancelPendingSliderPatch(
+	pendingSliderPatches: Map<string, QueuedProfilePatch>,
+	dispatcher: Pick<SliderPatchCanceller, 'cancel'>,
+	profileId: string,
+	field: string,
+): QueuedProfilePatch | undefined {
+	const key = sliderPatchKey(profileId, field);
+	const entry = pendingSliderPatches.get(key);
+	pendingSliderPatches.delete(key);
+	dispatcher.cancel(key);
+	return entry;
+}

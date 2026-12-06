@@ -5,8 +5,12 @@
 	//
 	// Colors come ONLY from theme tokens (text-pad-*, bg-pad-*) — no inline hex.
 	// Optional bottom-right pill reports temporary mouse→LStick activation state.
+	//
+	// Screen readers: only the small visually-hidden status line below is a live
+	// region (it survives collapse/expand); the dock itself is a plain group.
 	import { comboLabel } from '../../core/combos';
-	import { m } from '../../core/i18n';
+	import { m, t } from '../../core/i18n';
+	import { hudStatusKey } from './hud-status';
 	import type { Combo } from '../../core/types';
 	import type { Locale } from '../../core/i18n';
 
@@ -44,12 +48,16 @@
 
 	let collapsed = $state(false);
 
+	const STATUS_ID = 'padmonk-hud-status';
+	const statusText = $derived(t(hudStatusKey(enabled, nativeSuppressed), locale));
+
 	// Second line of defense (see shadow.ts CLICK-SAFETY): swallow on the dock in bubble phase
 	// so internal buttons (collapse/expand) still receive events.
 	const stop = (e: Event) => e.stopPropagation();
 </script>
 
 {#if showHud}
+	<span id={STATUS_ID} class="sr-only" role="status">{statusText}</span>
 	{#if collapsed}
 		<button
 			type="button"
@@ -66,7 +74,9 @@
 				(e.currentTarget as HTMLElement | null)?.blur?.();
 			}}
 			aria-label={m.hud_expand({}, { locale })}
+			aria-describedby={STATUS_ID}
 			title={m.hud_expand({}, { locale })}
+			data-padmonk-hud="pill"
 		>
 			<span
 				class="pad-orb-hud grid size-5 place-items-center overflow-hidden rounded-xs"
@@ -85,11 +95,13 @@
 				{/if}
 			</span>
 			<span
-				class="text-2xs font-semibold tracking-widest uppercase"
+				class="min-w-0 max-w-56 truncate text-2xs font-semibold tracking-widest uppercase"
 				class:text-pad-accent={enabled}
 				class:text-pad-muted={!enabled}
+				title={nativeSuppressed ? statusText : undefined}
+				aria-hidden="true"
 			>
-				{enabled ? m.hud_on({}, { locale }) : m.hud_off({}, { locale })}
+				{statusText}
 			</span>
 			{#if !bindsComplete}
 				<span
@@ -111,8 +123,9 @@
 			onmousedown={stop}
 			onmouseup={stop}
 			onclick={stop}
-			role="status"
+			role="group"
 			aria-label="padmonk HUD"
+			data-padmonk-hud="dock"
 		>
 			<div class="flex items-start gap-2">
 				<div class="grid shrink-0 justify-items-center gap-0.5">
@@ -135,12 +148,9 @@
 						class="text-2xs tracking-widest"
 						class:text-pad-accent={enabled}
 						class:text-pad-muted={!enabled}
+						aria-hidden="true"
 					>
-						{nativeSuppressed
-							? m.hud_paused_native({}, { locale })
-							: enabled
-								? m.hud_on({}, { locale })
-								: m.hud_off({}, { locale })}
+						{statusText}
 					</div>
 				</div>
 

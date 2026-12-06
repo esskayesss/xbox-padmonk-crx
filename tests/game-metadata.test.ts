@@ -7,7 +7,6 @@ import {
 	extractGameMetadataFromDom,
 	gameContextFromUrl,
 	localeFromXboxPlayPath,
-	normalizeCatalogImageUrl,
 	parseSsrLoaderData,
 	titlesAlign,
 } from '../src/content/game-metadata';
@@ -21,8 +20,7 @@ import {
 import {
 	normalizePlayLocale,
 	resolvePlayPreviewLocale,
-	seenGameLocaleImportValid,
-	seenGameObservationLocaleValid,
+	seenGameLocaleValid,
 } from '../src/core/game-locale';
 import { isSeenGames } from '../src/core/import-validation';
 import { observeSeenGame, normalizeProfilesState } from '../src/core/profiles';
@@ -30,7 +28,7 @@ import {
 	gameRefFromPath,
 	normalizeProductIdSegment,
 	safeSlugFromPathSegment,
-} from '../src/content/page-match';
+} from '../src/core/game-route';
 import { domFromHtml } from './game-metadata-dom-fixture';
 import mortalKombatSsr from './fixtures/mortal-kombat-ssr.json';
 
@@ -74,6 +72,7 @@ describe('SSR loader extraction', () => {
 		const doc = {
 			title: '',
 			images: [],
+			querySelectorAll: () => [],
 			querySelector(selector: string) {
 				if (selector === 'script#__SSR_LOADER_DATA__[type="application/json"]') {
 					return { textContent: scriptText };
@@ -226,7 +225,7 @@ describe('buildGameRouteUrl', () => {
 
 describe('normalizeStoreImageUrl', () => {
 	it('normalizes protocol-relative store URLs', () => {
-		expect(normalizeCatalogImageUrl(STORE_REALISTIC('4.2208', '135776.0', 'poster'))).toBe(
+		expect(normalizeStoreImageUrl(STORE_REALISTIC('4.2208', '135776.0', 'poster'))).toBe(
 			`https://store-images.s-microsoft.com/image/apps.4.2208.135776.0.poster.png`,
 		);
 	});
@@ -655,10 +654,13 @@ describe('atomic imageUrl/imageKind merge', () => {
 		).toEqual({ imageUrl: poster, imageKind: 'poster' });
 	});
 
-	it('URL without kind cannot retain unrelated old kind', () => {
+	it('unclassified URL never downgrades classified art or inherits its kind', () => {
 		expect(
 			mergeSeenGameImageFields({ imageUrl: poster, imageKind: 'poster' }, { imageUrl: other }),
-		).toEqual({ imageUrl: other });
+		).toEqual({ imageUrl: poster, imageKind: 'poster' });
+		expect(mergeSeenGameImageFields({ imageUrl: poster }, { imageUrl: other })).toEqual({
+			imageUrl: other,
+		});
 		expect(
 			mergeSeenGameImageFields({ imageUrl: poster, imageKind: 'poster' }, { imageUrl: poster }),
 		).toEqual({ imageUrl: poster, imageKind: 'poster' });
@@ -701,12 +703,12 @@ describe('import/mutation image + locale validation', () => {
 	});
 
 	it('accepts normalized locales only', () => {
-		expect(seenGameLocaleImportValid({ locale: 'en-US' })).toBe(true);
-		expect(seenGameLocaleImportValid({ locale: 'en-us' })).toBe(true);
-		expect(seenGameLocaleImportValid({ locale: 'not-a-locale' })).toBe(false);
-		expect(seenGameObservationLocaleValid({ locale: 'EN-gb' })).toBe(true);
-		expect(seenGameObservationLocaleValid({ locale: 'en_US' })).toBe(false);
-		expect(seenGameObservationLocaleValid({ locale: 'english' })).toBe(false);
+		expect(seenGameLocaleValid({ locale: 'en-US' })).toBe(true);
+		expect(seenGameLocaleValid({ locale: 'en-us' })).toBe(true);
+		expect(seenGameLocaleValid({ locale: 'not-a-locale' })).toBe(false);
+		expect(seenGameLocaleValid({ locale: 'EN-gb' })).toBe(true);
+		expect(seenGameLocaleValid({ locale: 'en_US' })).toBe(false);
+		expect(seenGameLocaleValid({ locale: 'english' })).toBe(false);
 	});
 
 	it('isSeenGames rejects orphan imageKind and invalid locale', () => {
@@ -756,7 +758,7 @@ describe('observeSeenGame compatibility', () => {
 		state = observeSeenGame(state, FIFA_ID, {
 			name: 'FC 25',
 			slug: 'fc-25',
-			imageUrl: normalizeCatalogImageUrl(STORE(FIFA_ID, 'box'))!,
+			imageUrl: normalizeStoreImageUrl(STORE(FIFA_ID, 'box'))!,
 			surface: 'xbox-play',
 			imageKind: 'poster',
 			locale: 'en-us',

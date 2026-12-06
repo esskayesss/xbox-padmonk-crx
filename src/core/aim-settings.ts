@@ -99,12 +99,12 @@ export function aimControlFor(key: AimSettingKey): AimSettingControl {
 	return AIM_CONTROLS.find((c) => c.key === key)!;
 }
 
-export function aimDisplayValue(config: Config, key: AimSettingKey): number {
+export function aimDisplayValue(config: Pick<Config, AimSettingKey>, key: AimSettingKey): number {
 	return aimControlFor(key).toDisplay(config[key]);
 }
 
 /** Slider fill percentage (0–100) for the themed range track. */
-export function aimDisplayFill(config: Config, key: AimSettingKey): number {
+export function aimDisplayFill(config: Pick<Config, AimSettingKey>, key: AimSettingKey): number {
 	const c = aimControlFor(key);
 	const display = clamp(c.toDisplay(config[key]), c.min, c.max);
 	return ((display - c.min) / (c.max - c.min)) * 100;

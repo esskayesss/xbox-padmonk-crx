@@ -565,17 +565,6 @@ describe('resolveProfileId precedence', () => {
 });
 
 describe('observeSeenGame & canonical normalization guards', () => {
-	it('respects requireExisting: true and skips absent entries', () => {
-		const base = normalizeProfilesState(undefined);
-		const next = observeSeenGame(base, 'C17GQF31D617', {
-			name: 'Halo Infinite',
-			touchLastSeen: false,
-			requireExisting: true,
-		});
-		expect(next).toBe(base);
-		expect(next.seenGames.C17GQF31D617).toBeUndefined();
-	});
-
 	it('drops arrays and empty/whitespace map keys so normalized states remain canonical', () => {
 		const normalized = normalizeProfilesState({
 			profiles: [{ id: 'p1', name: 'P1' }],

@@ -96,15 +96,21 @@ export interface ProfileBundle {
 /** Import errors carry stable codes for UI localization. */
 export class BundleImportError extends Error {
 	constructor(
-		readonly code: 'invalid' | 'newer-version',
+		readonly code: 'invalid' | 'newer-version' | 'is-bundle',
 		message: string,
 	) {
 		super(message);
+		this.name = 'BundleImportError';
 	}
 }
 
 function invalidBundle(message = 'Invalid profiles bundle'): never {
 	throw new BundleImportError('invalid', message);
+}
+
+/** A finite numeric version above `current` is a future document, whatever its shape. */
+function isFutureVersion(version: unknown, current: number): boolean {
+	return typeof version === 'number' && Number.isFinite(version) && version > current;
 }
 
 function newerVersion(): never {
@@ -211,18 +217,13 @@ function decodeCurrentProfile(value: Record<string, unknown>): Record<string, un
 export function profileToConfig(raw: unknown): Config {
 	if (!isRecord(raw)) invalidBundle('Invalid profile document');
 	if (raw.kind === 'padmonk-bundle') {
-		throw new Error('This is a profiles bundle — use Import profiles');
+		throw new BundleImportError('is-bundle', 'This is a profiles bundle — use Import profiles');
 	}
 	if ('version' in raw) {
 		if (raw.version === PROFILE_VERSION) return normalizeConfig(decodeCurrentProfile(raw));
-		if (
-			isMarkedProfileShape(raw) &&
-			typeof raw.version === 'number' &&
-			Number.isFinite(raw.version) &&
-			raw.version > PROFILE_VERSION
-		) {
-			newerVersion();
-		}
+		// Future exports may add fields the current shape check rejects: report the
+		// version mismatch, not a generic invalid document.
+		if (isFutureVersion(raw.version, PROFILE_VERSION)) newerVersion();
 		invalidBundle('Unsupported profile version');
 	}
 	if (!isLegacyConfigDocument(raw)) invalidBundle('Invalid legacy profile document');
@@ -285,7 +286,12 @@ function isBundleProfile(value: unknown, strictAim: boolean): value is Record<st
 		typeof value.invertY === 'boolean' &&
 		typeof value.lockPointerOnClick === 'boolean' &&
 		(!('mouseLStickInput' in value) || isMouseLStickInputValue(value.mouseLStickInput)) &&
-		(!('mouseLStickMode' in value) || isMouseLStickModeValue(value.mouseLStickMode))
+		(!('mouseLStickMode' in value) || isMouseLStickModeValue(value.mouseLStickMode)) &&
+		// Current bundles come from canonical state, where activation never doubles
+		// as a binding. v1 collisions are repaired by migrateV1ToV2 instead.
+		(!strictAim ||
+			typeof value.mouseLStickInput !== 'string' ||
+			!Object.hasOwn(value.bindings as Record<string, unknown>, value.mouseLStickInput))
 	);
 }
 
@@ -454,7 +460,9 @@ export function migrateV1ToV2(raw: Record<string, unknown>): ImportWireEnvelope 
 		const migrated: Record<string, unknown> = { ...profileFields, bindings };
 		if ('mouseLStickInput' in profile) {
 			migrated.mouseLStickInput =
-				typeof mouseLStickInput === 'string' && globalCollision(globals, mouseLStickInput, inputs)
+				typeof mouseLStickInput === 'string' &&
+				(globalCollision(globals, mouseLStickInput, inputs) ||
+					Object.hasOwn(bindings, mouseLStickInput))
 					? null
 					: mouseLStickInput;
 		}
@@ -496,14 +504,7 @@ function detectImportDocument(raw: unknown): ImportWireEnvelope {
 	}
 	if ('version' in raw) {
 		if (raw.version === PROFILE_VERSION) return { version: 0, document: decodeCurrentProfile(raw) };
-		if (
-			isMarkedProfileShape(raw) &&
-			typeof raw.version === 'number' &&
-			Number.isFinite(raw.version) &&
-			raw.version > PROFILE_VERSION
-		) {
-			newerVersion();
-		}
+		if (isFutureVersion(raw.version, PROFILE_VERSION)) newerVersion();
 		invalidBundle('Unsupported profile version');
 	}
 	if (isLegacyConfigDocument(raw)) return { version: 0, document: raw };

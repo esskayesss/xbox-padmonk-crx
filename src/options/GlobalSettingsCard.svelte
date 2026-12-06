@@ -79,7 +79,7 @@
 		</div>
 	{/if}
 
-	<div class="grid grid-cols-aim-field items-center gap-x-6 gap-y-3">
+	<div class="grid grid-cols-1 items-center gap-x-6 gap-y-3 md:grid-cols-aim-field">
 		<div>
 			<label for="settings-enabled" class="text-pad-text/85 block font-semibold"
 				>{m.opt_master_enable({}, { locale })}</label

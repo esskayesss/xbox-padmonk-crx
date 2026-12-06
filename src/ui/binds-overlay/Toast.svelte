@@ -10,6 +10,11 @@
 	//
 	// Colors come ONLY from theme tokens (text-pad-*, bg-pad-*, pad-panel-bg,
 	// border-pad-accent) — no raw hex.
+	//
+	// Screen readers: the `role="status"` region stays mounted (empty) so new
+	// toasts announce reliably, and the chip is unmounted once it expires so no
+	// stale status text lingers in the accessibility tree.
+	import { fly } from 'svelte/transition';
 	import { m } from '../../core/i18n';
 	import type { Locale } from '../../core/i18n';
 
@@ -47,18 +52,15 @@
 	}
 </script>
 
-{#if toast}
-	<div
-		class="pointer-events-none fixed inset-x-0 top-6 z-10 flex justify-center px-4"
-		role="status"
-		aria-live="polite"
-	>
+<div
+	class="pointer-events-none fixed inset-x-0 top-6 z-10 flex justify-center px-4"
+	role="status"
+	aria-live="polite"
+>
+	{#if toast && visible}
 		<div
-			class="pad-panel-bg border-pad-accent/60 text-pad-text flex max-w-[min(92vw,28rem)] items-center gap-2 rounded-full border px-4 py-2 text-sm shadow-lg transition-all duration-200 ease-out"
-			class:opacity-100={visible}
-			class:opacity-0={!visible}
-			class:translate-y-0={visible}
-			class:-translate-y-2={!visible}
+			class="pad-panel-bg border-pad-accent/60 text-pad-text flex max-w-[min(92vw,28rem)] items-center gap-2 rounded-full border px-4 py-2 text-sm shadow-lg"
+			transition:fly={{ y: -8, duration: 200 }}
 		>
 			<span
 				class="bg-pad-accent inline-block size-2 shrink-0 rounded-full"
@@ -67,5 +69,5 @@
 			></span>
 			<span class="truncate">{loadedText(toast.profileName, toast.gameName)}</span>
 		</div>
-	</div>
-{/if}
+	{/if}
+</div>

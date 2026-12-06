@@ -18,11 +18,12 @@
 	// content describes THIS release and is not part of the translated message
 	// catalogue (only the surrounding chrome is localised).
 	const CHANGES = [
-		'Bind profiles — create multiple named control profiles',
-		'Per-game defaults — the right profile auto-loads per game',
-		'Switch profiles from the in-game overlay',
-		'Conflict-safe rebinding — every control is rebindable',
-		'Two-page Advanced Settings',
+		'Pages can no longer toggle padmonk or change your profiles: only real key presses can',
+		'Games with their own mouse & keyboard support take over cleanly, no double aiming',
+		'Game names and covers are captured as you browse; no more hidden refresh tabs',
+		'Reloading the extension cleanly removes the old in-page controller and UI',
+		'Smoother aim on macOS/Linux and after tab switches',
+		'Delete-profile confirmation and keyboard-friendly dialogs in settings',
 	];
 
 	let locale = $state<Locale>(baseLocale);

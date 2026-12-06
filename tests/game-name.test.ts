@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { gameNameFromTitle } from '../src/content/page-match';
+import { gameNameFromTitle } from '../src/core/game-route';
 
 describe('gameNameFromTitle', () => {
 	it('parses "Play ⟨Game⟩ | Xbox Cloud Gaming (Beta)" titles', () => {

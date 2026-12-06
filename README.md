@@ -12,7 +12,7 @@ Play Xbox Cloud Gaming with mouse and keyboard through a virtual Xbox controller
 
 Map keys, mouse buttons, and wheel input to Xbox controls. Tune stick-style mouse aim with look speed, smoothing, deadzone lift, fine aim boost, and invert Y. Lock your pointer on click, release it with Esc, and keep your preferred bindings ready with named control profiles.
 
-Give each game its own default profile so padmonk loads your preferred setup when you return. Use Mapping to manage detected games, refresh cover art, reset assignments, and launch directly into Xbox Cloud Gaming.
+Give each game its own default profile so padmonk loads your preferred setup when you return. Use Mapping to manage detected games (names and cover art are picked up as you browse), reset assignments, and launch directly into Xbox Cloud Gaming.
 
 Controls use browser storage; existing best-effort Chrome Sync may back up eligible settings. Route-bound cover recovery on `play.xbox.com` may send active Xbox Store product ID plus locale/market to a first-party Microsoft metadata endpoint. Complete seen-game history remains local. Metadata requests contain no bindings or profile configuration. No telemetry.
 

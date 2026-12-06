@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_CONFIG } from '../src/core/config';
 import { normalizeProfilesState } from '../src/core/profiles';
-import type { ProfilesState, TabProfile } from '../src/core/profiles';
+import type { ProfilesState } from '../src/core/profiles';
 
 // ---- in-memory chrome.storage mock -----------------------------------------
 //
@@ -584,21 +584,16 @@ describe('writeProfilesState', () => {
 			set: (items: Store, cb?: () => void) => void;
 		};
 		const originalSet = sync.set;
-		let writes = 0;
 		let bChunks: string[] = [];
 		sync.set = (items, cb) => {
 			if (!Object.keys(items).some((key) => key.startsWith(SYNC_CHUNK_PREFIX))) {
 				originalSet(items, cb);
 				return;
 			}
-			writes += 1;
-			if (writes === 1) {
-				originalSet(items, cb);
-				const index = syncStore[SYNC_INDEX_KEY];
-				bChunks = putChunkedGeneration('device-b-in-progress', maxSyncPayloadState('it'));
-				syncStore[SYNC_INDEX_KEY] = index;
-				return;
-			}
+			// Device B lands its in-progress chunks, then A's batched chunk write fails.
+			const index = syncStore[SYNC_INDEX_KEY];
+			bChunks = putChunkedGeneration('device-b-in-progress', maxSyncPayloadState('it'));
+			syncStore[SYNC_INDEX_KEY] = index;
 			lastErrorMessage = 'sync interrupted';
 			cb?.();
 			lastErrorMessage = undefined;
@@ -728,6 +723,117 @@ describe('writeProfilesState', () => {
 	});
 });
 
+describe('v2 Sync hardening', () => {
+	it('publishes every chunk in one batched Sync write followed by one index write', async () => {
+		const { writeProfilesState } = await loadStorage();
+		await writeProfilesState(maxSyncPayloadState('de'));
+		await flushSyncBackup();
+		const sets = syncOperations.filter((operation) => operation.startsWith('set:'));
+		expect(sets).toHaveLength(2);
+		expect(sets[0].split(',').length).toBeGreaterThan(1);
+		expect(sets[0].startsWith(`set:${SYNC_CHUNK_PREFIX}`)).toBe(true);
+		expect(sets[1]).toBe(`set:${SYNC_INDEX_KEY}`);
+	});
+
+	it('marks a pending backup atomically with local state and clears it after Sync lands', async () => {
+		const { writeProfilesState, SYNC_PENDING_KEY } = await loadStorage();
+		const state = normalizeProfilesState({ revision: 5 });
+		await writeProfilesState(state);
+		expect(localStore[SYNC_PENDING_KEY]).toBe(5);
+		await flushSyncBackup();
+		expect(localStore[SYNC_PENDING_KEY]).toBeUndefined();
+	});
+
+	it('reconciles a backup a killed worker never finished on next startup', async () => {
+		const { SYNC_PENDING_KEY } = await loadStorage();
+		localStore.profiles = normalizeProfilesState({ revision: 7, globals: { locale: 'ja' } });
+		localStore[SYNC_PENDING_KEY] = 7;
+		vi.resetModules();
+		const { initializeProfilesState } = await loadStorage();
+		await initializeProfilesState();
+		expect(syncStore[SYNC_INDEX_KEY]).toBeUndefined();
+		await flushSyncBackup();
+		expect(readChunkedSyncState().globals.locale).toBe('ja');
+		expect(localStore[SYNC_PENDING_KEY]).toBeUndefined();
+	});
+
+	it('garbage-collects abandoned old generations but never young or foreign ones', async () => {
+		const stale = `${(Date.now() - 2 * 24 * 60 * 60 * 1000).toString(36)}-dead`;
+		// An hour "old" may just be another device's skewed clock: never collected.
+		const young = `${(Date.now() - 60 * 60 * 1000).toString(36)}-live`;
+		syncStore[`${SYNC_CHUNK_PREFIX}${stale}:0`] = 'old';
+		syncStore[`${SYNC_CHUNK_PREFIX}${young}:0`] = 'in-flight';
+		syncStore[`${SYNC_CHUNK_PREFIX}device-b-in-progress:0`] = 'foreign';
+		const { writeProfilesState } = await loadStorage();
+		await writeProfilesState(normalizeProfilesState(undefined));
+		await flushSyncBackup();
+		expect(syncStore[`${SYNC_CHUNK_PREFIX}${stale}:0`]).toBeUndefined();
+		expect(syncStore[`${SYNC_CHUNK_PREFIX}${young}:0`]).toBe('in-flight');
+		expect(syncStore[`${SYNC_CHUNK_PREFIX}device-b-in-progress:0`]).toBe('foreign');
+	});
+
+	it('fails closed on an index whose generation exceeds the length budget', async () => {
+		const state = normalizeProfilesState({ globals: { locale: 'fr' } });
+		putChunkedGeneration('a'.repeat(33), state);
+		const { initializeProfilesState } = await loadStorage();
+		await expect(initializeProfilesState()).rejects.toThrow('incomplete or corrupt');
+	});
+
+	it('signals an explicit reset after key removal instead of trusting revision 0', async () => {
+		const { onProfilesChanged } = await loadStorage();
+		const seen: Array<[number, boolean]> = [];
+		const off = onProfilesChanged((state, info) => seen.push([state.revision, info.reset]));
+		chrome.storage.local.set({ profiles: normalizeProfilesState({ revision: 9 }) });
+		// A stale revision-0 value without a preceding wipe is rejected.
+		chrome.storage.local.set({ profiles: normalizeProfilesState({ revision: 0 }) });
+		chrome.storage.local.remove('profiles');
+		chrome.storage.local.set({ profiles: normalizeProfilesState({ revision: 0 }) });
+		chrome.storage.local.set({ profiles: normalizeProfilesState({ revision: 1 }) });
+		expect(seen).toEqual([
+			[9, false],
+			[0, true],
+			[1, false],
+		]);
+		off();
+	});
+
+	it('isAuthorityAdvance never lets a stale revision-0 read beat committed state', async () => {
+		const { isAuthorityAdvance } = await loadStorage();
+		const committed = normalizeProfilesState({ revision: 1 });
+		expect(isAuthorityAdvance(committed, normalizeProfilesState({ revision: 0 }))).toBe(false);
+		expect(isAuthorityAdvance(null, normalizeProfilesState({ revision: 0 }))).toBe(true);
+		expect(isAuthorityAdvance(committed, normalizeProfilesState({ revision: 1 }))).toBe(true);
+	});
+
+	it('clears a mismatched stale pending marker after one reconciliation upload', async () => {
+		const { SYNC_PENDING_KEY } = await loadStorage();
+		localStore.profiles = normalizeProfilesState({ revision: 7 });
+		localStore[SYNC_PENDING_KEY] = 3;
+		vi.resetModules();
+		const { initializeProfilesState } = await loadStorage();
+		await initializeProfilesState();
+		await flushSyncBackup();
+		expect(syncStore[SYNC_INDEX_KEY]).toBeDefined();
+		expect(localStore[SYNC_PENDING_KEY]).toBeUndefined();
+	});
+
+	it('first-run seed drops any stale pending marker and keeps legacy Sync key cleanup gated', async () => {
+		const { SYNC_PENDING_KEY } = await loadStorage();
+		localStore[SYNC_PENDING_KEY] = 4;
+		vi.resetModules();
+		const { initializeProfilesState, writeProfilesState } = await loadStorage();
+		await initializeProfilesState();
+		expect(localStore[SYNC_PENDING_KEY]).toBeUndefined();
+		syncOperations = [];
+		await writeProfilesState(normalizeProfilesState(undefined));
+		await flushSyncBackup();
+		expect(syncOperations.some((op) => op.startsWith('remove:') && op.includes('profiles,'))).toBe(
+			false,
+		);
+		expect(syncOperations.some((op) => op === 'remove:profiles')).toBe(false);
+	});
+});
+
 describe('onProfilesChanged', () => {
 	it('ignores sync backup events so stripped seenGames never reach live consumers', async () => {
 		const { onProfilesChanged } = await loadStorage();
@@ -777,99 +883,5 @@ describe('onProfilesChanged', () => {
 			profiles: raw,
 		});
 		expect(seen).toHaveLength(1); // no further callbacks after unsubscribe
-	});
-});
-
-describe('session helpers', () => {
-	const tab: TabProfile = {
-		productId: 'prod-1',
-		slug: 'halo',
-		profileId: 'p_abc',
-		documentToken: 'document-a',
-		explicit: true,
-	};
-
-	it('keeps top and matching iframe session records independent', async () => {
-		const { readTabProfile, writeTabProfile } = await loadStorage();
-		const child = { ...tab, profileId: 'p_child' };
-		await writeTabProfile(7, 0, tab);
-		await writeTabProfile(7, 3, child);
-		expect(sessionStore['tab:7:frame:0']).toEqual(tab);
-		expect(sessionStore['tab:7:frame:3']).toEqual(child);
-		expect(await readTabProfile(7, 0)).toEqual(tab);
-		expect(await readTabProfile(7, 3)).toEqual(child);
-	});
-
-	it('migrates old top-frame key once without exposing it to child frames', async () => {
-		const { readTabProfile } = await loadStorage();
-		sessionStore['tab:8'] = tab;
-		expect(await readTabProfile(8, 4)).toBeNull();
-		expect(await readTabProfile(8, 0)).toEqual(tab);
-		expect(sessionStore['tab:8']).toBeUndefined();
-		expect(sessionStore['tab:8:frame:0']).toEqual(tab);
-	});
-
-	it('defaults explicit to false and rejects garbage frame records', async () => {
-		const { readTabProfile } = await loadStorage();
-		sessionStore['tab:8:frame:0'] = { productId: 'p', slug: 's', profileId: 'x' };
-		expect(await readTabProfile(8, 0)).toEqual({
-			productId: 'p',
-			slug: 's',
-			profileId: 'x',
-			documentToken: '',
-			explicit: false,
-		});
-		sessionStore['tab:9:frame:0'] = { productId: 5, slug: [], profileId: null };
-		expect(await readTabProfile(9, 0)).toBeNull();
-	});
-
-	it('clears every frame record for a removed tab without touching another tab', async () => {
-		const { writeTabProfile, clearTabProfiles } = await loadStorage();
-		await writeTabProfile(42, 0, tab);
-		await writeTabProfile(42, 2, { ...tab, profileId: 'child' });
-		await writeTabProfile(43, 0, { ...tab, profileId: 'other' });
-		await clearTabProfiles(42);
-		expect(Object.keys(sessionStore)).toEqual(['tab:43:frame:0']);
-	});
-
-	it('reports tab and frame identity on session changes', async () => {
-		const { onTabProfileChanged, writeTabProfile, clearTabProfiles } = await loadStorage();
-		const events: Array<{ tabId: number; frameId: number; tab: TabProfile | null }> = [];
-		const off = onTabProfileChanged((tabId, frameId, next) =>
-			events.push({ tabId, frameId, tab: next }),
-		);
-		await writeTabProfile(42, 3, tab);
-		expect(events).toEqual([{ tabId: 42, frameId: 3, tab }]);
-		await clearTabProfiles(42);
-		expect(events[1]).toEqual({ tabId: 42, frameId: 3, tab: null });
-		off();
-	});
-
-	it('setSessionAccessLevel calls the API and propagates invocation failure', async () => {
-		const { setSessionAccessLevel } = await loadStorage();
-		await setSessionAccessLevel();
-		expect(setAccessLevelSpy).toHaveBeenCalledWith({
-			accessLevel: 'TRUSTED_AND_UNTRUSTED_CONTEXTS',
-		});
-		setAccessLevelSpy.mockRejectedValueOnce(new Error('not ready'));
-		await expect(setSessionAccessLevel()).rejects.toThrow('not ready');
-	});
-
-	it('no-ops only when chrome.storage.session is absent', async () => {
-		installChrome(false);
-		const {
-			readTabProfile,
-			writeTabProfile,
-			clearTabProfiles,
-			setSessionAccessLevel,
-			onTabProfileChanged,
-		} = await loadStorage();
-		expect(await readTabProfile(1, 0)).toBeNull();
-		await expect(writeTabProfile(1, 0, tab)).resolves.toBeUndefined();
-		await expect(clearTabProfiles(1)).resolves.toBeUndefined();
-		await expect(setSessionAccessLevel()).resolves.toBeUndefined();
-		expect(setAccessLevelSpy).not.toHaveBeenCalled();
-		const off = onTabProfileChanged(() => {});
-		expect(() => off()).not.toThrow();
 	});
 });

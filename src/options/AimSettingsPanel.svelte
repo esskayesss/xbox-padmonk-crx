@@ -41,6 +41,16 @@
 		onUnbindActivation,
 		onModeChange,
 	}: Props = $props();
+
+	/**
+	 * Commit a typed number, then write the clamped display value back to the
+	 * element: when clamping lands on the already-committed value, no reactive
+	 * update fires and the input would otherwise keep showing the stale text.
+	 */
+	function commitNumber(input: HTMLInputElement, setting: (typeof AIM_CONTROLS)[number]): void {
+		onNumberChange(setting.key, input.value);
+		input.value = aimDisplayValue(config, setting.key).toFixed(setting.dp);
+	}
 </script>
 
 <h3
@@ -51,7 +61,7 @@
 <p class="text-pad-muted mb-4 max-w-3xl text-sm leading-6">
 	{m.opt_behavior_intro({}, { locale })}
 </p>
-<div class="grid grid-cols-aim-field items-center gap-x-6 gap-y-3">
+<div class="grid grid-cols-1 items-center gap-x-6 gap-y-3 md:grid-cols-aim-field">
 	{#each AIM_CONTROLS as setting (setting.key)}
 		<div>
 			<label
@@ -91,7 +101,7 @@
 				step={setting.step}
 				value={aimDisplayValue(config, setting.key).toFixed(setting.dp)}
 				{disabled}
-				onchange={(event) => onNumberChange(setting.key, event.currentTarget.value)}
+				onchange={(event) => commitNumber(event.currentTarget, setting)}
 			/>
 		</div>
 	{/each}

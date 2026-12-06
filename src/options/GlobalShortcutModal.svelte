@@ -17,8 +17,6 @@
 
 	let { open, locale, inputLabel, comboKind, onClose }: Props = $props();
 
-	let okButton = $state<HTMLButtonElement | null>(null);
-
 	const title = $derived(m.opt_global_block_title({}, { locale }));
 	const shortcutLabel = $derived(
 		comboKind === 'both'
@@ -37,11 +35,6 @@
 		),
 	);
 	const okLabel = $derived(m.opt_global_block_ok({}, { locale }));
-
-	// Focus the acknowledge button whenever the modal opens.
-	$effect(() => {
-		if (open) okButton?.focus();
-	});
 </script>
 
 {#if open}
@@ -54,7 +47,7 @@
 			<p class="text-pad-muted mb-5 text-sm leading-relaxed">{body}</p>
 			<div class="flex justify-end">
 				<button
-					bind:this={okButton}
+					data-autofocus
 					type="button"
 					class="text-pad-bg border-pad-danger-border bg-pad-danger cursor-pointer rounded-md border px-3.5 py-2 text-sm font-semibold hover:brightness-110"
 					onclick={onClose}

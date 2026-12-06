@@ -1,7 +1,7 @@
 import { seenGameObservationImageValid } from '../core/game-art';
 import { isValidMouseLStickInput } from '../core/config';
-import { seenGameObservationLocaleValid } from '../core/game-locale';
-import { PRODUCT_ID_RE } from '../content/page-match';
+import { seenGameLocaleValid } from '../core/game-locale';
+import { PRODUCT_ID_RE } from '../core/game-route';
 import {
 	hasOnlyKeys,
 	isAction,
@@ -14,6 +14,8 @@ import {
 	isSupportedLocale,
 } from '../core/import-validation';
 import {
+	GLOBAL_KEYS as GLOBAL_PATCH_KEYS,
+	PROFILE_KEYS,
 	applyProfilesMutation,
 	isCanonicalProfilesState,
 	type Globals,
@@ -44,22 +46,6 @@ const PROFILE_PATCH_KEYS = [
 	'mouseLStickInput',
 	'mouseLStickMode',
 ] as const;
-const GLOBAL_PATCH_KEYS = ['enabled', 'showHud', 'locale', 'toggleCombo', 'helpCombo'] as const;
-const PROFILE_KEYS = [
-	'id',
-	'name',
-	'bindings',
-	'sensitivity',
-	'smoothing',
-	'aimMin',
-	'aimCurve',
-	'invertY',
-	'lockPointerOnClick',
-	'mouseLStickInput',
-	'mouseLStickMode',
-	'createdAt',
-	'updatedAt',
-] as const;
 
 function isMouseLStickInputValue(value: unknown): boolean {
 	return value === null || (typeof value === 'string' && isValidMouseLStickInput(value));
@@ -71,7 +57,6 @@ const SEEN_GAME_OBSERVATION_KEYS = [
 	'surface',
 	'imageKind',
 	'locale',
-	'requireExisting',
 	'touchLastSeen',
 ] as const;
 
@@ -171,9 +156,8 @@ function isSeenGameObservation(value: unknown): value is SeenGameObservation {
 			value.imageKind === 'tile' ||
 			value.imageKind === 'hero') &&
 		(!('locale' in value) || typeof value.locale === 'string') &&
-		(!('requireExisting' in value) || typeof value.requireExisting === 'boolean') &&
 		seenGameObservationImageValid(value) &&
-		seenGameObservationLocaleValid(value)
+		seenGameLocaleValid(value)
 	);
 }
 
@@ -361,25 +345,16 @@ export class ProfilesMutationOwner {
 		return this.enqueue(async () => {
 			const current = await this.storage.read();
 			const command = parseCommand(rawCommand, current);
-			// Background refresh must not recreate a Mapping row removed while its
-			// content sample was in flight. This check runs inside mutation queue.
-			if (
-				command.type === 'observe-seen-game' &&
-				command.observation.requireExisting &&
-				!current.seenGames[command.productId]
-			) {
-				return;
-			}
 			const applied = applyProfilesMutation(current, command);
-			// Remove is intentionally idempotent: unknown product leaves durable
+			// No-op commands (idempotent removes, unchanged patches) leave durable
 			// authority and revision untouched.
-			if (applied === current) return current;
+			if (applied === current) return { state: current, changed: false };
 			const next = { ...applied, revision: current.revision + 1 };
 			await this.storage.write(next);
-			return next;
+			return { state: next, changed: true };
 		}).then(
-			() => ({ ok: true }),
-			(error: unknown) => ({ ok: false, error: errorMessage(error) }),
+			({ state, changed }): ProfilesMutationResponse => ({ ok: true, state, changed }),
+			(error: unknown): ProfilesMutationResponse => ({ ok: false, error: errorMessage(error) }),
 		);
 	}
 
@@ -399,10 +374,12 @@ export class ProfilesMutationOwner {
 				currentRevision = 0;
 			}
 			// Bundle revisions are transport data, never cross-device ordering authority.
-			await this.storage.write({ ...rawState, revision: currentRevision + 1 });
+			const next: ProfilesState = { ...rawState, revision: currentRevision + 1 };
+			await this.storage.write(next);
+			return next;
 		}).then(
-			() => ({ ok: true }),
-			(error: unknown) => ({ ok: false, error: errorMessage(error) }),
+			(state): ProfilesMutationResponse => ({ ok: true, state, changed: true }),
+			(error: unknown): ProfilesMutationResponse => ({ ok: false, error: errorMessage(error) }),
 		);
 	}
 }

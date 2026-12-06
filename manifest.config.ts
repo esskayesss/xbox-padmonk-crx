@@ -45,12 +45,7 @@ export default defineManifest({
 	},
 	web_accessible_resources: [
 		{
-			resources: [
-				'assets/xbox-controller.svg',
-				'assets/bind-icons/*.svg',
-				'icons/padmonk.png',
-				'icons/icon-disabled-*.png',
-			],
+			resources: ['assets/xbox-controller.svg', 'assets/bind-icons/*.svg', 'icons/padmonk.png'],
 			matches: WEB_ACCESSIBLE_RESOURCE_MATCHES,
 		},
 	],

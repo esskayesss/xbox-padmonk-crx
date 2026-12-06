@@ -1,6 +1,6 @@
 // Virtual-pad state: factory, reset, and the W3C Gamepad snapshot builder.
 
-import { AXIS_COUNT, BUTTON_COUNT, GAMEPAD_ID, GAMEPAD_MAPPING } from './constants';
+import { AIM_UNSET, AXIS_COUNT, BUTTON_COUNT, GAMEPAD_ID, GAMEPAD_MAPPING } from './constants';
 import type { GamepadState } from './types';
 
 /** Create a fresh, disconnected virtual-pad state with zeroed inputs/outputs. */
@@ -16,8 +16,8 @@ export function createGamepadState(): GamepadState {
 		mouseDY: 0,
 		velX: 0,
 		velY: 0,
-		lastAimT: 0,
-		lastMoveT: 0,
+		lastAimT: AIM_UNSET,
+		lastMoveT: AIM_UNSET,
 		aimTarget: null,
 		mouseLStickHoldDown: false,
 		mouseLStickToggleOn: false,
@@ -34,8 +34,8 @@ export function clearMouseAim(state: GamepadState): void {
 	state.mouseDY = 0;
 	state.velX = 0;
 	state.velY = 0;
-	state.lastAimT = 0;
-	state.lastMoveT = 0;
+	state.lastAimT = AIM_UNSET;
+	state.lastMoveT = AIM_UNSET;
 }
 
 /**

@@ -2,9 +2,15 @@
 // Used by Popup ("Copy diagnostics") to request runtime state from the active
 // matched tab's isolated bridge + MAIN inject coordinator.
 
-import type { PointerLockDiagnostics } from '../content/pointer-lock';
-
-export type { PointerLockDiagnostics };
+/** Local-only pointer-lock counters and ownership for bug reports. */
+export interface PointerLockDiagnostics {
+	locked: boolean;
+	ownsLock: boolean;
+	lockTargetTag: string | null;
+	lockRequestCount: number;
+	lockErrorCount: number;
+	lastLockError: string | null;
+}
 
 export const GET_DIAGNOSTICS = 'get-diagnostics';
 export const DIAGNOSTICS_SNAPSHOT = 'diagnostics-snapshot';
@@ -16,6 +22,8 @@ export interface MainDiagnosticsSnapshot {
 	};
 	effectiveEnabled: boolean;
 	nativeSuppressed: boolean;
+	/** Site owns pointer lock (native mouse & keyboard); padmonk passes input through. */
+	yieldingToSite: boolean;
 	pointerLock: PointerLockDiagnostics;
 	blockingDialogVisible: boolean;
 	fullscreenActive: boolean;
@@ -93,6 +101,7 @@ export function parseMainDiagnosticsSnapshot(raw: unknown): MainDiagnosticsSnaps
 		(raw.virtualPad.virtualIndex !== null && !isNonNegativeInt(raw.virtualPad.virtualIndex)) ||
 		typeof raw.effectiveEnabled !== 'boolean' ||
 		typeof raw.nativeSuppressed !== 'boolean' ||
+		typeof raw.yieldingToSite !== 'boolean' ||
 		!isRecord(raw.pointerLock) ||
 		typeof raw.pointerLock.locked !== 'boolean' ||
 		typeof raw.pointerLock.ownsLock !== 'boolean' ||
@@ -113,6 +122,7 @@ export function parseMainDiagnosticsSnapshot(raw: unknown): MainDiagnosticsSnaps
 		},
 		effectiveEnabled: raw.effectiveEnabled,
 		nativeSuppressed: raw.nativeSuppressed,
+		yieldingToSite: raw.yieldingToSite,
 		pointerLock: {
 			locked: raw.pointerLock.locked,
 			ownsLock: raw.pointerLock.ownsLock,
