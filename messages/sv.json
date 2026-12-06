@@ -281,5 +281,6 @@
 	"opt_profile_delete_body": "Ta bort profilen {name} och dess bindningar? Spel som använder den går över till den globala standarden.",
 	"opt_profile_delete_confirm": "Ta bort profil",
 	"opt_profile_delete_cancel": "Avbryt",
-	"popup_profile_deleted": "Profilen togs bort, så den väntande ändringen slängdes."
+	"popup_profile_deleted": "Profilen togs bort, så den väntande ändringen slängdes.",
+	"opt_escape_unsupported": "Den här webbläsaren stöder inte fångst av Esc, men webbläsare som Google Chrome gör det. Välj en annan tangent här."
 }

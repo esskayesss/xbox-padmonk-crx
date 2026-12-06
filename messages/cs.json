@@ -281,5 +281,6 @@
 	"opt_profile_delete_body": "Smazat profil {name} a jeho přiřazení? Hry, které ho používají, přejdou na globální výchozí profil.",
 	"opt_profile_delete_confirm": "Smazat profil",
 	"opt_profile_delete_cancel": "Zrušit",
-	"popup_profile_deleted": "Profil byl smazán, proto byla jeho čekající změna zahozena."
+	"popup_profile_deleted": "Profil byl smazán, proto byla jeho čekající změna zahozena.",
+	"opt_escape_unsupported": "Tento prohlížeč nepodporuje zachycení klávesy Esc, ale prohlížeče jako Google Chrome ano. Vyberte zde jinou klávesu."
 }

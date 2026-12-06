@@ -281,5 +281,6 @@
 	"opt_profile_delete_body": "Excluir o perfil {name} e seus mapeamentos? Os jogos atribuídos a ele passarão a usar o padrão global.",
 	"opt_profile_delete_confirm": "Excluir perfil",
 	"opt_profile_delete_cancel": "Cancelar",
-	"popup_profile_deleted": "Esse perfil foi excluído, então a alteração pendente foi descartada."
+	"popup_profile_deleted": "Esse perfil foi excluído, então a alteração pendente foi descartada.",
+	"opt_escape_unsupported": "Este navegador não suporta capturar a tecla Esc, embora navegadores como o Google Chrome suportem. Escolha outra tecla aqui."
 }

@@ -281,5 +281,6 @@
 	"opt_profile_delete_body": "删除配置文件 {name} 及其绑定？分配给它的游戏将改用全局默认配置。",
 	"opt_profile_delete_confirm": "删除配置文件",
 	"opt_profile_delete_cancel": "取消",
-	"popup_profile_deleted": "该配置文件已被删除，因此其待处理的更改已丢弃。"
+	"popup_profile_deleted": "该配置文件已被删除，因此其待处理的更改已丢弃。",
+	"opt_escape_unsupported": "此浏览器不支持捕获 Esc 键，但 Google Chrome 等浏览器支持。请在此选择其他按键。"
 }

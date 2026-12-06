@@ -281,5 +281,6 @@
 	"opt_profile_delete_body": "Supprimer le profil {name} et ses associations ? Les jeux qui l’utilisent passeront au profil global par défaut.",
 	"opt_profile_delete_confirm": "Supprimer le profil",
 	"opt_profile_delete_cancel": "Annuler",
-	"popup_profile_deleted": "Ce profil a été supprimé, sa modification en attente a donc été abandonnée."
+	"popup_profile_deleted": "Ce profil a été supprimé, sa modification en attente a donc été abandonnée.",
+	"opt_escape_unsupported": "Ce navigateur ne prend pas en charge la capture de la touche Échap, contrairement à des navigateurs comme Google Chrome. Choisissez une autre touche ici."
 }

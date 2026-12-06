@@ -281,5 +281,6 @@
 	"opt_profile_delete_body": "Profil {name} samt Belegungen löschen? Zugewiesene Spiele verwenden dann den globalen Standard.",
 	"opt_profile_delete_confirm": "Profil löschen",
 	"opt_profile_delete_cancel": "Abbrechen",
-	"popup_profile_deleted": "Das Profil wurde gelöscht, daher wurde die ausstehende Änderung verworfen."
+	"popup_profile_deleted": "Das Profil wurde gelöscht, daher wurde die ausstehende Änderung verworfen.",
+	"opt_escape_unsupported": "Dieser Browser unterstützt das Abfangen von Esc nicht, Browser wie Google Chrome hingegen schon. Wähle hier eine andere Taste."
 }

@@ -281,5 +281,6 @@
 	"opt_profile_delete_body": "Profiel {name} en de toewijzingen verwijderen? Gekoppelde games gebruiken dan de globale standaard.",
 	"opt_profile_delete_confirm": "Profiel verwijderen",
 	"opt_profile_delete_cancel": "Annuleren",
-	"popup_profile_deleted": "Dat profiel is verwijderd, dus de wachtende wijziging is vervallen."
+	"popup_profile_deleted": "Dat profiel is verwijderd, dus de wachtende wijziging is vervallen.",
+	"opt_escape_unsupported": "Deze browser ondersteunt het vastleggen van Esc niet, maar browsers zoals Google Chrome wel. Kies hier een andere toets."
 }

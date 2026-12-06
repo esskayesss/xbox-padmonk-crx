@@ -281,5 +281,6 @@
 	"opt_profile_delete_body": "Delete the profile {name} and its bindings? Games assigned to it will use the global default.",
 	"opt_profile_delete_confirm": "Delete profile",
 	"opt_profile_delete_cancel": "Cancel",
-	"popup_profile_deleted": "That profile was deleted, so its pending change was dropped."
+	"popup_profile_deleted": "That profile was deleted, so its pending change was dropped.",
+	"opt_escape_unsupported": "This browser does not support capturing Esc, though browsers like Google Chrome do. Pick a different key here instead."
 }

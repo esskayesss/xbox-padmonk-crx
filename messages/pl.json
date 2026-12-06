@@ -281,5 +281,6 @@
 	"opt_profile_delete_body": "Usunąć profil {name} i jego przypisania? Przypisane gry będą używać globalnego profilu domyślnego.",
 	"opt_profile_delete_confirm": "Usuń profil",
 	"opt_profile_delete_cancel": "Anuluj",
-	"popup_profile_deleted": "Ten profil został usunięty, więc oczekująca zmiana została odrzucona."
+	"popup_profile_deleted": "Ten profil został usunięty, więc oczekująca zmiana została odrzucona.",
+	"opt_escape_unsupported": "Ta przeglądarka nie obsługuje przechwytywania klawisza Esc, choć przeglądarki takie jak Google Chrome tak. Wybierz tutaj inny klawisz."
 }

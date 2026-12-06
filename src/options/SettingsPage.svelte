@@ -19,7 +19,7 @@
 	} from '../core/profiles';
 	import { prettyInput } from '../core/labels';
 	import { m, type Locale } from '../core/i18n';
-	import { subscribeKeyboardLayout } from '../shared/keyboard-layout';
+	import { subscribeKeyboardLayout, supportsKeyboardLock } from '../shared/keyboard-layout';
 	import {
 		bindingDelta,
 		globalsPatch,
@@ -169,10 +169,14 @@
 		proceed();
 	}
 
+	const canLockEscape = supportsKeyboardLock();
+	let escapeNotice = $state<'global' | 'profile' | null>(null);
+
 	// ---- capture ---------------------------------------------------------------
 
 	function toggleCapture(next: Exclude<Capturing, null>): void {
 		if (editLocked) return;
+		escapeNotice = null;
 		const same =
 			capturing?.kind === next.kind &&
 			(next.kind !== 'binding' || (capturing as { id: string }).id === next.id);
@@ -426,10 +430,25 @@
 				capturing?.kind === 'toggle' || capturing?.kind === 'help' || capturing?.kind === 'unlock'
 					? 'combo'
 					: (capturing?.kind ?? null),
-			commitInput: (inputId) =>
-				capturing?.kind === 'activation' ? commitActivation(inputId) : commitBinding(inputId),
-			commitCombo,
-			cancel: () => (capturing = null),
+			commitInput: (inputId) => {
+				escapeNotice = null;
+				return capturing?.kind === 'activation'
+					? commitActivation(inputId)
+					: commitBinding(inputId);
+			},
+			commitCombo: (combo) => {
+				escapeNotice = null;
+				commitCombo(combo);
+			},
+			cancel: () => {
+				if (!canLockEscape && capturing) {
+					escapeNotice =
+						capturing.kind === 'toggle' || capturing.kind === 'help' || capturing.kind === 'unlock'
+							? 'global'
+							: 'profile';
+				}
+				capturing = null;
+			},
 		}));
 		const onBeforeUnload = (e: BeforeUnloadEvent): void => {
 			if (!globalsDirty && !profileDirty) return;
@@ -505,6 +524,23 @@
 	</div>
 {/if}
 
+{#if escapeNotice === 'global'}
+	<div
+		role="alert"
+		class="border-pad-danger-border text-pad-danger mb-3 flex items-center justify-between gap-2 rounded-md border bg-transparent px-3 py-2 text-xs"
+	>
+		<span>⚠ {m.opt_escape_unsupported({}, { locale })}</span>
+		<button
+			type="button"
+			class="text-pad-danger/80 hover:text-pad-danger cursor-pointer px-1 text-sm leading-none"
+			aria-label={m.overlay_close({}, { locale })}
+			onclick={() => (escapeNotice = null)}
+		>
+			×
+		</button>
+	</div>
+{/if}
+
 <GlobalSettingsCard
 	globals={draftGlobals}
 	{locale}
@@ -570,6 +606,22 @@
 			class="bg-pad-danger text-pad-bg mt-4 rounded-md px-3 py-2 text-sm font-semibold"
 		>
 			⚠ {m.opt_unmapped_warning({}, { locale })}
+		</div>
+	{/if}
+	{#if escapeNotice === 'profile'}
+		<div
+			role="alert"
+			class="border-pad-danger-border text-pad-danger mt-3 flex items-center justify-between gap-2 rounded-md border bg-transparent px-3 py-2 text-xs"
+		>
+			<span>⚠ {m.opt_escape_unsupported({}, { locale })}</span>
+			<button
+				type="button"
+				class="text-pad-danger/80 hover:text-pad-danger cursor-pointer px-1 text-sm leading-none"
+				aria-label={m.overlay_close({}, { locale })}
+				onclick={() => (escapeNotice = null)}
+			>
+				×
+			</button>
 		</div>
 	{/if}
 	<BindingsEditor

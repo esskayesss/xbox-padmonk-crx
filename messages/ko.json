@@ -281,5 +281,6 @@
 	"opt_profile_delete_body": "프로필 {name}과(와) 바인딩을 삭제할까요? 이 프로필을 쓰는 게임은 전역 기본값을 사용합니다.",
 	"opt_profile_delete_confirm": "프로필 삭제",
 	"opt_profile_delete_cancel": "취소",
-	"popup_profile_deleted": "해당 프로필이 삭제되어 대기 중인 변경이 취소되었습니다."
+	"popup_profile_deleted": "해당 프로필이 삭제되어 대기 중인 변경이 취소되었습니다.",
+	"opt_escape_unsupported": "이 브라우저는 Esc 키 캡처를 지원하지 않지만 Google Chrome 같은 브라우저는 지원합니다. 여기서는 다른 키를 선택하세요."
 }

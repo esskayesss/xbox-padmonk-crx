@@ -281,5 +281,6 @@
 	"opt_profile_delete_body": "プロファイル {name} とその割り当てを削除しますか？このプロファイルを使うゲームはグローバル既定に戻ります。",
 	"opt_profile_delete_confirm": "プロファイルを削除",
 	"opt_profile_delete_cancel": "キャンセル",
-	"popup_profile_deleted": "そのプロファイルは削除されたため、保留中の変更は破棄されました。"
+	"popup_profile_deleted": "そのプロファイルは削除されたため、保留中の変更は破棄されました。",
+	"opt_escape_unsupported": "このブラウザは Esc キーの取得に対応していませんが、Google Chrome などのブラウザでは対応しています。ここでは別のキーを選択してください。"
 }

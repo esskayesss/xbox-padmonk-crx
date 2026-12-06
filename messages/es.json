@@ -281,5 +281,6 @@
 	"opt_profile_delete_body": "¿Eliminar el perfil {name} y sus asignaciones? Los juegos asignados usarán el perfil global predeterminado.",
 	"opt_profile_delete_confirm": "Eliminar perfil",
 	"opt_profile_delete_cancel": "Cancelar",
-	"popup_profile_deleted": "Ese perfil se eliminó, así que su cambio pendiente se descartó."
+	"popup_profile_deleted": "Ese perfil se eliminó, así que su cambio pendiente se descartó.",
+	"opt_escape_unsupported": "Este navegador no permite capturar Esc, aunque navegadores como Google Chrome sí. Elige otra tecla aquí."
 }

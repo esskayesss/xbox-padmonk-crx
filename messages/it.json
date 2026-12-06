@@ -281,5 +281,6 @@
 	"opt_profile_delete_body": "Eliminare il profilo {name} e le sue associazioni? I giochi assegnati useranno il profilo globale predefinito.",
 	"opt_profile_delete_confirm": "Elimina profilo",
 	"opt_profile_delete_cancel": "Annulla",
-	"popup_profile_deleted": "Il profilo è stato eliminato, quindi la modifica in sospeso è stata scartata."
+	"popup_profile_deleted": "Il profilo è stato eliminato, quindi la modifica in sospeso è stata scartata.",
+	"opt_escape_unsupported": "Questo browser non supporta la cattura del tasto Esc, mentre browser come Google Chrome sì. Scegli un altro tasto qui."
 }
