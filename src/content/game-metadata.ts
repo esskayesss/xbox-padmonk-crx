@@ -2,12 +2,19 @@
 // No chrome.*; bridge integration is a later phase.
 
 import { normalizeStoreImageUrl } from '../core/game-art';
-import { normalizePlayLocale, playLocaleFromPathname } from '../core/game-locale';
+import { playLocaleFromPathname } from '../core/game-locale';
+import { gameRefFromPath, titleGameName } from '../core/game-route';
 import type { GameImageKind, GameSurface } from '../core/game-surfaces';
-import { PRODUCT_ID_RE, gameRefFromPath } from './page-match';
+export {
+	buildGameDetailsUrl,
+	buildGameLaunchUrl,
+	buildGameRouteUrl,
+	detectGameSurface,
+	gameContextFromUrl,
+} from '../core/game-route';
 
 export type { GameImageKind, GameSurface } from '../core/game-surfaces';
-export { normalizeStoreImageUrl, normalizeCatalogImageUrl } from '../core/game-art';
+export { normalizeStoreImageUrl } from '../core/game-art';
 
 export interface GameMetadataDomImage {
 	src: string;
@@ -46,6 +53,8 @@ export interface GameMetadataDom {
 	title: string;
 	/** Primary on-page title (h1), trimmed text or ''. */
 	h1Text: string;
+	/** Optional stream application aria-label (e.g. "Game Stream for Fortnite"). */
+	applicationLabel?: string;
 	images: readonly GameMetadataDomImage[];
 	ogImage: string;
 	/** Strictly parsed from script#__SSR_LOADER_DATA__[type=application/json] only. */
@@ -81,151 +90,9 @@ export interface ExtractedGameMetadata {
 	candidates?: readonly GameMetadataCatalogCandidate[];
 }
 
-/** Classify an absolute page URL (or URL + pathname) into a supported game surface. */
-export function detectGameSurface(input: string | URL): GameSurface | null {
-	let url: URL;
-	try {
-		url = typeof input === 'string' ? new URL(input) : input;
-	} catch {
-		return null;
-	}
-	if (url.protocol !== 'https:') return null;
-	const host = url.hostname.toLowerCase();
-	const path = url.pathname;
-	if (host === 'play.xbox.com') return 'play-preview';
-	if (host === 'www.xbox.com') {
-		if (/\/play(\/|$)/.test(path)) return 'xbox-play';
-	}
-	return null;
-}
-
 /** Locale segment from an xbox.com pathname (e.g. /en-US/play/... -> en-US). */
 export function localeFromXboxPlayPath(pathname: string): string | undefined {
 	return playLocaleFromPathname(pathname);
-}
-
-function sanitizeSlugSegment(slug: string): string {
-	return slug
-		.trim()
-		.toLowerCase()
-		.replace(/[^a-z0-9-]+/g, '-')
-		.replace(/-+/g, '-')
-		.replace(/^-|-$/g, '');
-}
-
-function encodeSlugPathSegment(slug: string): string {
-	return slug
-		.split('/')
-		.map((part) => encodeURIComponent(part))
-		.join('/');
-}
-
-/**
- * Build launch URL for an explicit game action. Never returns product/store or
- * metadata-detail routes. Product ID must already be canonical uppercase Xbox ID.
- */
-export function buildGameLaunchUrl(
-	surface: GameSurface,
-	productId: string,
-	options?: { slug?: string; locale?: string },
-): string | null {
-	if (!PRODUCT_ID_RE.test(productId)) return null;
-	const slug = options?.slug ? sanitizeSlugSegment(options.slug) : '';
-	const suffix = slug ? `/${encodeSlugPathSegment(slug)}` : '';
-	if (surface === 'play-preview') {
-		return `https://play.xbox.com/stream/${productId}${suffix}`;
-	}
-	const locale = options?.locale ? normalizePlayLocale(options.locale) : undefined;
-	const launchPath = slug ? `${suffix}/${productId}` : `/${productId}`;
-	return `https://www.xbox.com/${locale ?? 'en-US'}/play/launch${launchPath}`;
-}
-
-/**
- * Build a canonical game route URL for the active surface. Returns null when
- * productId is invalid or required slug is missing/unsafe.
- *
- * Note: xbox-play without slug falls back to the launch route. Background
- * refresh must use {@link buildRefreshRouteUrl} instead — launch is never safe
- * for inactive metadata capture.
- */
-export function buildGameRouteUrl(
-	surface: GameSurface,
-	productId: string,
-	options?: { slug?: string; locale?: string },
-): string | null {
-	if (!PRODUCT_ID_RE.test(productId)) return null;
-	const slugRaw = options?.slug ? sanitizeSlugSegment(options.slug) : '';
-	if (surface === 'play-preview') {
-		if (slugRaw) {
-			return `https://play.xbox.com/products/${productId}/${encodeSlugPathSegment(slugRaw)}`;
-		}
-		return `https://play.xbox.com/products/${productId}`;
-	}
-	const locale = options?.locale ? normalizePlayLocale(options.locale) : undefined;
-	const loc = locale ?? 'en-US';
-	if (slugRaw) {
-		return `https://www.xbox.com/${loc}/play/games/${encodeSlugPathSegment(slugRaw)}/${productId}`;
-	}
-	return `https://www.xbox.com/${loc}/play/launch/${productId}`;
-}
-
-/**
- * Build a URL safe for background metadata refresh.
- * - xbox-play: `/play/games/{slug}/{id}` only when a safe slug exists — NEVER launch.
- * - play-preview: `/products/{id}/{slug?}`.
- */
-export function buildRefreshRouteUrl(
-	surface: GameSurface,
-	productId: string,
-	options?: { slug?: string; locale?: string },
-): string | null {
-	if (!PRODUCT_ID_RE.test(productId)) return null;
-	const slugRaw = options?.slug ? sanitizeSlugSegment(options.slug) : '';
-	if (surface === 'play-preview') {
-		if (slugRaw) {
-			return `https://play.xbox.com/products/${productId}/${encodeSlugPathSegment(slugRaw)}`;
-		}
-		return `https://play.xbox.com/products/${productId}`;
-	}
-	// Stable refresh requires a real games detail route; launch is never used.
-	if (!slugRaw) return null;
-	const locale = options?.locale ? normalizePlayLocale(options.locale) : undefined;
-	const loc = locale ?? 'en-US';
-	return `https://www.xbox.com/${loc}/play/games/${encodeSlugPathSegment(slugRaw)}/${productId}`;
-}
-
-export interface RefreshAttempt {
-	surface: GameSurface;
-	url: string;
-}
-
-/**
- * Ordered, deduped refresh surfaces for a durable seen-game entry:
- * stored successful surface first, then stable xbox-play, then play-preview.
- */
-export function buildRefreshAttemptOrder(
-	productId: string,
-	game: { slug?: string; surface?: GameSurface; locale?: string },
-): RefreshAttempt[] {
-	if (!PRODUCT_ID_RE.test(productId)) return [];
-	const slug = game.slug;
-	const locale = game.locale;
-	const attempts: RefreshAttempt[] = [];
-	const seenUrls = new Set<string>();
-
-	const push = (surface: GameSurface): void => {
-		const url = buildRefreshRouteUrl(surface, productId, { slug, locale });
-		if (!url || seenUrls.has(url)) return;
-		seenUrls.add(url);
-		attempts.push({ surface, url });
-	};
-
-	if (game.surface === 'xbox-play' || game.surface === 'play-preview') {
-		push(game.surface);
-	}
-	push('xbox-play');
-	push('play-preview');
-	return attempts;
 }
 
 function effectiveImageDimensions(img: GameMetadataDomImage): { w: number; h: number } {
@@ -265,12 +132,63 @@ export function normalizeGameTitle(text: string): string {
 		.trim();
 }
 
-/** Exact normalized equality between h1 and alt. */
+/** Site chrome headings that are never a game title (normalized form). */
+const BOILERPLATE_TITLES = new Set([
+	'xbox',
+	'xbox cloud gaming',
+	'xbox cloud gaming beta',
+	'cloud gaming',
+	'play',
+	'game stream',
+	'home',
+	'library',
+	'my library',
+	'store',
+	'search',
+	'settings',
+	'game pass',
+	'xbox game pass',
+	'sign in',
+]);
+
+/** True when a heading is site chrome rather than a game title. */
+export function isBoilerplateTitle(text: string): boolean {
+	const norm = normalizeGameTitle(text);
+	return norm.length === 0 || BOILERPLATE_TITLES.has(norm);
+}
+
+const ALT_ART_SUFFIX_RE =
+	/\s+(?:box\s+art|key\s+art|game\s+art|poster|cover|tile|thumbnail|artwork)$/i;
+
+/** Exact normalized equality between h1/page title and alt (ignoring art-label suffixes). */
 export function titlesAlign(alt: string, h1: string): boolean {
-	const a = normalizeGameTitle(alt);
+	const a = normalizeGameTitle(alt).replace(ALT_ART_SUFFIX_RE, '').trim();
 	const h = normalizeGameTitle(h1);
 	if (!a || !h || a.length < 3 || h.length < 3) return false;
 	return a === h;
+}
+
+const STREAM_APP_PREFIX_RE = /^game\s+stream\s+for\s+/i;
+
+function resolveDomTitle(h1Text: string, docTitle: string, applicationLabel = ''): string {
+	const h1 = h1Text.trim();
+	if (!isBoilerplateTitle(h1)) return h1;
+	const fromTitle = titleGameName(docTitle);
+	if (!isBoilerplateTitle(fromTitle)) return fromTitle;
+	const fromApp = applicationLabel.trim().replace(STREAM_APP_PREFIX_RE, '').trim();
+	return isBoilerplateTitle(fromApp) ? '' : fromApp;
+}
+
+function productIdFromClosestLink(el: Element): string | undefined {
+	const anchor = typeof el.closest === 'function' ? el.closest('a[href]') : null;
+	const href = anchor?.getAttribute?.('href')?.trim();
+	if (!href) return undefined;
+	try {
+		const pathname = new URL(href, 'https://www.xbox.com').pathname;
+		return gameRefFromPath(pathname)?.productId;
+	} catch {
+		return undefined;
+	}
 }
 
 const HEADER_BOX_ART_TEST_ID = 'productdetailsheaderboxart';
@@ -392,7 +310,13 @@ function readImageDimensions(img: HTMLImageElement): {
  */
 export function buildGameMetadataDom(doc: Document): GameMetadataDom {
 	const title = typeof doc.title === 'string' ? doc.title : '';
-	const h1Text = (doc.querySelector('h1')?.textContent ?? '').replace(/\s+/g, ' ').trim();
+	const h1Text =
+		Array.from(doc.querySelectorAll('h1'))
+			.map((h1) => (h1.textContent ?? '').replace(/\s+/g, ' ').trim())
+			.find((text) => !isBoilerplateTitle(text)) ?? '';
+	const applicationLabel =
+		doc.querySelector('[role="application"][aria-label]')?.getAttribute('aria-label')?.trim() ?? '';
+	const pageTitle = resolveDomTitle(h1Text, title, applicationLabel);
 	const ogImage =
 		doc.querySelector('meta[property="og:image"]')?.getAttribute('content')?.trim() ?? '';
 	const images: GameMetadataDomImage[] = [];
@@ -403,8 +327,9 @@ export function buildGameMetadataDom(doc: Document): GameMetadataDom {
 		const alt = (img.getAttribute('alt') ?? img.alt ?? '').trim();
 		const dims = readImageDimensions(img);
 		const headerBound = isHeaderBoxArtElement(img);
-		const titleLinked = h1Text ? titlesAlign(alt, h1Text) : false;
-		// Header box art is route-bound only when test-id AND exact h1↔alt linkage.
+		const associatedProductId = productIdFromClosestLink(img);
+		const titleLinked = pageTitle ? titlesAlign(alt, pageTitle) : false;
+		// Header box art is route-bound only when test-id AND exact title↔alt linkage.
 		// Poster/class hints alone never prove identity for the current product.
 		const routeBound = headerBound && titleLinked;
 		const decorative = isDecorativeElement(img, alt);
@@ -424,6 +349,7 @@ export function buildGameMetadataDom(doc: Document): GameMetadataDom {
 			...dims,
 			...(img.complete && img.naturalWidth > 0 && img.naturalHeight > 0 ? { complete: true } : {}),
 			// Only mark provenance when DOM evidence supports it.
+			...(associatedProductId ? { associatedProductId } : {}),
 			...(titleLinked ? { titleLinked: true } : {}),
 			...(routeBound ? { routeBound: true } : {}),
 			...(posterHint ? { posterHint: true } : {}),
@@ -431,7 +357,14 @@ export function buildGameMetadataDom(doc: Document): GameMetadataDom {
 			...(decorative ? { decorativeHint: true } : {}),
 		});
 	}
-	return { title, h1Text, images, ogImage, ssrRecords: ssrRecordsFromDocument(doc) };
+	return {
+		title,
+		h1Text,
+		...(applicationLabel ? { applicationLabel } : {}),
+		images,
+		ogImage,
+		ssrRecords: ssrRecordsFromDocument(doc),
+	};
 }
 
 /** Identity-bound extract for a live Document on a known surface. */
@@ -517,7 +450,7 @@ export function extractCatalogCandidates(
 	dom: GameMetadataDom,
 	context: GameMetadataContext,
 ): readonly GameMetadataCatalogCandidate[] {
-	const h1 = dom.h1Text.trim();
+	const pageTitle = resolveDomTitle(dom.h1Text, dom.title, dom.applicationLabel);
 	const ssr = (dom.ssrRecords ?? []).filter((record) => record.storeId === context.productId);
 	const candidates: GameMetadataCatalogCandidate[] = [];
 	for (const record of ssr) {
@@ -532,7 +465,7 @@ export function extractCatalogCandidates(
 				img.decorativeHint !== true &&
 				!altLooksGenericDecorative(img.alt ?? '') &&
 				img.titleLinked !== false &&
-				hasProvenIdentity(img, context, h1),
+				hasProvenIdentity(img, context, pageTitle),
 		)
 		.sort((left, right) => imageArea(right.img) - imageArea(left.img));
 	for (const { img, url } of eligibleDom) {
@@ -540,7 +473,7 @@ export function extractCatalogCandidates(
 	}
 
 	for (const record of ssr) {
-		if (record.tileUrl && h1 && titlesAlign(record.productTitle, h1)) {
+		if (record.tileUrl && pageTitle && titlesAlign(record.productTitle, pageTitle)) {
 			candidates.push({ url: record.tileUrl, kind: 'tile', source: 'ssr' });
 		}
 	}
@@ -549,7 +482,7 @@ export function extractCatalogCandidates(
 		if (
 			img.titleLinked === true ||
 			img.associatedProductId === context.productId ||
-			(img.routeBound === true && titlesAlign(img.alt ?? '', h1))
+			(img.routeBound === true && titlesAlign(img.alt ?? '', pageTitle))
 		) {
 			candidates.push(domCandidate(img, url, 'tile'));
 		}
@@ -581,14 +514,14 @@ export function extractGameMetadataFromDom(
 	context: GameMetadataContext,
 	surface: GameSurface,
 ): ExtractedGameMetadata {
-	const h1 = dom.h1Text.trim();
+	const pageTitle = resolveDomTitle(dom.h1Text, dom.title, dom.applicationLabel);
 	const ssrName = (dom.ssrRecords ?? []).find(
 		(record) => record.storeId === context.productId,
 	)?.productTitle;
 	const candidates = extractCatalogCandidates(dom, context);
 	const best = candidates.find(candidateDimensionValid);
 	return {
-		name: ssrName || h1,
+		name: ssrName || pageTitle,
 		surface,
 		locale: context.locale,
 		image: best ? { url: best.url, kind: best.kind } : null,
@@ -596,25 +529,115 @@ export function extractGameMetadataFromDom(
 	};
 }
 
-/** Resolve product id + optional locale from a location URL on a known surface. */
-export function gameContextFromUrl(
-	url: string | URL,
-): (GameMetadataContext & { surface: GameSurface }) | null {
-	const surface = detectGameSurface(url);
-	if (!surface) return null;
-	let parsed: URL;
+export interface ClickedCardMetadata {
+	productId: string;
+	name?: string;
+	imageUrl?: string;
+	imageKind?: GameImageKind;
+}
+
+const CARD_METADATA_SPLIT_RE = /\s*,\s*(?:played\b|$)/i;
+
+function cleanCardTitle(raw: string): string | undefined {
+	let text = raw.replace(/\s+/g, ' ').trim();
+	if (!text) return undefined;
+	// play.xbox.com tile text looks like "Call of Duty® , Played 25m ago ," or "33 Immortals , Thunder Lotus ,".
+	if (text.includes(' , ')) {
+		text = text.split(' , ')[0]?.trim() ?? '';
+	} else {
+		text = text.split(CARD_METADATA_SPLIT_RE)[0]?.trim() ?? '';
+	}
+	text = text.replace(ALT_ART_SUFFIX_RE, '').replace(/,\s*$/, '').trim();
+	return text && !isBoilerplateTitle(text) ? text : undefined;
+}
+
+/** Read product id, title, and store cover from an Xbox game card `<a href="...">`. */
+export function extractCardMetadataFromAnchor(anchor: Element): ClickedCardMetadata | null {
+	const href = anchor.getAttribute?.('href')?.trim();
+	if (!href) return null;
+	let pathname: string;
 	try {
-		parsed = typeof url === 'string' ? new URL(url) : url;
+		pathname = new URL(href, 'https://www.xbox.com').pathname;
 	} catch {
 		return null;
 	}
-	const ref = gameRefFromPath(parsed.pathname);
+	const ref = gameRefFromPath(pathname);
 	if (!ref) return null;
-	const locale = playLocaleFromPathname(parsed.pathname);
+
+	let imgs = Array.from(anchor.querySelectorAll('img'));
+	if (imgs.length === 0 && anchor.parentElement) {
+		const siblingLinks = anchor.parentElement.querySelectorAll('a[href]');
+		if (siblingLinks.length === 1) {
+			imgs = Array.from(anchor.parentElement.querySelectorAll('img'));
+		}
+	}
+	let bestImg: { url: string; kind: GameImageKind; area: number; alt: string } | null = null;
+	for (const img of imgs) {
+		const rawSrc = (img.currentSrc || img.src || '').trim();
+		const url = normalizeStoreImageUrl(rawSrc);
+		if (!url) continue;
+		const alt = (img.getAttribute('alt') ?? img.alt ?? '').trim();
+		if (isDecorativeElement(img, alt)) continue;
+		const w = img.naturalWidth || img.width || 0;
+		const h = img.naturalHeight || img.height || 0;
+		const kind: GameImageKind =
+			w > 0 && h > 0 ? (h / w >= 1.2 ? 'poster' : w / h >= 1.35 ? 'hero' : 'tile') : 'poster';
+		const area = w * h;
+		if (!bestImg || area > bestImg.area) {
+			bestImg = { url, kind, area, alt };
+		}
+	}
+
+	const name =
+		cleanCardTitle(bestImg?.alt ?? '') ||
+		cleanCardTitle(anchor.getAttribute('aria-label') ?? '') ||
+		cleanCardTitle(anchor.textContent ?? '');
+	if (!name && !bestImg) return null;
 	return {
-		surface,
 		productId: ref.productId,
-		slug: ref.slug || undefined,
-		locale,
+		...(name ? { name } : {}),
+		...(bestImg ? { imageUrl: bestImg.url, imageKind: bestImg.kind } : {}),
 	};
+}
+
+/**
+ * Passively read product id, title, and store cover from a clicked or focused
+ * Xbox game card (`<a href="...">`) so direct `/launch/` or `/stream/` visits
+ * keep the card's art.
+ */
+export function extractClickedCardMetadata(target: EventTarget | null): ClickedCardMetadata | null {
+	if (!target || typeof (target as Element).closest !== 'function') return null;
+	const anchor = (target as Element).closest('a[href]');
+	return anchor ? extractCardMetadataFromAnchor(anchor) : null;
+}
+
+/** Passively scan all visible Xbox game card links in the document (no network). */
+export function extractCatalogCardsFromDocument(
+	doc: Pick<Document, 'querySelectorAll'>,
+): ClickedCardMetadata[] {
+	const byId = new Map<string, ClickedCardMetadata>();
+	const anchors = doc.querySelectorAll('a[href]');
+	for (const anchor of anchors) {
+		const card = extractCardMetadataFromAnchor(anchor);
+		if (!card) continue;
+		const prev = byId.get(card.productId);
+		// Prefer poster over tile/hero when the same game appears in multiple rails.
+		if (
+			!prev ||
+			(card.imageKind === 'poster' && prev.imageKind !== 'poster') ||
+			(!prev.imageUrl && card.imageUrl)
+		) {
+			byId.set(card.productId, {
+				productId: card.productId,
+				...(card.name || prev?.name ? { name: card.name || prev?.name } : {}),
+				...(card.imageUrl || prev?.imageUrl
+					? {
+							imageUrl: card.imageUrl || prev?.imageUrl,
+							imageKind: card.imageUrl ? card.imageKind : prev?.imageKind,
+						}
+					: {}),
+			});
+		}
+	}
+	return [...byId.values()];
 }

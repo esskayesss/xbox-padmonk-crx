@@ -1,14 +1,23 @@
-import type { BindingDelta, Globals, Profile, ProfilePatch } from '../core/profiles';
+import type { BindingDelta, Globals, GlobalsPatch, Profile, ProfilePatch } from '../core/profiles';
 import type { Bindings } from '../core/types';
 
-const GLOBAL_KEYS = ['enabled', 'showHud', 'locale', 'toggleCombo', 'helpCombo'] as const;
+const GLOBAL_KEYS = [
+	'enabled',
+	'showHud',
+	'locale',
+	'toggleCombo',
+	'helpCombo',
+	'unlockCombo',
+] as const;
 const PROFILE_KEYS = [
 	'sensitivity',
+	'verticalScale',
 	'smoothing',
 	'aimMin',
 	'aimCurve',
 	'invertY',
 	'lockPointerOnClick',
+	'rawMouseInput',
 	'mouseLStickInput',
 	'mouseLStickMode',
 ] as const;
@@ -18,13 +27,21 @@ function same(left: unknown, right: unknown): boolean {
 }
 
 /** Only values intentionally changed from committed base reach worker. */
-export function globalsPatch(base: Globals, draft: Globals): Partial<Globals> {
-	const patch: Partial<Globals> = {};
+export function globalsPatch(base: Globals, draft: Globals): GlobalsPatch {
+	const patch: GlobalsPatch = {};
 	for (const key of GLOBAL_KEYS) {
 		if (key === 'showHud') {
 			const baseVal = base.showHud ?? true;
 			const draftVal = draft.showHud ?? true;
 			if (baseVal !== draftVal) patch.showHud = draftVal;
+			continue;
+		}
+		if (key === 'unlockCombo') {
+			const baseVal = base.unlockCombo ?? null;
+			const draftVal = draft.unlockCombo ?? null;
+			if (!same(baseVal, draftVal)) {
+				patch.unlockCombo = draftVal ? structuredClone(draftVal) : null;
+			}
 			continue;
 		}
 		if (!same(base[key], draft[key])) Object.assign(patch, { [key]: structuredClone(draft[key]) });
@@ -87,7 +104,10 @@ export function rebaseGlobalsDraft(
 ): { base: Globals; draft: Globals; dirty: boolean } {
 	const delta = globalsPatch(oldBase, draft);
 	const base = structuredClone(freshAuthority);
-	const nextDraft = { ...base, ...structuredClone(delta) };
+	const { unlockCombo: unlockDelta, ...restDelta } = structuredClone(delta);
+	const nextDraft: Globals = { ...base, ...restDelta };
+	if (unlockDelta === null) delete nextDraft.unlockCombo;
+	else if (unlockDelta !== undefined) nextDraft.unlockCombo = unlockDelta;
 	return { base, draft: nextDraft, dirty: hasPatch(globalsPatch(base, nextDraft)) };
 }
 

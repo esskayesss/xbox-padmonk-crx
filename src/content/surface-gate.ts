@@ -104,6 +104,34 @@ export function isEditableEventTarget(
 	return false;
 }
 
+function isElementVisible(node: Element): boolean {
+	const el = node as unknown as ElementLike;
+	if (el.getAttribute?.('aria-hidden') === 'true') return false;
+	if (el.hidden === true || el.hasAttribute?.('inert')) return false;
+
+	if (typeof globalThis.getComputedStyle === 'function') {
+		try {
+			const style = globalThis.getComputedStyle(node);
+			if (
+				style.display === 'none' ||
+				style.visibility === 'hidden' ||
+				style.pointerEvents === 'none'
+			) {
+				return false;
+			}
+		} catch {
+			/* ignore detached / non-DOM mock */
+		}
+	}
+
+	if (typeof el.getBoundingClientRect === 'function') {
+		const rect = el.getBoundingClientRect();
+		if (rect.width <= 0 || rect.height <= 0) return false;
+	}
+
+	return true;
+}
+
 /**
  * True when the page is currently showing a visible non-Padmonk dialog/modal
  * (e.g. `StreamIsReady`, `Connect a controller`, Guide confirmation).
@@ -113,32 +141,45 @@ export function hasBlockingPageDialog(doc: Pick<Document, 'querySelectorAll'>): 
 	for (const node of dialogs) {
 		const el = node as unknown as ElementLike;
 		if (el.hasAttribute?.('data-padmonk') || el.closest?.(PADMONK_UI_SELECTOR) != null) continue;
-		if (el.getAttribute?.('aria-hidden') === 'true') continue;
-		if (el.hidden === true || el.hasAttribute?.('inert')) continue;
-
-		if (typeof globalThis.getComputedStyle === 'function') {
-			try {
-				const style = globalThis.getComputedStyle(node);
-				if (
-					style.display === 'none' ||
-					style.visibility === 'hidden' ||
-					style.pointerEvents === 'none'
-				) {
-					continue;
-				}
-			} catch {
-				/* ignore detached / non-DOM mock */
-			}
-		}
-
-		if (typeof el.getBoundingClientRect === 'function') {
-			const rect = el.getBoundingClientRect();
-			if (rect.width <= 0 || rect.height <= 0) continue;
-		}
-
+		if (!isElementVisible(node)) continue;
 		return true;
 	}
 	return false;
+}
+
+const STREAM_READY_BUTTON_RE = /^click\s+to\s+start\s+playing$/i;
+const STREAM_READY_DIALOG_RE = /ready\s+to\s+play|stream\s+is\s+ready/i;
+
+/**
+ * Locate Xbox Cloud Gaming's "Ready to play? / Click to start playing" overlay
+ * dialog and its primary action button, when visible.
+ */
+export function findStreamReadyButton(
+	doc: Pick<Document, 'querySelectorAll'>,
+): { dialog: Element; button: HTMLButtonElement } | null {
+	const dialogs = doc.querySelectorAll('[role="dialog"], [aria-modal="true"], dialog[open]');
+	for (const dialog of dialogs) {
+		const el = dialog as unknown as ElementLike;
+		if (el.hasAttribute?.('data-padmonk') || el.closest?.(PADMONK_UI_SELECTOR) != null) continue;
+		if (!isElementVisible(dialog)) continue;
+		const buttons = Array.from(dialog.querySelectorAll('button, [role="button"]')).filter((btn) =>
+			isElementVisible(btn),
+		);
+		if (buttons.length === 0) continue;
+		const exact = buttons.find((btn) => {
+			const label = (btn.getAttribute('aria-label') || btn.textContent || '').trim();
+			return STREAM_READY_BUTTON_RE.test(label);
+		});
+		if (exact) return { dialog, button: exact as HTMLButtonElement };
+
+		const dialogLabel = (dialog.getAttribute('aria-label') || dialog.textContent || '')
+			.replace(/\s+/g, ' ')
+			.trim();
+		if (buttons.length === 1 && STREAM_READY_DIALOG_RE.test(dialogLabel)) {
+			return { dialog, button: buttons[0] as HTMLButtonElement };
+		}
+	}
+	return null;
 }
 
 /**

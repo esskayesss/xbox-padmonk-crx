@@ -41,7 +41,7 @@ describe('clearInputs / resetGamepadState', () => {
 		expect(s.mouseLStickHoldDown).toBe(true);
 		expect(s.mouseLStickToggleOn).toBe(true);
 		expect([s.mouseDX, s.mouseDY, s.velX, s.velY, s.lastAimT, s.lastMoveT]).toEqual([
-			0, 0, 0, 0, 0, 0,
+			0, 0, 0, 0, -1, -1,
 		]);
 	});
 
@@ -60,7 +60,7 @@ describe('clearInputs / resetGamepadState', () => {
 		expect(s.held.size).toBe(0);
 		expect(s.mouseDX).toBe(0);
 		expect(s.mouseDY).toBe(0);
-		expect([s.velX, s.velY, s.lastAimT]).toEqual([0, 0, 0]);
+		expect([s.velX, s.velY, s.lastAimT]).toEqual([0, 0, -1]);
 		// outputs untouched
 		expect(s.buttons[0]).toBe(1);
 		expect(s.axes[0]).toBe(0.5);

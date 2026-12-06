@@ -45,9 +45,11 @@ export interface Config {
 	showHud: boolean;
 	/** Active UI language. Threaded to every i18n call site as an explicit option. */
 	locale: Locale;
-	/** Mouse pixels -> right-stick deflection. */
+	/** Mouse pixels -> stick deflection per 60Hz frame. */
 	sensitivity: number;
-	/** Right-stick smoothing: 0 = instant/jittery, ->1 = smooth/laggy. */
+	/** Vertical-to-horizontal aim scale applied before radial shaping; 1 = 1:1. */
+	verticalScale: number;
+	/** Stick smoothing window factor: 0 = instant 1-frame 1:1, ->1 = smooth/laggy. */
 	smoothing: number;
 	/** Minimum non-zero stick output; clears in-game deadzones. */
 	aimMin: number;
@@ -55,6 +57,8 @@ export interface Config {
 	aimCurve: number;
 	invertY: boolean;
 	lockPointerOnClick: boolean;
+	/** Request raw unaccelerated mouse deltas (`unadjustedMovement: true`) when locking pointer. */
+	rawMouseInput: boolean;
 	/**
 	 * Optional per-profile activation input for temporary mouse→left-stick mode.
 	 * KeyboardEvent.code or Mouse0..Mouse4; null when unbound. Never wheel.
@@ -64,6 +68,8 @@ export interface Config {
 	mouseLStickMode: 'hold' | 'toggle';
 	toggleCombo: Combo;
 	helpCombo: Combo;
+	/** Optional custom cursor-release shortcut; omits auto browser-aware default (Esc / Shift+F8). */
+	unlockCombo?: Combo;
 	bindings: Bindings;
 }
 
@@ -96,14 +102,16 @@ export interface GamepadState {
 	mouseDX: number;
 	/** Input accumulator: pending vertical mouse delta (pixels) since last tick. */
 	mouseDY: number;
-	/** Aim integrator: smoothed mouse velocity (px/s), X. Internal to the mapper. */
+	/** Aim integrator: smoothed normalized 60Hz stick-velocity vector ([-1, 1] radial), X. Internal to the mapper. */
 	velX: number;
-	/** Aim integrator: smoothed mouse velocity (px/s), Y. Internal to the mapper. */
+	/** Aim integrator: smoothed normalized 60Hz stick-velocity vector ([-1, 1] radial), Y. Internal to the mapper. */
 	velY: number;
 	/** Aim integrator: timestamp of the last mapper tick (ms); 0 before first tick. */
 	lastAimT: number;
 	/** Aim integrator: timestamp of the last frame that carried real mouse input (ms). */
 	lastMoveT: number;
+	/** Aim integrator: gap between the last two frames carrying real mouse input (ms). */
+	lastMoveGapMs: number;
 	/** Aim integrator: last active mouse-aim routing target. Internal to the mapper. */
 	aimTarget: AimTarget | null;
 	/**

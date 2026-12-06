@@ -143,6 +143,7 @@ export async function verifyDist(distPath) {
 	const cssSeen = new Set();
 	const jsSeen = new Set();
 	const htmlSeen = new Set();
+	const mainWorldJs = new Set();
 	const visit = (path, label) => {
 		try {
 			assertRegularArtifactFile(path, distPath);
@@ -180,6 +181,11 @@ export async function verifyDist(distPath) {
 		try {
 			const source = readFileSync(path, 'utf8');
 			const [imports] = parseModule(source);
+			if (mainWorldJs.has(resolve(path)) && imports.length > 0) {
+				fail(
+					`MAIN-world content script ${relative(distPath, path)} must be a self-contained bundle with no static or dynamic imports`,
+				);
+			}
 			for (const entry of imports) {
 				const specifier = dynamicImportSpecifier(entry, source);
 				if (entry.d >= 0 && !specifier) {
@@ -272,7 +278,17 @@ export async function verifyDist(distPath) {
 			manifestRefs.push(['background service worker', manifest.background.service_worker]);
 		} else fail('manifest.background.service_worker missing');
 		for (const [index, script] of (manifest.content_scripts ?? []).entries()) {
-			for (const js of script.js ?? []) manifestRefs.push([`content script ${index} JS`, js]);
+			for (const js of script.js ?? []) {
+				manifestRefs.push([`content script ${index} JS`, js]);
+				if (script.world === 'MAIN') {
+					try {
+						const target = localArtifactPath(js, manifestPath, distPath);
+						if (target) mainWorldJs.add(resolve(target));
+					} catch {
+						// Invalid paths are reported below by visitReference.
+					}
+				}
+			}
 			for (const css of script.css ?? []) manifestRefs.push([`content script ${index} CSS`, css]);
 		}
 		if ((manifest.content_scripts ?? []).length === 0) fail('manifest.content_scripts missing');

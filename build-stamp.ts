@@ -15,7 +15,7 @@ function chromeVersionFromEnv(): string | null {
 }
 
 /** Semantic version (also the manifest `version`). Release builds set PADMONK_VERSION from git tag. */
-export const VERSION = chromeVersionFromEnv() ?? '1.0.0';
+export const VERSION = chromeVersionFromEnv() ?? '1.1.0';
 
 function sh(cmd: string): string {
 	try {

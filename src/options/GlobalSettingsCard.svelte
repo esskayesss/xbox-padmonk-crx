@@ -1,10 +1,12 @@
 <script lang="ts">
 	import { comboLabel } from '../core/combos';
+	import { resolveUnlockCombo } from '../core/fields';
 	import { locales, localeName, m } from '../core/i18n';
 	import type { Locale } from '../core/i18n';
 	import type { Globals } from '../core/profiles';
+	import { supportsKeyboardLock } from '../shared/keyboard-layout';
 
-	type ComboCapture = 'toggle' | 'help' | null;
+	type ComboCapture = 'toggle' | 'help' | 'unlock' | null;
 
 	interface Props {
 		globals: Globals;
@@ -21,6 +23,7 @@
 		onShowHudChange: (value: boolean) => void;
 		onLocaleChange: (value: Locale) => void;
 		onToggleCapture: (kind: Exclude<ComboCapture, null>) => void;
+		onResetUnlock: () => void;
 		onSave: () => void | Promise<void>;
 	}
 
@@ -37,11 +40,15 @@
 		onShowHudChange,
 		onLocaleChange,
 		onToggleCapture,
+		onResetUnlock,
 		onSave,
 	}: Props = $props();
 
+	const canLockEscape = supportsKeyboardLock();
 	const toggleLabel = $derived(comboLabel(globals.toggleCombo, locale, layoutMap));
 	const helpLabel = $derived(comboLabel(globals.helpCombo, locale, layoutMap));
+	const effectiveUnlockCombo = $derived(resolveUnlockCombo(globals.unlockCombo, canLockEscape));
+	const unlockLabel = $derived(comboLabel(effectiveUnlockCombo, locale, layoutMap));
 
 	function captureLabel(kind: Exclude<ComboCapture, null>, label: string): string {
 		return capturing === kind ? m.opt_capture_combo({}, { locale }) : label;
@@ -79,7 +86,7 @@
 		</div>
 	{/if}
 
-	<div class="grid grid-cols-aim-field items-center gap-x-6 gap-y-3">
+	<div class="grid grid-cols-1 items-center gap-x-6 gap-y-3 md:grid-cols-aim-field">
 		<div>
 			<label for="settings-enabled" class="text-pad-text/85 block font-semibold"
 				>{m.opt_master_enable({}, { locale })}</label
@@ -175,6 +182,36 @@
 			>
 				{captureLabel('help', helpLabel)}
 			</button>
+		</div>
+
+		<div>
+			<div class="text-pad-text/85 font-semibold">{m.opt_unlock_label({}, { locale })}</div>
+			<p class="text-pad-muted mt-1 text-xs leading-snug">
+				{m.opt_behavior_unlock_desc({}, { locale })}
+			</p>
+		</div>
+		<div class="flex flex-wrap items-center gap-2">
+			<button
+				type="button"
+				class="cursor-pointer rounded-md border border-dashed px-2.5 py-0.5 text-sm {capturing ===
+				'unlock'
+					? 'border-pad-capture bg-pad-capture-bg text-pad-capture animate-pulse'
+					: 'border-pad-accent/40 bg-pad-green/10 text-pad-accent'}"
+				{disabled}
+				onclick={() => onToggleCapture('unlock')}
+			>
+				{captureLabel('unlock', unlockLabel)}
+			</button>
+			{#if globals.unlockCombo !== undefined}
+				<button
+					type="button"
+					class="border-pad-border text-pad-muted hover:text-pad-accent cursor-pointer rounded-md border px-2 py-0.5 text-xs disabled:cursor-not-allowed disabled:opacity-50"
+					{disabled}
+					onclick={onResetUnlock}
+				>
+					{m.popup_reset({}, { locale })}
+				</button>
+			{/if}
 		</div>
 	</div>
 </section>

@@ -100,6 +100,7 @@ describe('profilesToBundle export shape', () => {
 		const bundle = profilesToBundle(state);
 		// FPS profile raw 0.0144 sensitivity -> 80% display, matching configToProfile.
 		expect(bundle.profiles[0].sensitivity).toBe(80);
+		expect(bundle.profiles[0].verticalScale).toBe(100);
 		expect(bundle.profiles[0].smoothing).toBe(12);
 		expect(bundle.profiles[0].aimMin).toBe(12);
 		expect(bundle.profiles[0].aimCurve).toBe(25);

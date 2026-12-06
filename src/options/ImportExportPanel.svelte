@@ -1,31 +1,50 @@
 <script lang="ts">
+	// Import/export UX: owns text box, file selection, reading, and parsing.
+	// The page only receives parsed results to stage (profile) or commit (bundle).
 	import { m } from '../core/i18n';
+	import { bundleFromImport, profileToConfig } from '../core/profile';
 	import type { Locale } from '../core/i18n';
+	import type { ProfilesState } from '../core/profiles';
+	import type { Config } from '../core/types';
+
 	interface Props {
 		locale: Locale;
 		ready: boolean;
 		locked: boolean;
+		/** Full-setup import lock: only an in-flight action, so it can recover an unreadable authority. */
+		importLocked: boolean;
+		/** Changes whenever the draft does; a file read that outlives it is dropped. */
+		draftStamp: () => unknown;
 		profileExport: () => unknown;
 		bundleExport: () => unknown;
-		onApplyProfileText: (text: string) => void;
-		onProfileFile: (file: File) => void;
-		onBundleFile: (file: File) => void;
+		onProfileConfig: (config: Config) => void;
+		onBundle: (state: ProfilesState) => void;
+		onBundleError: (message: string) => void;
 	}
 
 	let {
 		locale,
 		ready,
 		locked,
+		importLocked,
+		draftStamp,
 		profileExport,
 		bundleExport,
-		onApplyProfileText,
-		onProfileFile,
-		onBundleFile,
+		onProfileConfig,
+		onBundle,
+		onBundleError,
 	}: Props = $props();
+
+	const errorText = (error: unknown): string =>
+		error instanceof Error ? error.message : String(error);
 
 	let jsonText = $state('');
 	let profileFileInput = $state<HTMLInputElement | null>(null);
 	let bundleFileInput = $state<HTMLInputElement | null>(null);
+	/** A file read is in flight; a second upload must not race it. */
+	let reading = $state(false);
+	const profileLocked = $derived(locked || reading);
+	const bundleLocked = $derived(importLocked || reading);
 
 	function downloadJson(filename: string, data: unknown): void {
 		const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
@@ -44,7 +63,11 @@
 
 	function importFromBox(): void {
 		if (locked) return;
-		onApplyProfileText(jsonText);
+		try {
+			onProfileConfig(profileToConfig(JSON.parse(jsonText)));
+		} catch (error) {
+			alert(m.opt_invalid_json({ error: errorText(error) }, { locale }));
+		}
 	}
 
 	function selectedFile(event: Event): File | null {
@@ -54,19 +77,50 @@
 		return file;
 	}
 
-	function onProfileUpload(event: Event): void {
-		if (locked) return;
+	async function onProfileUpload(event: Event): Promise<void> {
 		const file = selectedFile(event);
-		if (file) onProfileFile(file);
+		if (profileLocked || !file) return;
+		const stamp = draftStamp();
+		reading = true;
+		try {
+			const config = profileToConfig(JSON.parse(await file.text()));
+			if (stamp === draftStamp() && !locked) onProfileConfig(config);
+		} catch (error) {
+			if (stamp === draftStamp())
+				alert(m.opt_invalid_file({ error: errorText(error) }, { locale }));
+		} finally {
+			reading = false;
+		}
 	}
 
 	function onBundleUpload(event: Event): void {
 		// Reset selection before confirmation so cancellation can choose same file again.
 		const file = selectedFile(event);
-		if (!file || locked || !ready) return;
+		if (!file || bundleLocked) return;
 		const message = `${m.opt_full_setup_import_confirm({}, { locale })}\n\n${m.opt_full_setup_replace_warning({}, { locale })}`;
 		if (!window.confirm(message)) return;
-		onBundleFile(file);
+		reading = true;
+		void file
+			.text()
+			.then(
+				(text) => {
+					let state: ProfilesState;
+					try {
+						state = bundleFromImport(JSON.parse(text));
+					} catch (error) {
+						const code = (error as { code?: unknown } | null)?.code;
+						return onBundleError(
+							code === 'newer-version'
+								? m.opt_bundle_newer({}, { locale })
+								: m.opt_bundle_invalid_document({}, { locale }),
+						);
+					}
+					// The page's import takes the store's pending lock synchronously.
+					onBundle(state);
+				},
+				() => onBundleError(m.opt_bundle_invalid_document({}, { locale })),
+			)
+			.finally(() => (reading = false));
 	}
 </script>
 
@@ -109,7 +163,7 @@
 		<button
 			type="button"
 			class="bg-pad-chip text-pad-text border-pad-border cursor-pointer rounded-md border px-3.5 py-2 text-sm hover:brightness-125"
-			disabled={locked}
+			disabled={profileLocked}
 			onclick={() => profileFileInput?.click()}
 		>
 			{m.opt_upload({}, { locale })}
@@ -118,7 +172,7 @@
 			bind:this={profileFileInput}
 			type="file"
 			accept="application/json,.json"
-			disabled={locked}
+			disabled={profileLocked}
 			class="hidden"
 			onchange={onProfileUpload}
 		/>
@@ -147,7 +201,7 @@
 			<button
 				type="button"
 				class="bg-pad-chip text-pad-text border-pad-border cursor-pointer rounded-md border px-3.5 py-2 text-sm hover:brightness-125"
-				disabled={locked || !ready}
+				disabled={bundleLocked}
 				onclick={() => bundleFileInput?.click()}
 			>
 				{m.opt_import_all({}, { locale })}
@@ -156,7 +210,7 @@
 				bind:this={bundleFileInput}
 				type="file"
 				accept="application/json,.json"
-				disabled={locked || !ready}
+				disabled={bundleLocked}
 				class="hidden"
 				onchange={onBundleUpload}
 			/>

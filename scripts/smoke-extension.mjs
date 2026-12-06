@@ -122,11 +122,7 @@ try {
 	context.on('requestfailed', (request) => {
 		const url = request.url();
 		const errorText = request.failure()?.errorText ?? 'unknown failure';
-		if (
-			url === bahnschriftCdn ||
-			(new URL(url).searchParams.get('padmonkRefresh') === '1' && errorText === 'net::ERR_ABORTED')
-		)
-			return;
+		if (url === bahnschriftCdn) return;
 		failedRequests.push(`${url} (${errorText})`);
 	});
 	for (const page of context.pages()) watchPage(page);
@@ -152,16 +148,29 @@ try {
 			body: fixture(new URL(route.request().url()).pathname === '/padmonk-frame'),
 		});
 	});
-	// Stable Xbox routes power Mapping refresh and normal visit re-registration.
-	// Delay refresh-hinted pages only, making visible `Refreshing` deterministic.
+	// Stable Xbox routes power normal visit re-registration (passive metadata capture),
+	// and play.xbox.com carries its strict script-src CSP to catch non-IIFE MAIN scripts.
 	await context.route(/^https:\/\/(?:www\.xbox\.com|play\.xbox\.com)\//, async (route) => {
 		const url = new URL(route.request().url());
-		if (url.searchParams.get('padmonkRefresh') === '1') await sleep(250);
-		await route.fulfill({ contentType: 'text/html', body: xboxProductFixture(url.href) });
+		const headers =
+			url.hostname === 'play.xbox.com'
+				? {
+						'content-security-policy':
+							"default-src 'self'; script-src 'self' 'nonce-smoke-test'; img-src 'self' https://store-images.s-microsoft.com data:;",
+					}
+				: undefined;
+		await route.fulfill({ contentType: 'text/html', headers, body: xboxProductFixture(url.href) });
 	});
-	// Both existing and refreshed Store covers must load successfully in headed Chromium.
+	// Both existing and captured Store covers must load successfully in headed Chromium.
 	await context.route('https://store-images.s-microsoft.com/**', async (route) => {
 		await route.fulfill({ contentType: 'image/svg+xml', body: posterSvg });
+	});
+	// Keep the smoke test hermetic: Display Catalog enrichment must not hit live Microsoft APIs.
+	await context.route('https://displaycatalog.mp.microsoft.com/**', async (route) => {
+		await route.fulfill({
+			contentType: 'application/json',
+			body: JSON.stringify({ Products: [] }),
+		});
 	});
 
 	for (const path of [
@@ -205,6 +214,39 @@ try {
 			);
 			assert(!rowOverflowedVertically, 'profile tab row became vertically scrollable');
 			await page.keyboard.press('Escape');
+
+			// Delete Profile goes through a focus-trapped confirmation dialog.
+			const profileCount = () =>
+				worker.evaluate(async () => {
+					const stored = await chrome.storage.local.get('profiles');
+					return stored.profiles?.profiles?.length ?? 0;
+				});
+			await page.getByRole('button', { name: 'Add profile' }).click();
+			await page.getByRole('button', { name: 'Profile New profile' }).waitFor({ timeout });
+			await waitFor(async () => (await profileCount()) === 2, 'Add profile did not persist');
+			await profileActions.click();
+			await page.getByRole('group', { name: 'Profile actions' }).waitFor({ timeout });
+			await page.getByRole('button', { name: 'Delete', exact: true }).click();
+			const deleteDialog = page.getByRole('alertdialog', { name: 'Delete New profile?' });
+			await deleteDialog.waitFor({ state: 'visible', timeout });
+			const cancelDelete = deleteDialog.getByRole('button', { name: 'Cancel' });
+			const confirmDelete = deleteDialog.getByRole('button', { name: 'Delete profile' });
+			await waitFor(
+				() => cancelDelete.evaluate((button) => document.activeElement === button),
+				'Delete profile dialog did not focus safe Cancel action initially',
+			);
+			await page.keyboard.press('Shift+Tab');
+			await waitFor(
+				() => confirmDelete.evaluate((button) => document.activeElement === button),
+				'Delete profile dialog did not trap Shift+Tab focus',
+			);
+			await confirmDelete.click();
+			await deleteDialog.waitFor({ state: 'detached', timeout });
+			await waitFor(async () => (await profileCount()) === 1, 'Delete profile did not persist');
+			await waitFor(
+				() => page.evaluate(() => document.activeElement?.textContent?.trim() === 'Profiles'),
+				'Delete profile did not restore focus to the Profiles heading',
+			);
 		}
 		await sleep(settleMs);
 		await page.close();
@@ -219,7 +261,6 @@ try {
 	);
 
 	const frame = tester.frameLocator('#same-origin-frame');
-	await frame.locator('[data-padmonk="hud"]').waitFor({ state: 'attached', timeout });
 	await waitFor(
 		() =>
 			tester.evaluate(() =>
@@ -229,22 +270,30 @@ try {
 			),
 		'same-origin matched iframe did not receive MAIN-world runtime',
 	);
+	assert(
+		(await frame.locator('[data-padmonk="hud"]').count()) === 0,
+		'same-origin child frame unexpectedly mounted a duplicate HUD',
+	);
+	// Per-tab profile context lives in the top-frame bridge's memory (no
+	// chrome.storage.session); the worker can query it like the Popup does.
 	await waitFor(async () => {
-		const keys = await worker.evaluate(async () =>
-			Object.keys(await chrome.storage.session.get(null)),
-		);
-		const frames = keys
-			.map((key) => /^tab:(\d+):frame:(\d+)$/.exec(key))
-			.filter(Boolean)
-			.map((match) => ({ tabId: match[1], frameId: match[2] }));
-		return (
-			frames.some(({ frameId }) => frameId === '0') &&
-			frames.some(
-				({ tabId, frameId }) =>
-					frameId !== '0' && frames.some((top) => top.tabId === tabId && top.frameId === '0'),
-			)
-		);
-	}, 'top and matched iframe did not retain independent tab+frame session records');
+		const replies = await worker.evaluate(async () => {
+			const tabs = await chrome.tabs.query({});
+			return Promise.all(
+				tabs.map((tab) =>
+					chrome.tabs
+						.sendMessage(tab.id, { __padmonk: 'tab-state' }, { frameId: 0 })
+						.catch(() => null),
+				),
+			);
+		});
+		return replies.some((reply) => typeof reply?.activeProfileId === 'string');
+	}, 'top-frame bridge did not answer the in-memory tab-state query');
+	assert(
+		(await worker.evaluate(async () => Object.keys(await chrome.storage.session.get(null))))
+			.length === 0,
+		'chrome.storage.session must stay empty in the v2 shell',
+	);
 	await waitFor(
 		() => durableEnabled().then((enabled) => enabled === true),
 		'extension did not finish initial durable configuration',
@@ -310,9 +359,44 @@ try {
 		return target ? getComputedStyle(target).fontFamily : '';
 	});
 	assert(
-		fontStack.includes('Bahnschrift') && fontStack.includes('Segoe UI'),
+		fontStack.includes('Bahnschrift') && fontStack.includes('DIN Alternate'),
 		`built shadow font fallback stack missing: ${fontStack}`,
 	);
+
+	// Strict CSP on play.xbox.com: verify MAIN IIFE, ISOLATED HUD, and virtual pad connection.
+	const playXbox = await context.newPage();
+	await playXbox.goto('https://play.xbox.com/');
+	await playXbox.locator('[data-padmonk="hud"]').waitFor({ state: 'attached', timeout });
+	await waitFor(
+		() => playXbox.evaluate(() => window.__padmonkInstalled === true),
+		'MAIN-world runtime did not install under play.xbox.com strict CSP',
+	);
+	await playXbox.keyboard.down('Space');
+	await waitFor(
+		() =>
+			playXbox.evaluate(() =>
+				Array.from(navigator.getGamepads()).some((gamepad) =>
+					gamepad?.id.startsWith('padmonk Virtual Xbox 360 Controller'),
+				),
+			),
+		'virtual gamepad did not connect on play.xbox.com under strict CSP',
+	);
+	await playXbox.keyboard.up('Space');
+	await playXbox.evaluate(() =>
+		Promise.all(
+			Array.from(
+				document.querySelector('[data-padmonk="hud"]')?.shadowRoot?.querySelectorAll('img') ?? [],
+			).map((img) =>
+				img.complete
+					? Promise.resolve()
+					: new Promise((resolve) => {
+							img.addEventListener('load', resolve, { once: true });
+							img.addEventListener('error', resolve, { once: true });
+						}),
+			),
+		),
+	);
+	await playXbox.close();
 
 	await tester.keyboard.down('Space');
 	await waitFor(
@@ -360,7 +444,7 @@ try {
 			tester.evaluate(() =>
 				document
 					.querySelector('[data-padmonk="hud"]')
-					?.shadowRoot?.querySelector('[role="status"]')
+					?.shadowRoot?.querySelector('[data-padmonk-hud="dock"]')
 					?.classList.contains('border-pad-accent'),
 			),
 		're-enabled runtime did not apply configured HUD state',
@@ -502,9 +586,52 @@ try {
 	// Profile switch must clear Toggle latch even when both profiles have activation.
 	// Alt uses KeyB; primary KeyV must not re-activate after switch (proves latch reset
 	// and active profile change, not merely a HUD flicker).
+	// Page-world postMessage can no longer pick profiles; use the trusted overlay UI.
 	await tester.evaluate((profileId) => {
 		window.postMessage({ __padmonk: 'set-active-profile', profileId }, '*');
 	}, altProfileId);
+	await sleep(settleMs);
+	assert(
+		(await tester.evaluate(() => {
+			const host = document.querySelector('[data-padmonk="hud"]');
+			return host?.shadowRoot
+				?.querySelector('[data-padmonk-mouse-lstick]')
+				?.getAttribute('data-padmonk-mouse-lstick');
+		})) === 'active',
+		'forged page postMessage must not switch the active profile',
+	);
+	await tester.keyboard.press('Shift+F9');
+	const overlayHost = tester.locator('[data-padmonk="overlay"]');
+	await overlayHost.getByRole('combobox').click();
+	await overlayHost.getByRole('option', { name: 'Smoke Alt' }).click();
+	for (const selector of [
+		'#overlay-sensitivity-range',
+		'#overlay-verticalScale-range',
+		'#overlay-smoothing-range',
+		'#overlay-aimMin-range',
+		'#overlay-aimCurve-range',
+		'#overlay-invertY',
+		'#overlay-rawMouseInput',
+	]) {
+		await overlayHost.locator(selector).waitFor({ state: 'visible', timeout });
+	}
+	await overlayHost.locator('#overlay-invertY').click();
+	await waitFor(async () => {
+		const stored = await worker.evaluate(async () => {
+			const result = await chrome.storage.local.get('profiles');
+			return result.profiles?.profiles?.find((p) => p.name === 'Smoke Alt')?.invertY;
+		});
+		return stored === true;
+	}, 'F9 overlay invertY toggle did not persist');
+	await overlayHost.locator('#overlay-invertY').click();
+	await waitFor(async () => {
+		const stored = await worker.evaluate(async () => {
+			const result = await chrome.storage.local.get('profiles');
+			return result.profiles?.profiles?.find((p) => p.name === 'Smoke Alt')?.invertY;
+		});
+		return stored === false;
+	}, 'F9 overlay invertY restore toggle did not persist');
+	await tester.keyboard.press('Escape');
 	await waitFor(
 		() =>
 			tester.evaluate(() => {
@@ -560,7 +687,7 @@ try {
 	);
 
 	// Mapping: seed one canonical row through durable storage, then exercise reset,
-	// worker-owned metadata refresh, removal dialog, and normal-page re-registration.
+	// removal dialog, and normal-page re-registration.
 	const mappingSeed = await worker.evaluate(
 		async ({
 			productId,
@@ -629,7 +756,7 @@ try {
 	});
 	await mapping
 		.getByText(
-			'Games are added automatically when you open Xbox Cloud Gaming or launch a game. Standard xbox.com/play and preview play.xbox.com are supported. Refresh gets the latest name and cover.',
+			'Games are added automatically when you open Xbox Cloud Gaming or launch a game. Standard xbox.com/play and preview play.xbox.com are supported.',
 		)
 		.waitFor({ state: 'visible', timeout });
 	const mappingRow = mapping.locator(`[data-mapping-row="${mappingProductId}"]`);
@@ -696,19 +823,9 @@ try {
 	const resetMapping = mappingRow.getByRole('button', {
 		name: `Reset ${mappingGameTitle} to the global default`,
 	});
-	const refreshMapping = mappingRow.getByRole('button', { name: `Refresh ${mappingGameTitle}` });
-	const refreshMorphIcon = refreshMapping.locator('[data-refresh-morph-icon]');
-	const iconEndpoints = await refreshMorphIcon.evaluate((icon) => ({
-		refresh: [...icon.querySelectorAll('[data-refresh-glyph] path')].map((path) =>
-			path.getAttribute('d'),
-		),
-		circleRadius: icon.querySelector('[data-check-circle]').getAttribute('r'),
-		check: icon.querySelector('[data-check-mark]').getAttribute('d'),
-	}));
 	const removeMapping = mappingRow.getByRole('button', { name: `Remove ${mappingGameTitle}` });
 	await Promise.all([
 		resetMapping.waitFor({ state: 'visible', timeout }),
-		refreshMapping.waitFor({ state: 'visible', timeout }),
 		removeMapping.waitFor({ state: 'visible', timeout }),
 	]);
 	const overrideResetSlot = await mappingRow.locator('[data-reset-slot]').boundingBox();
@@ -722,10 +839,10 @@ try {
 	assert(
 		actionsCell &&
 			actionsSlots &&
-			actionSlotControls === 2 &&
+			actionSlotControls === 1 &&
 			actionInset !== null &&
 			Math.abs(actionInset - 8) <= 1,
-		`Mapping action slots did not retain two controls or intended 8px right inset (controls ${actionSlotControls}, inset ${actionInset}px)`,
+		`Mapping action slots did not retain one control or intended 8px right inset (controls ${actionSlotControls}, inset ${actionInset}px)`,
 	);
 	const bulkReset = mapping.getByRole('button', { name: 'Reset all to Global' });
 	await bulkReset.click();
@@ -785,366 +902,6 @@ try {
 	await mappingLink.waitFor({ state: 'visible', timeout });
 	await resetMapping.waitFor({ state: 'detached', timeout });
 
-	const pagesBeforeRefresh = new Set(context.pages());
-	let refreshTab = null;
-	const captureRefreshTab = (page) => {
-		if (!pagesBeforeRefresh.has(page) && refreshTab === null) refreshTab = page;
-	};
-	context.on('page', captureRefreshTab);
-	try {
-		await refreshMapping.click();
-		await waitFor(
-			() => mappingRow.getAttribute('data-refresh-state').then((state) => state === 'refreshing'),
-			'Mapping refresh row did not enter transient refreshing state',
-		);
-		assert(
-			(await mappingRow.getAttribute('class'))?.includes('pad-mapping-row-refreshing'),
-			'Mapping refreshing row lacked transient visual class',
-		);
-		assert(
-			await refreshMorphIcon.evaluate((icon) => {
-				const style = getComputedStyle(icon);
-				return (
-					icon.getAttribute('data-state') === 'refreshing' &&
-					style.animationName.includes('pad-refresh-spin') &&
-					style.animationIterationCount.includes('infinite')
-				);
-			}),
-			'Mapping refresh icon did not spin while metadata refresh was active',
-		);
-		await waitFor(() => refreshTab !== null, 'worker did not create refresh-owned temporary tab');
-		await waitFor(
-			() => mappingRow.getAttribute('data-refresh-state').then((state) => state === 'updated'),
-			'Mapping refresh did not enter success state',
-		);
-		const successAnnouncement = mappingRow.locator('[data-refresh-status]');
-		assert(
-			(await successAnnouncement.getAttribute('class'))?.split(/\s+/).includes('sr-only') &&
-				(await successAnnouncement.textContent())?.trim() === 'Updated',
-			'Mapping refresh success announcement was not sr-only and localized',
-		);
-		for (const label of ['Updated', 'Up to date']) {
-			assert(
-				await mapping
-					.getByText(label, { exact: true })
-					.evaluateAll((nodes) => nodes.every((node) => node.classList.contains('sr-only'))),
-				`Mapping refresh result leaked visible ${label} status text`,
-			);
-		}
-		assert(
-			await mappingRow.evaluate((element) => getComputedStyle(element).animationName === 'none'),
-			'Mapping success still animated the full row instead of its refresh action',
-		);
-		const morphSamples = await refreshMorphIcon.evaluate((icon) => {
-			const refresh = icon.querySelector('[data-refresh-glyph]');
-			const check = icon.querySelector('[data-check-glyph]');
-			const circle = icon.querySelector('[data-check-circle]');
-			const mark = icon.querySelector('[data-check-mark]');
-			const animations = icon.getAnimations({ subtree: true });
-			const sampleAt = (time) => {
-				for (const animation of animations) {
-					animation.pause();
-					animation.currentTime = time;
-				}
-				return {
-					refreshOpacity: getComputedStyle(refresh).opacity,
-					checkOpacity: getComputedStyle(check).opacity,
-					circleOffset: getComputedStyle(circle).strokeDashoffset,
-					markOffset: getComputedStyle(mark).strokeDashoffset,
-					color: getComputedStyle(icon).color,
-				};
-			};
-			return {
-				state: icon.getAttribute('data-state'),
-				animationNames: animations.map((animation) => animation.animationName),
-				animationDurations: animations.map((animation) => animation.effect?.getTiming().duration),
-				refreshAtStart: sampleAt(0),
-				midMorph: sampleAt(200),
-				circleCheck: sampleAt(500),
-				heldCircleCheck: sampleAt(5_200),
-				returnedRefresh: sampleAt(5_800),
-			};
-		});
-		await mapping.mouse.move(0, 0);
-		const returnedIdleColor = await refreshMorphIcon.evaluate(
-			(icon) => getComputedStyle(icon).color,
-		);
-		assert(
-			iconEndpoints.refresh.join('|') ===
-				'M3 12a9 9 0 0 1 9-9a9.75 9.75 0 0 1 6.74 2.74L21 8|M21 3v5h-5m5 4a9 9 0 0 1-9 9a9.75 9.75 0 0 1-6.74-2.74L3 16|M8 16H3v5' &&
-				iconEndpoints.circleRadius === '10' &&
-				iconEndpoints.check === 'm9 12l2 2l4-4' &&
-				morphSamples.state === 'success' &&
-				morphSamples.animationNames.some((name) => name.includes('pad-refresh-glyph-out')) &&
-				morphSamples.animationNames.some((name) => name.includes('pad-refresh-circle-draw')) &&
-				morphSamples.animationNames.some((name) => name.includes('pad-refresh-check-draw')) &&
-				morphSamples.animationDurations.every((duration) => duration === 5_800) &&
-				morphSamples.refreshAtStart.refreshOpacity === '1' &&
-				morphSamples.refreshAtStart.checkOpacity === '0' &&
-				morphSamples.midMorph.refreshOpacity !== morphSamples.refreshAtStart.refreshOpacity &&
-				morphSamples.midMorph.checkOpacity !== morphSamples.refreshAtStart.checkOpacity &&
-				morphSamples.circleCheck.refreshOpacity === '0' &&
-				morphSamples.circleCheck.checkOpacity === '1' &&
-				morphSamples.circleCheck.circleOffset === '0px' &&
-				morphSamples.circleCheck.markOffset === '0px' &&
-				morphSamples.circleCheck.color !== morphSamples.refreshAtStart.color &&
-				morphSamples.heldCircleCheck.checkOpacity === '1' &&
-				morphSamples.heldCircleCheck.circleOffset === '0px' &&
-				morphSamples.returnedRefresh.refreshOpacity === '1' &&
-				morphSamples.returnedRefresh.checkOpacity === '0' &&
-				returnedIdleColor === morphSamples.refreshAtStart.color,
-			'Mapping success icon did not animate exact refresh-cw into exact circle-check and back',
-		);
-
-		await mapping.emulateMedia({ reducedMotion: 'reduce' });
-		try {
-			await sleep(50);
-			const reducedMorphSamples = await refreshMorphIcon.evaluate((icon) => {
-				const refresh = icon.querySelector('[data-refresh-glyph]');
-				const check = icon.querySelector('[data-check-glyph]');
-				const circle = icon.querySelector('[data-check-circle]');
-				const mark = icon.querySelector('[data-check-mark]');
-				const animations = icon.getAnimations({ subtree: true });
-				const sampleAt = (time) => {
-					for (const animation of animations) {
-						animation.pause();
-						animation.currentTime = time;
-					}
-					return {
-						refreshOpacity: getComputedStyle(refresh).opacity,
-						checkOpacity: getComputedStyle(check).opacity,
-						circleOffset: getComputedStyle(circle).strokeDashoffset,
-						markOffset: getComputedStyle(mark).strokeDashoffset,
-					};
-				};
-				return {
-					animationNames: animations.map((animation) => animation.animationName),
-					animationDurations: animations.map((animation) => animation.effect?.getTiming().duration),
-					circleCheck: sampleAt(1),
-					heldCircleCheck: sampleAt(4_999),
-					returnedRefresh: sampleAt(5_000),
-				};
-			});
-			assert(
-				reducedMorphSamples.animationNames.some((name) =>
-					name.includes('pad-refresh-check-glyph-in-static'),
-				) &&
-					reducedMorphSamples.animationNames.some((name) =>
-						name.includes('pad-refresh-circle-draw-static'),
-					) &&
-					reducedMorphSamples.animationDurations.every((duration) => duration === 5_000) &&
-					reducedMorphSamples.circleCheck.refreshOpacity === '0' &&
-					reducedMorphSamples.circleCheck.checkOpacity === '1' &&
-					reducedMorphSamples.circleCheck.circleOffset === '0px' &&
-					reducedMorphSamples.circleCheck.markOffset === '0px' &&
-					reducedMorphSamples.heldCircleCheck.checkOpacity === '1' &&
-					reducedMorphSamples.returnedRefresh.refreshOpacity === '1' &&
-					reducedMorphSamples.returnedRefresh.checkOpacity === '0',
-				'Mapping reduced-motion success did not swap to exact circle-check and back',
-			);
-		} finally {
-			await mapping.emulateMedia({ reducedMotion: 'no-preference' });
-		}
-		await waitFor(
-			() =>
-				worker.evaluate(
-					async ({ productId, posterUrl, lastSeen }) => {
-						const { profiles } = await chrome.storage.local.get('profiles');
-						const game = profiles?.seenGames?.[productId];
-						return (
-							game?.imageUrl === posterUrl &&
-							game.imageKind === 'poster' &&
-							game.surface === 'play-preview' &&
-							game.locale === 'en-US' &&
-							game.lastSeen === lastSeen
-						);
-					},
-					{
-						productId: mappingProductId,
-						posterUrl: mappingFixturePosterUrl,
-						lastSeen: mappingSeed.lastSeen,
-					},
-				),
-			'Mapping refresh did not preserve lastSeen and write trusted fixture poster metadata',
-		);
-		await waitFor(
-			() => refreshTab?.isClosed() === true,
-			'worker-owned refresh temporary tab did not close',
-		);
-	} finally {
-		context.off('page', captureRefreshTab);
-	}
-
-	// Closing an owned refresh tab yields one-shot error feedback while terminal state remains sr-only.
-	const pagesBeforeFailedRefresh = new Set(context.pages());
-	let failedRefreshTab = null;
-	const captureFailedRefreshTab = (page) => {
-		if (!pagesBeforeFailedRefresh.has(page) && failedRefreshTab === null) failedRefreshTab = page;
-	};
-	context.on('page', captureFailedRefreshTab);
-	await mapping.emulateMedia({ reducedMotion: 'reduce' });
-	try {
-		await refreshMapping.click();
-		await waitFor(
-			() => mappingRow.getAttribute('data-refresh-state').then((state) => state === 'refreshing'),
-			'Mapping failed refresh row did not enter refreshing state',
-		);
-		assert(
-			await mappingRow.evaluate((element) => {
-				const style = getComputedStyle(element);
-				return style.animationName === 'none' && style.boxShadow !== 'none';
-			}),
-			'Mapping refreshing row did not retain static ring with reduced motion',
-		);
-		await waitFor(
-			() => failedRefreshTab !== null,
-			'worker did not create temporary tab for failed Mapping refresh',
-		);
-		await failedRefreshTab.close();
-		await waitFor(
-			() => mappingRow.getAttribute('data-refresh-state').then((state) => state === 'failed'),
-			'Mapping refresh did not enter failure state after owned tab closed',
-		);
-		assert(
-			(await mappingRow.getAttribute('class'))?.includes('pad-mapping-row-error'),
-			'Mapping failed row lacked transient error visual class',
-		);
-		const failureAnnouncement = mappingRow.locator('[data-refresh-status]');
-		assert(
-			(await failureAnnouncement.getAttribute('class'))?.split(/\s+/).includes('sr-only') &&
-				(await failureAnnouncement.textContent())?.trim() === 'Refresh failed',
-			'Mapping refresh failure announcement was not sr-only and localized',
-		);
-		assert(
-			await mappingRow.evaluate((element) => {
-				const style = getComputedStyle(element);
-				return (
-					style.animationName.includes('pad-mapping-row-error-static') &&
-					style.animationDuration.includes('3s') &&
-					style.animationTimingFunction.includes('steps(1)') &&
-					style.animationIterationCount.includes('1') &&
-					style.animationFillMode === 'none' &&
-					style.boxShadow !== 'none'
-				);
-			}),
-			'Mapping reduced-motion failure lacked static one-shot 3s feedback animation',
-		);
-		await sleep(3_100);
-		assert(
-			await mappingRow.evaluate((element) => {
-				const style = getComputedStyle(element);
-				return style.boxShadow === 'none' && style.backgroundColor === 'rgba(0, 0, 0, 0)';
-			}),
-			'Mapping reduced-motion failure did not return neutral background and box-shadow after 3s',
-		);
-	} finally {
-		context.off('page', captureFailedRefreshTab);
-		await mapping.emulateMedia({ reducedMotion: 'no-preference' });
-	}
-
-	// Refresh-all queues product IDs and starts only two worker-owned temp tabs.
-	// Cancel after two start: third remains unscheduled, active jobs settle, and UI
-	// reports every terminal result without leaving a row stuck refreshing.
-	const thirdMappingRow = mapping.locator(`[data-mapping-row="${mappingThirdProductId}"]`);
-	const refreshAll = mapping.getByRole('button', { name: 'Refresh all metadata' });
-	const cancelRefreshAll = mapping.getByRole('button', { name: 'Cancel' });
-	await refreshAll.click();
-	await waitFor(
-		() =>
-			mapping.locator('[data-mapping-row][data-refresh-state="refreshing"]').count().then(Boolean),
-		'Mapping bulk refresh did not mark active rows refreshing',
-	);
-	await waitFor(
-		() => context.pages().filter((page) => page.url().includes('padmonkRefresh=1')).length === 2,
-		'Refresh-all did not hold exactly two worker-owned temporary tabs before cancellation',
-	);
-	assert(
-		context.pages().filter((page) => page.url().includes('padmonkRefresh=1')).length <= 2,
-		'Refresh-all exceeded two concurrent worker-owned temporary tabs',
-	);
-	await cancelRefreshAll.click();
-	try {
-		await waitFor(
-			() => context.pages().every((page) => !page.url().includes('padmonkRefresh=1')),
-			'Refresh-all active temporary tabs did not settle after cancellation',
-		);
-	} catch (error) {
-		const activeUrls = context
-			.pages()
-			.filter((page) => page.url().includes('padmonkRefresh=1'))
-			.map((page) => page.url());
-		throw new Error(
-			`${error instanceof Error ? error.message : String(error)}: ${activeUrls.join(', ')}`,
-		);
-	}
-	await mapping.getByText('1 cancelled.', { exact: false }).waitFor({ state: 'visible', timeout });
-	await waitFor(
-		async () =>
-			(await mapping.locator('[data-mapping-row]').filter({ hasText: 'Refreshing' }).count()) === 0,
-		'Refresh-all left a row in refreshing state after terminal summary',
-	);
-	assert(
-		(await thirdMappingRow.locator('[aria-live="polite"]').textContent())?.trim() === '',
-		'Cancelled unscheduled third refresh did not retain its prior row state',
-	);
-
-	// A second unchanged individual refresh reaches `current` and restarts its completed morph.
-	const pagesBeforeCurrentRefresh = new Set(context.pages());
-	let currentRefreshTab = null;
-	const captureCurrentRefreshTab = (page) => {
-		if (!pagesBeforeCurrentRefresh.has(page) && currentRefreshTab === null)
-			currentRefreshTab = page;
-	};
-	context.on('page', captureCurrentRefreshTab);
-	try {
-		await refreshMapping.click();
-		await waitFor(
-			() => refreshMorphIcon.getAttribute('data-state').then((state) => state === 'refreshing'),
-			'Mapping repeated refresh did not replace completed success icon with spinner',
-		);
-		await waitFor(
-			() => currentRefreshTab !== null,
-			'worker did not create temporary tab for repeated Mapping refresh',
-		);
-		await waitFor(
-			() => mappingRow.getAttribute('data-refresh-state').then((state) => state === 'current'),
-			'Mapping repeated unchanged refresh did not enter current state',
-		);
-		const repeatedMorph = await refreshMorphIcon.evaluate((icon) => {
-			const refresh = icon.querySelector('[data-refresh-glyph]');
-			const check = icon.querySelector('[data-check-glyph]');
-			const circle = icon.querySelector('[data-check-circle]');
-			const mark = icon.querySelector('[data-check-mark]');
-			const animations = icon.getAnimations({ subtree: true });
-			for (const animation of animations) {
-				animation.pause();
-				animation.currentTime = 500;
-			}
-			return {
-				animationNames: animations.map((animation) => animation.animationName),
-				refreshOpacity: getComputedStyle(refresh).opacity,
-				checkOpacity: getComputedStyle(check).opacity,
-				circleOffset: getComputedStyle(circle).strokeDashoffset,
-				markOffset: getComputedStyle(mark).strokeDashoffset,
-			};
-		});
-		assert(
-			repeatedMorph.animationNames.some((name) => name.includes('pad-refresh-glyph-out')) &&
-				repeatedMorph.animationNames.some((name) => name.includes('pad-refresh-circle-draw')) &&
-				repeatedMorph.refreshOpacity === '0' &&
-				repeatedMorph.checkOpacity === '1' &&
-				repeatedMorph.circleOffset === '0px' &&
-				repeatedMorph.markOffset === '0px',
-			'Mapping current-state success did not restart exact refresh-to-check animation',
-		);
-		await waitFor(
-			() => currentRefreshTab?.isClosed() === true,
-			'worker-owned repeated refresh temporary tab did not close',
-		);
-	} finally {
-		context.off('page', captureCurrentRefreshTab);
-	}
-
 	await removeMapping.click();
 	const removeDialog = mapping.getByRole('alertdialog', { name: `Remove ${mappingGameTitle}?` });
 	await removeDialog.waitFor({ state: 'visible', timeout });
@@ -1180,26 +937,42 @@ try {
 
 	const normalGamePage = await context.newPage();
 	await normalGamePage.goto(mappingStableUrl);
-	assert(
-		!normalGamePage.url().includes('padmonkRefresh'),
-		'normal game detail unexpectedly carried refresh hint',
-	);
 	await normalGamePage.getByRole('heading', { name: mappingGameTitle }).waitFor({
 		state: 'visible',
 		timeout,
 	});
 	await waitFor(
 		() =>
-			worker.evaluate(async (productId) => {
-				const { profiles } = await chrome.storage.local.get('profiles');
-				return (
-					Boolean(profiles?.seenGames?.[productId]) &&
-					!Object.hasOwn(profiles.gameDefaults, productId)
-				);
-			}, mappingProductId),
-		'normal stable game page did not re-register game without game default',
+			worker.evaluate(
+				async ({ productId, name, posterUrl }) => {
+					const { profiles } = await chrome.storage.local.get('profiles');
+					const game = profiles?.seenGames?.[productId];
+					return (
+						game?.name === name &&
+						game.imageUrl === posterUrl &&
+						game.imageKind === 'poster' &&
+						!Object.hasOwn(profiles.gameDefaults, productId)
+					);
+				},
+				{ productId: mappingProductId, name: mappingGameTitle, posterUrl: mappingFixturePosterUrl },
+			),
+		'normal stable game page did not passively re-register name + poster without game default',
 	);
 	await mappingLink.waitFor({ state: 'visible', timeout });
+	await normalGamePage.evaluate(() =>
+		Promise.all(
+			Array.from(
+				document.querySelector('[data-padmonk="hud"]')?.shadowRoot?.querySelectorAll('img') ?? [],
+			).map((img) =>
+				img.complete
+					? Promise.resolve()
+					: new Promise((resolve) => {
+							img.addEventListener('load', resolve, { once: true });
+							img.addEventListener('error', resolve, { once: true });
+						}),
+			),
+		),
+	);
 	await normalGamePage.close();
 	await mapping.close();
 } catch (error) {

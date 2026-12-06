@@ -5,9 +5,8 @@
 // serialized authority tail. Other consumers read its worker route; they never
 // cause local/sync writes. Session records are ephemeral tab+frame state.
 //
-// This module owns the durable `profiles` key (the ProfilesState store) and the
-// ephemeral per-frame `tab:${tabId}:frame:${frameId}` records in chrome.storage.session. It is the
-// chrome-aware companion to the PURE core/profiles.ts (which owns the shapes and
+// This module owns the durable `profiles` key (the ProfilesState store). It is
+// the chrome-aware companion to the PURE core/profiles.ts (which owns the shapes and
 // every transform but knows nothing about chrome.* or storage).
 //
 // Durable storage invariants:
@@ -24,17 +23,13 @@
 // All durable reads pass through normalizeProfilesState so callers always get a
 // complete, invariant-satisfying ProfilesState (>= 1 profile, valid defaults,
 // clamped numerics, recovered bindings) — never a partial/old/untrusted shape.
-//
-// The session store is in-memory and keyed by tab+frame. Every access is GUARDED because
-// chrome.storage.session is unavailable in the MAIN world and in vitest; missing
-// session support degrades to null/no-op rather than throwing.
 
 import { resolveUiLocale } from '../core/i18n';
 import {
 	type ProfilesState,
-	type TabProfile,
 	SCHEMA_VERSION,
 	isCanonicalProfilesState,
+	isCanonicalV1ProfilesState,
 	migrateLegacyConfig,
 	normalizeProfilesState,
 	sameCanonicalJson,
@@ -44,9 +39,21 @@ import {
 const KEY = 'profiles';
 /** Legacy flat-Config key we migrate FROM and then delete. */
 const LEGACY_KEY = 'config';
-/** Session key prefix for a tab/frame record. */
-const TAB_PREFIX = 'tab:';
 const SYNC_DEBOUNCE_MS = 400;
+/**
+ * Local marker holding the revision whose Sync backup has not landed yet. It is
+ * written atomically with `profiles`, cleared after a successful backup, and
+ * reconciled on worker startup so a worker killed inside the debounce window
+ * never silently drops the cross-device backup.
+ */
+export const SYNC_PENDING_KEY = 'profiles:sync-pending';
+/**
+ * Abandoned chunk generations (no index points at them) older than this are
+ * garbage. Generation ids carry the WRITER's clock, so the window is generous
+ * enough that cross-device clock skew can never delete another device's
+ * in-flight write.
+ */
+const SYNC_ORPHAN_TTL_MS = 24 * 60 * 60 * 1000;
 
 // Chrome Sync permits 8,192 bytes/item and 102,400 bytes total. Publishing is
 // index-last, so old committed chunks and new chunks coexist briefly. Cap decoded
@@ -132,9 +139,17 @@ function rawGet(area: chrome.storage.StorageArea, key: string): Promise<unknown>
 
 /** Promise-wrapped chrome.storage.<area>.set({ [key]: value }). */
 function rawSet(area: chrome.storage.StorageArea, key: string, value: unknown): Promise<void> {
+	return rawSetMany(area, { [key]: value });
+}
+
+/** Promise-wrapped chrome.storage.<area>.set(items) — one storage operation. */
+function rawSetMany(
+	area: chrome.storage.StorageArea,
+	items: Record<string, unknown>,
+): Promise<void> {
 	return new Promise((resolve, reject) => {
 		try {
-			area.set({ [key]: value }, () => {
+			area.set(items, () => {
 				const error = runtimeError('write');
 				if (error) {
 					reject(error);
@@ -217,6 +232,7 @@ function isSyncIndex(value: unknown): value is SyncIndex {
 		) &&
 		index.format === SYNC_FORMAT_VERSION &&
 		typeof index.generation === 'string' &&
+		index.generation.length <= SYNC_MAX_GENERATION_LENGTH &&
 		/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(index.generation) &&
 		typeof index.chunkCount === 'number' &&
 		Number.isInteger(index.chunkCount) &&
@@ -234,6 +250,10 @@ function isSyncIndex(value: unknown): value is SyncIndex {
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isValidSyncedProfilesState(value: unknown): value is ProfilesState {
+	return isCanonicalProfilesState(value) || isCanonicalV1ProfilesState(value);
 }
 
 /**
@@ -254,7 +274,7 @@ function migrateLegacySyncMonolith(value: unknown): ProfilesState | null {
 	if (
 		Object.keys(value).length !== expectedKeys.length ||
 		!expectedKeys.every((key) => Object.hasOwn(value, key)) ||
-		value.version !== SCHEMA_VERSION ||
+		(value.version !== 1 && value.version !== SCHEMA_VERSION) ||
 		!Array.isArray(value.profiles) ||
 		value.profiles.length === 0 ||
 		typeof value.globalDefaultProfileId !== 'string' ||
@@ -273,11 +293,11 @@ function migrateLegacySyncMonolith(value: unknown): ProfilesState | null {
 		return null;
 
 	const migrated = { ...value, revision: 0 };
-	return isCanonicalProfilesState(migrated) ? normalizeProfilesState(migrated) : null;
+	return isValidSyncedProfilesState(migrated) ? normalizeProfilesState(migrated) : null;
 }
 
 function readLegacySyncMonolith(value: unknown): ProfilesState | null {
-	if (isCanonicalProfilesState(value)) return normalizeProfilesState(value);
+	if (isValidSyncedProfilesState(value)) return normalizeProfilesState(value);
 	return migrateLegacySyncMonolith(value);
 }
 
@@ -296,7 +316,7 @@ function readChunkedSyncBackup(
 	try {
 		const parsed: unknown = JSON.parse(json);
 		if (
-			!isCanonicalProfilesState(parsed) ||
+			!isValidSyncedProfilesState(parsed) ||
 			parsed.revision !== index.revision ||
 			Object.keys(parsed.seenGames).length !== 0
 		)
@@ -344,7 +364,11 @@ async function readSyncBackup(): Promise<SyncBackupRead> {
  */
 export async function initializeProfilesState(): Promise<ProfilesState> {
 	const local = await rawGet(chrome.storage.local, KEY);
-	if (local != null) return initializeLocalState(local);
+	if (local != null) {
+		const state = await initializeLocalState(local);
+		await reconcilePendingSyncBackup(state);
+		return state;
+	}
 
 	const sync = await readSyncBackup();
 	if (sync.state) {
@@ -369,6 +393,8 @@ export async function initializeProfilesState(): Promise<ProfilesState> {
 	const seeded = normalizeProfilesState(undefined);
 	seeded.globals.locale = detectUiLocale();
 	await rawSet(chrome.storage.local, KEY, seeded);
+	// A fresh seed has nothing to back up; never inherit a stale pending marker.
+	await rawRemove(chrome.storage.local, SYNC_PENDING_KEY);
 	return seeded;
 }
 
@@ -393,6 +419,29 @@ async function cleanUncommittedSyncGeneration(generation: string, keys: string[]
 	}
 }
 
+/** Millisecond timestamp encoded in a generation id, or null when foreign/unparsable. */
+function generationTimestamp(generation: string): number | null {
+	const match = /^([0-9a-z]+)-[0-9a-z]+$/.exec(generation);
+	if (!match) return null;
+	const ms = parseInt(match[1], 36);
+	return Number.isSafeInteger(ms) ? ms : null;
+}
+
+/**
+ * Chunks of generations no index points at and that are older than the orphan
+ * TTL. Younger or foreign-format generations may be another device's in-flight
+ * write and are never touched.
+ */
+function abandonedChunkKeys(items: Record<string, unknown>, keep: string, now: number): string[] {
+	return Object.keys(items).filter((key) => {
+		if (!key.startsWith(SYNC_CHUNK_PREFIX)) return false;
+		const generation = key.slice(SYNC_CHUNK_PREFIX.length).replace(/:\d+$/, '');
+		if (generation === keep) return false;
+		const born = generationTimestamp(generation);
+		return born !== null && now - born > SYNC_ORPHAN_TTL_MS;
+	});
+}
+
 async function cleanCommittedSyncBackup(
 	generation: string,
 	previousIndex: SyncIndex | null,
@@ -400,17 +449,19 @@ async function cleanCommittedSyncBackup(
 	try {
 		// Recheck immediately before deleting predecessor: another device may have
 		// published while this writer was finishing its own index-last commit.
-		const currentIndex = await rawGet(chrome.storage.sync, SYNC_INDEX_KEY);
+		const items = await rawGetAll(chrome.storage.sync);
+		const currentIndex = items[SYNC_INDEX_KEY];
 		if (!isSyncIndex(currentIndex) || currentIndex.generation !== generation) return;
-		const obsolete = [
-			KEY,
+		const obsolete = new Set([
+			...(Object.hasOwn(items, KEY) ? [KEY] : []),
 			...(previousIndex
 				? Array.from({ length: previousIndex.chunkCount }, (_, index) =>
 						chunkKey(previousIndex.generation, index),
 					)
 				: []),
-		];
-		await rawRemoveMany(chrome.storage.sync, obsolete);
+			...abandonedChunkKeys(items, generation, Date.now()),
+		]);
+		await rawRemoveMany(chrome.storage.sync, [...obsolete]);
 	} catch (error) {
 		console.error('padmonk: profiles Sync committed-generation cleanup failed:', error);
 	}
@@ -443,12 +494,15 @@ async function writeSyncBackup(state: ProfilesState): Promise<void> {
 	};
 
 	try {
+		// One batched chunk write, then one index write: two Sync operations total.
+		const chunkMap: Record<string, string> = {};
 		for (const [index, chunk] of chunks.entries()) {
 			const key = keys[index];
 			if (syncEntryBytes(key, chunk) >= CHROME_SYNC_ITEM_BYTES)
 				throw new Error('padmonk: profiles Sync chunk exceeds Chrome item quota');
-			await rawSet(chrome.storage.sync, key, chunk);
+			chunkMap[key] = chunk;
 		}
+		await rawSetMany(chrome.storage.sync, chunkMap);
 		if (syncEntryBytes(SYNC_INDEX_KEY, published) >= CHROME_SYNC_ITEM_BYTES)
 			throw new Error('padmonk: profiles Sync index exceeds Chrome item quota');
 		await rawSet(chrome.storage.sync, SYNC_INDEX_KEY, published);
@@ -463,46 +517,107 @@ async function writeSyncBackup(state: ProfilesState): Promise<void> {
 let syncTimer: ReturnType<typeof setTimeout> | null = null;
 let syncBackupTail: Promise<void> = Promise.resolve();
 
-function scheduleSyncBackup(state: ProfilesState): void {
+/** Clear the pending marker only if it still holds the token this backup observed. */
+async function clearSyncPending(token: unknown): Promise<void> {
+	const pending = await rawGet(chrome.storage.local, SYNC_PENDING_KEY);
+	if (pending === token) await rawRemove(chrome.storage.local, SYNC_PENDING_KEY);
+}
+
+/**
+ * `pendingToken` is the marker value this backup satisfies: the written
+ * revision for normal writes, or the exact (possibly mismatched) stored value
+ * during startup reconciliation, so a stale marker clears instead of
+ * re-uploading on every worker start.
+ */
+function scheduleSyncBackup(state: ProfilesState, pendingToken: unknown = state.revision): void {
 	if (syncTimer != null) clearTimeout(syncTimer);
 	syncTimer = setTimeout(() => {
 		syncTimer = null;
-		syncBackupTail = syncBackupTail.catch(() => undefined).then(() => writeSyncBackup(state));
+		syncBackupTail = syncBackupTail
+			.catch(() => undefined)
+			.then(() => writeSyncBackup(state))
+			.then(() => clearSyncPending(pendingToken));
 		void syncBackupTail.catch((error: unknown) => {
 			console.error('padmonk: profiles sync backup failed:', error);
 		});
 	}, SYNC_DEBOUNCE_MS);
 }
 
+let pendingReconciled = false;
+
+/** Once per worker lifetime: re-run a Sync backup a killed worker never finished. */
+async function reconcilePendingSyncBackup(state: ProfilesState): Promise<void> {
+	if (pendingReconciled) return;
+	pendingReconciled = true;
+	try {
+		const pending = await rawGet(chrome.storage.local, SYNC_PENDING_KEY);
+		if (pending !== undefined) scheduleSyncBackup(state, pending);
+	} catch (error) {
+		console.error('padmonk: profiles Sync reconciliation check failed:', error);
+	}
+}
+
 /**
- * Persists local authority first, then schedules an index-last Sync backup.
- * The returned promise never waits for Sync, so mutations remain responsive
- * when Sync quota/network work fails.
+ * Persists local authority (plus the pending-backup marker, atomically) first,
+ * then schedules an index-last Sync backup. The returned promise never waits
+ * for Sync, so mutations remain responsive when Sync quota/network work fails.
  */
 export function writeProfilesState(state: ProfilesState): Promise<void> {
 	const normalized = normalizeProfilesState(state);
-	return rawSet(chrome.storage.local, KEY, normalized).then(() => {
+	return rawSetMany(chrome.storage.local, {
+		[KEY]: normalized,
+		[SYNC_PENDING_KEY]: normalized.revision,
+	}).then(() => {
 		scheduleSyncBackup(normalized);
 	});
 }
 
 /**
+ * Whether `next` may replace `current` as observed authority. Revisions are
+ * strictly monotonic: a slow stale read never overwrites newer committed state.
+ * A storage wipe/reseed is signalled explicitly by `onProfilesChanged`
+ * (`info.reset`), never inferred from `revision === 0`.
+ */
+export function isAuthorityAdvance(current: ProfilesState | null, next: ProfilesState): boolean {
+	return current === null || next.revision >= current.revision;
+}
+
+export interface ProfilesChangeInfo {
+	/**
+	 * True for the first value after the `profiles` key was removed (storage
+	 * cleared, then reseeded). Consumers must adopt it unconditionally, even
+	 * though its revision restarts below what they observed before.
+	 */
+	reset: boolean;
+}
+
+/**
  * Subscribe to live ProfilesState changes from local only. Sync is backup and
  * startup fallback; its intentionally stripped seenGames must never enter live
- * consumers. The new local value is normalized before invoking cb.
+ * consumers. A removal (newValue undefined) is not delivered; it arms `reset`
+ * for the next value. The new local value is normalized before invoking cb.
  */
-export function onProfilesChanged(cb: (state: ProfilesState) => void): () => void {
-	let observedRevision = -1;
+export function onProfilesChanged(
+	cb: (state: ProfilesState, info: ProfilesChangeInfo) => void,
+): () => void {
+	let observed: ProfilesState | null = null;
+	let resetPending = false;
 	const listener = (
 		changes: { [key: string]: chrome.storage.StorageChange },
 		area: chrome.storage.AreaName,
 	): void => {
-		if (area === 'local' && changes[KEY]) {
-			const next = normalizeProfilesState(changes[KEY].newValue);
-			if (next.revision < observedRevision) return;
-			observedRevision = next.revision;
-			cb(next);
+		if (area !== 'local' || !changes[KEY]) return;
+		if (changes[KEY].newValue === undefined) {
+			observed = null;
+			resetPending = true;
+			return;
 		}
+		const next = normalizeProfilesState(changes[KEY].newValue);
+		if (!isAuthorityAdvance(observed, next)) return;
+		observed = next;
+		const reset = resetPending;
+		resetPending = false;
+		cb(next, { reset });
 	};
 	try {
 		chrome.storage.onChanged.addListener(listener);
@@ -516,62 +631,6 @@ export function onProfilesChanged(cb: (state: ProfilesState) => void): () => voi
 			/* no-op */
 		}
 	};
-}
-
-// ---------------------------------------------------------------------------
-// Session helpers — chrome.storage.session, in-memory, keyed by tab and frame.
-//
-// Every access is guarded: chrome.storage.session is undefined in MAIN world and
-// vitest unless mocked. Missing session support degrades to null/no-op.
-// ---------------------------------------------------------------------------
-
-/** The session area if it exists in this world, else null. */
-function sessionArea(): chrome.storage.StorageArea | null {
-	try {
-		return chrome?.storage?.session ?? null;
-	} catch {
-		return null;
-	}
-}
-
-/** Build the session key for one frame. Frame 0 is the top document. */
-function tabFrameKey(tabId: number, frameId: number): string {
-	return `${TAB_PREFIX}${tabId}:frame:${frameId}`;
-}
-
-/** Legacy top-frame key written before frame identity became part of the key. */
-function legacyTabKey(tabId: number): string {
-	return `${TAB_PREFIX}${tabId}`;
-}
-
-function parseTabFrameKey(key: string): { tabId: number; frameId: number } | null {
-	const match = /^tab:(\d+):frame:(\d+)$/.exec(key);
-	if (!match) return null;
-	const tabId = Number(match[1]);
-	const frameId = Number(match[2]);
-	return Number.isFinite(tabId) && Number.isFinite(frameId) ? { tabId, frameId } : null;
-}
-
-function parseTabIdFromSessionKey(key: string): number | null {
-	const frame = parseTabFrameKey(key);
-	if (frame) return frame.tabId;
-	const legacy = /^tab:(\d+)$/.exec(key);
-	if (!legacy) return null;
-	const tabId = Number(legacy[1]);
-	return Number.isFinite(tabId) ? tabId : null;
-}
-
-/** List all tab IDs that currently have ephemeral profile records in session storage. */
-export async function listTrackedTabIds(): Promise<Set<number>> {
-	const area = sessionArea();
-	const ids = new Set<number>();
-	if (area == null) return ids;
-	const all = await rawGetAll(area);
-	for (const key of Object.keys(all)) {
-		const tabId = parseTabIdFromSessionKey(key);
-		if (tabId !== null) ids.add(tabId);
-	}
-	return ids;
 }
 
 function rawGetAll(area: chrome.storage.StorageArea): Promise<Record<string, unknown>> {
@@ -601,119 +660,4 @@ function rawRemoveMany(area: chrome.storage.StorageArea, keys: string[]): Promis
 			reject(error);
 		}
 	});
-}
-
-/**
- * Validate an untrusted session value into a TabProfile, or null when the shape
- * is wrong. The session store is writable by untrusted contexts, so every read
- * is validated here (productId/slug are string|null, profileId is a string) to
- * keep the module's "all reads validated" discipline honest.
- */
-function normalizeTabProfile(raw: unknown): TabProfile | null {
-	if (typeof raw !== 'object' || raw === null) return null;
-	const r = raw as Record<string, unknown>;
-	const productIdOk = r.productId === null || typeof r.productId === 'string';
-	const slugOk = r.slug === null || typeof r.slug === 'string';
-	if (!productIdOk || !slugOk || typeof r.profileId !== 'string') return null;
-	const documentToken = typeof r.documentToken === 'string' ? r.documentToken : '';
-	return {
-		productId: r.productId as string | null,
-		slug: r.slug as string | null,
-		profileId: r.profileId,
-		documentToken,
-		// Legacy records lack a document token, so never revive their explicit pick.
-		explicit: r.explicit === true && documentToken !== '',
-	};
-}
-
-/**
- * Read a tab's ephemeral profile record. Resolves null when the entry is absent
- * OR the session area is unavailable (MAIN world / vitest).
- */
-export async function readTabProfile(tabId: number, frameId = 0): Promise<TabProfile | null> {
-	const area = sessionArea();
-	if (area == null) return null;
-	const key = tabFrameKey(tabId, frameId);
-	const raw = await rawGet(area, key);
-	if (raw !== undefined || frameId !== 0) return normalizeTabProfile(raw);
-
-	// One-time compatibility migration for old top-frame-only records. Children
-	// never consume this key, so their resolution cannot overwrite top selection.
-	const legacy = await rawGet(area, legacyTabKey(tabId));
-	const normalized = normalizeTabProfile(legacy);
-	if (!normalized) return null;
-	await rawSet(area, key, normalized);
-	await rawRemove(area, legacyTabKey(tabId));
-	return normalized;
-}
-
-/** Write one frame's ephemeral profile record. */
-export async function writeTabProfile(
-	tabId: number,
-	frameId: number,
-	tab: TabProfile,
-): Promise<void> {
-	const area = sessionArea();
-	if (area == null) return;
-	await rawSet(area, tabFrameKey(tabId, frameId), tab);
-}
-
-/** Remove every frame record for one closed tab, including old top-frame key. */
-export async function clearTabProfiles(tabId: number): Promise<void> {
-	const area = sessionArea();
-	if (area == null) return;
-	const all = await rawGetAll(area);
-	const keys = Object.keys(all).filter(
-		(key) => key === legacyTabKey(tabId) || parseTabFrameKey(key)?.tabId === tabId,
-	);
-	await rawRemoveMany(area, keys);
-}
-
-/**
- * Grant untrusted contexts (content scripts in the MAIN/ISOLATED world) the
- * ability to write chrome.storage.session. Missing API is a compatibility
- * no-op. Invocation failure rejects so worker lifecycle owns logging/retry.
- */
-export async function setSessionAccessLevel(): Promise<void> {
-	const area = sessionArea() as
-		| (chrome.storage.StorageArea & {
-				setAccessLevel?: (opts: { accessLevel: string }) => Promise<void> | void;
-		  })
-		| null;
-	if (area == null || typeof area.setAccessLevel !== 'function') return;
-	await area.setAccessLevel({ accessLevel: 'TRUSTED_AND_UNTRUSTED_CONTEXTS' });
-}
-
-/**
- * Subscribe to per-frame session changes. Filters storage.onChanged to the
- * 'session' area, parses `tab:${id}:frame:${id}` keys, and invokes cb with both
- * identities plus next record (or null on removal). Returns an unsubscribe.
- */
-export function onTabProfileChanged(
-	cb: (tabId: number, frameId: number, tab: TabProfile | null) => void,
-): () => void {
-	const listener = (
-		changes: { [key: string]: chrome.storage.StorageChange },
-		area: chrome.storage.AreaName,
-	): void => {
-		if (area !== 'session') return;
-		for (const [key, change] of Object.entries(changes)) {
-			const identity = parseTabFrameKey(key);
-			if (!identity) continue;
-			const next = normalizeTabProfile(change.newValue);
-			cb(identity.tabId, identity.frameId, next);
-		}
-	};
-	try {
-		chrome.storage.onChanged.addListener(listener);
-	} catch {
-		return () => {};
-	}
-	return () => {
-		try {
-			chrome.storage.onChanged.removeListener(listener);
-		} catch {
-			/* no-op */
-		}
-	};
 }

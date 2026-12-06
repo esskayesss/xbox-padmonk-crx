@@ -191,7 +191,9 @@ describe('profiles bundle import migrations', () => {
 
 		for (const profile of [
 			{ ...valid.profiles[0], sensitivity: 9 },
-			{ ...valid.profiles[0], sensitivity: 281 },
+			{ ...valid.profiles[0], sensitivity: 501 },
+			{ ...valid.profiles[0], verticalScale: 24 },
+			{ ...valid.profiles[0], verticalScale: 251 },
 			{ ...valid.profiles[0], smoothing: 12.5 },
 			{ ...valid.profiles[0], aimMin: 51 },
 			{ ...valid.profiles[0], aimCurve: -101 },
@@ -203,7 +205,7 @@ describe('profiles bundle import migrations', () => {
 	it('migrates out-of-range v1 aim display values instead of rejecting them', () => {
 		const legacy = { ...bundleFixture(), version: 1 };
 		legacy.profiles[0].sensitivity = 999;
-		expect(bundleFromImport(legacy).profiles[0].sensitivity).toBeCloseTo(0.0504, 5);
+		expect(bundleFromImport(legacy).profiles[0].sensitivity).toBeCloseTo(0.09, 5);
 	});
 
 	it('migrates legacy unsafe imageUrl without imageKind and drops art on final decode', () => {

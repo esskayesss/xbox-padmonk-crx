@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+	findStreamReadyButton,
 	hasBlockingPageDialog,
 	isEditableEventTarget,
 	isInteractiveClickTarget,
@@ -110,6 +111,23 @@ describe('hasBlockingPageDialog', () => {
 				docWith([padmonkDlg, padmonkChild, ariaHidden, hiddenProp, inert, zeroRect]),
 			),
 		).toBe(false);
+	});
+
+	it('finds Xbox stream-ready "Click to start playing" dialog button', () => {
+		const btn = {
+			...makeElement('BUTTON'),
+			textContent: 'Click to start playing',
+		};
+		const dlg = {
+			...makeElement('DIV', {
+				attrs: { role: 'dialog', 'aria-label': 'Ready to play?, Your stream is ready.' },
+			}),
+			textContent: 'Ready to play? Your stream is ready. Click to start playing',
+			querySelectorAll: () => [btn],
+		};
+		const match = findStreamReadyButton(docWith([dlg]));
+		expect(match?.dialog).toBe(dlg);
+		expect(match?.button).toBe(btn);
 	});
 });
 

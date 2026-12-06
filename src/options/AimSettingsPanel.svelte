@@ -1,7 +1,9 @@
 <script lang="ts">
 	import { AIM_CONTROLS, aimDisplayFill, aimDisplayValue } from '../core/aim-settings';
+	import { isBareEscapeCombo, resolveUnlockCombo } from '../core/fields';
 	import { m, t as translate } from '../core/i18n';
 	import { prettyInput } from '../core/labels';
+	import { supportsKeyboardLock } from '../shared/keyboard-layout';
 	import type { AimSettingKey } from '../core/aim-settings';
 	import type { Locale } from '../core/i18n';
 	import type { Profile } from '../core/profiles';
@@ -9,6 +11,10 @@
 
 	const OPT_AIM_COPY = {
 		sensitivity: { label: 'opt_aim_sensitivity_label', desc: 'opt_aim_sensitivity_desc' },
+		verticalScale: {
+			label: 'opt_aim_vertical_scale_label',
+			desc: 'opt_aim_vertical_scale_desc',
+		},
 		smoothing: { label: 'opt_aim_smoothing_label', desc: 'opt_aim_smoothing_desc' },
 		aimMin: { label: 'opt_aim_deadzone_label', desc: 'opt_aim_deadzone_desc' },
 		aimCurve: { label: 'opt_aim_curve_label', desc: 'opt_aim_curve_desc' },
@@ -22,7 +28,10 @@
 		disabled: boolean;
 		capturingActivation: boolean;
 		onNumberChange: (key: AimSettingKey, raw: string) => void;
-		onBooleanChange: (key: 'invertY' | 'lockPointerOnClick', value: boolean) => void;
+		onBooleanChange: (
+			key: 'invertY' | 'lockPointerOnClick' | 'rawMouseInput',
+			value: boolean,
+		) => void;
 		onToggleActivationCapture: () => void;
 		onUnbindActivation: () => void;
 		onModeChange: (mode: 'hold' | 'toggle') => void;
@@ -41,6 +50,19 @@
 		onUnbindActivation,
 		onModeChange,
 	}: Props = $props();
+
+	const canLockEscape = supportsKeyboardLock();
+	const effectiveUnlock = $derived(resolveUnlockCombo(config.unlockCombo, canLockEscape));
+
+	/**
+	 * Commit a typed number, then write the clamped display value back to the
+	 * element: when clamping lands on the already-committed value, no reactive
+	 * update fires and the input would otherwise keep showing the stale text.
+	 */
+	function commitNumber(input: HTMLInputElement, setting: (typeof AIM_CONTROLS)[number]): void {
+		onNumberChange(setting.key, input.value);
+		input.value = aimDisplayValue(config, setting.key).toFixed(setting.dp);
+	}
 </script>
 
 <h3
@@ -51,7 +73,7 @@
 <p class="text-pad-muted mb-4 max-w-3xl text-sm leading-6">
 	{m.opt_behavior_intro({}, { locale })}
 </p>
-<div class="grid grid-cols-aim-field items-center gap-x-6 gap-y-3">
+<div class="grid grid-cols-1 items-center gap-x-6 gap-y-3 md:grid-cols-aim-field">
 	{#each AIM_CONTROLS as setting (setting.key)}
 		<div>
 			<label
@@ -91,7 +113,7 @@
 				step={setting.step}
 				value={aimDisplayValue(config, setting.key).toFixed(setting.dp)}
 				{disabled}
-				onchange={(event) => onNumberChange(setting.key, event.currentTarget.value)}
+				onchange={(event) => commitNumber(event.currentTarget, setting)}
 			/>
 		</div>
 	{/each}
@@ -124,7 +146,9 @@
 			class="text-pad-text/85 block font-semibold">{m.opt_lock_label({}, { locale })}</label
 		>
 		<p class="text-pad-muted mt-1 text-xs leading-snug">
-			{m.opt_behavior_lock_desc({}, { locale })}
+			{isBareEscapeCombo(effectiveUnlock)
+				? m.opt_behavior_lock_desc({}, { locale })
+				: m.opt_behavior_lock_desc_no_esc({}, { locale })}
 		</p>
 	</div>
 	<div>
@@ -135,6 +159,27 @@
 			checked={profile.lockPointerOnClick}
 			{disabled}
 			onchange={(event) => onBooleanChange('lockPointerOnClick', event.currentTarget.checked)}
+		/>
+	</div>
+
+	<div>
+		<label
+			id="settings-rawMouseInput-label"
+			for="settings-rawMouseInput"
+			class="text-pad-text/85 block font-semibold">{m.opt_raw_mouse_label({}, { locale })}</label
+		>
+		<p class="text-pad-muted mt-1 text-xs leading-snug">
+			{m.opt_behavior_raw_mouse_desc({}, { locale })}
+		</p>
+	</div>
+	<div>
+		<input
+			id="settings-rawMouseInput"
+			type="checkbox"
+			class="accent-pad-accent"
+			checked={profile.rawMouseInput}
+			{disabled}
+			onchange={(event) => onBooleanChange('rawMouseInput', event.currentTarget.checked)}
 		/>
 	</div>
 

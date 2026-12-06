@@ -1,7 +1,7 @@
 import { seenGameObservationImageValid } from '../core/game-art';
 import { isValidMouseLStickInput } from '../core/config';
-import { seenGameObservationLocaleValid } from '../core/game-locale';
-import { PRODUCT_ID_RE } from '../content/page-match';
+import { seenGameLocaleValid } from '../core/game-locale';
+import { PRODUCT_ID_RE } from '../core/game-route';
 import {
 	hasOnlyKeys,
 	isAction,
@@ -14,9 +14,11 @@ import {
 	isSupportedLocale,
 } from '../core/import-validation';
 import {
+	GLOBAL_KEYS as GLOBAL_PATCH_KEYS,
+	PROFILE_KEYS,
 	applyProfilesMutation,
 	isCanonicalProfilesState,
-	type Globals,
+	type GlobalsPatch,
 	type Profile,
 	type ProfilePatch,
 	type ProfilesMutationCommand,
@@ -36,29 +38,15 @@ const PROFILE_PATCH_KEYS = [
 	'name',
 	'bindings',
 	'sensitivity',
+	'verticalScale',
 	'smoothing',
 	'aimMin',
 	'aimCurve',
 	'invertY',
 	'lockPointerOnClick',
+	'rawMouseInput',
 	'mouseLStickInput',
 	'mouseLStickMode',
-] as const;
-const GLOBAL_PATCH_KEYS = ['enabled', 'showHud', 'locale', 'toggleCombo', 'helpCombo'] as const;
-const PROFILE_KEYS = [
-	'id',
-	'name',
-	'bindings',
-	'sensitivity',
-	'smoothing',
-	'aimMin',
-	'aimCurve',
-	'invertY',
-	'lockPointerOnClick',
-	'mouseLStickInput',
-	'mouseLStickMode',
-	'createdAt',
-	'updatedAt',
 ] as const;
 
 function isMouseLStickInputValue(value: unknown): boolean {
@@ -71,7 +59,6 @@ const SEEN_GAME_OBSERVATION_KEYS = [
 	'surface',
 	'imageKind',
 	'locale',
-	'requireExisting',
 	'touchLastSeen',
 ] as const;
 
@@ -95,11 +82,13 @@ function isProfilePatch(value: unknown, allowEmpty = false): value is ProfilePat
 		(!('name' in value) || typeof value.name === 'string') &&
 		(!('bindings' in value) || isBindings(value.bindings)) &&
 		(!('sensitivity' in value) || isFiniteNumber(value.sensitivity)) &&
+		(!('verticalScale' in value) || isFiniteNumber(value.verticalScale)) &&
 		(!('smoothing' in value) || isFiniteNumber(value.smoothing)) &&
 		(!('aimMin' in value) || isFiniteNumber(value.aimMin)) &&
 		(!('aimCurve' in value) || isFiniteNumber(value.aimCurve)) &&
 		(!('invertY' in value) || typeof value.invertY === 'boolean') &&
 		(!('lockPointerOnClick' in value) || typeof value.lockPointerOnClick === 'boolean') &&
+		(!('rawMouseInput' in value) || typeof value.rawMouseInput === 'boolean') &&
 		(!('mouseLStickInput' in value) || isMouseLStickInputValue(value.mouseLStickInput)) &&
 		(!('mouseLStickMode' in value) ||
 			value.mouseLStickMode === 'hold' ||
@@ -120,7 +109,7 @@ function isBindingDelta(value: unknown, allowEmpty = false): value is BindingDel
 	);
 }
 
-function isGlobalsPatch(value: unknown): value is Partial<Globals> {
+function isGlobalsPatch(value: unknown): value is GlobalsPatch {
 	if (
 		!isRecord(value) ||
 		Object.keys(value).length === 0 ||
@@ -133,7 +122,8 @@ function isGlobalsPatch(value: unknown): value is Partial<Globals> {
 		(!('showHud' in value) || typeof value.showHud === 'boolean') &&
 		(!('locale' in value) || isSupportedLocale(value.locale)) &&
 		(!('toggleCombo' in value) || isCombo(value.toggleCombo)) &&
-		(!('helpCombo' in value) || isCombo(value.helpCombo))
+		(!('helpCombo' in value) || isCombo(value.helpCombo)) &&
+		(!('unlockCombo' in value) || value.unlockCombo === null || isCombo(value.unlockCombo))
 	);
 }
 
@@ -145,11 +135,13 @@ function isProfile(value: unknown): value is Profile {
 		isNonEmptyString(value.name) &&
 		isBindings(value.bindings) &&
 		isFiniteNumber(value.sensitivity) &&
+		isFiniteNumber(value.verticalScale) &&
 		isFiniteNumber(value.smoothing) &&
 		isFiniteNumber(value.aimMin) &&
 		isFiniteNumber(value.aimCurve) &&
 		typeof value.invertY === 'boolean' &&
 		typeof value.lockPointerOnClick === 'boolean' &&
+		typeof value.rawMouseInput === 'boolean' &&
 		isMouseLStickInputValue(value.mouseLStickInput) &&
 		(value.mouseLStickMode === 'hold' || value.mouseLStickMode === 'toggle') &&
 		isFiniteNumber(value.createdAt) &&
@@ -171,9 +163,8 @@ function isSeenGameObservation(value: unknown): value is SeenGameObservation {
 			value.imageKind === 'tile' ||
 			value.imageKind === 'hero') &&
 		(!('locale' in value) || typeof value.locale === 'string') &&
-		(!('requireExisting' in value) || typeof value.requireExisting === 'boolean') &&
 		seenGameObservationImageValid(value) &&
-		seenGameObservationLocaleValid(value)
+		seenGameLocaleValid(value)
 	);
 }
 
@@ -361,25 +352,16 @@ export class ProfilesMutationOwner {
 		return this.enqueue(async () => {
 			const current = await this.storage.read();
 			const command = parseCommand(rawCommand, current);
-			// Background refresh must not recreate a Mapping row removed while its
-			// content sample was in flight. This check runs inside mutation queue.
-			if (
-				command.type === 'observe-seen-game' &&
-				command.observation.requireExisting &&
-				!current.seenGames[command.productId]
-			) {
-				return;
-			}
 			const applied = applyProfilesMutation(current, command);
-			// Remove is intentionally idempotent: unknown product leaves durable
+			// No-op commands (idempotent removes, unchanged patches) leave durable
 			// authority and revision untouched.
-			if (applied === current) return current;
+			if (applied === current) return { state: current, changed: false };
 			const next = { ...applied, revision: current.revision + 1 };
 			await this.storage.write(next);
-			return next;
+			return { state: next, changed: true };
 		}).then(
-			() => ({ ok: true }),
-			(error: unknown) => ({ ok: false, error: errorMessage(error) }),
+			({ state, changed }): ProfilesMutationResponse => ({ ok: true, state, changed }),
+			(error: unknown): ProfilesMutationResponse => ({ ok: false, error: errorMessage(error) }),
 		);
 	}
 
@@ -399,10 +381,12 @@ export class ProfilesMutationOwner {
 				currentRevision = 0;
 			}
 			// Bundle revisions are transport data, never cross-device ordering authority.
-			await this.storage.write({ ...rawState, revision: currentRevision + 1 });
+			const next: ProfilesState = { ...rawState, revision: currentRevision + 1 };
+			await this.storage.write(next);
+			return next;
 		}).then(
-			() => ({ ok: true }),
-			(error: unknown) => ({ ok: false, error: errorMessage(error) }),
+			(state): ProfilesMutationResponse => ({ ok: true, state, changed: true }),
+			(error: unknown): ProfilesMutationResponse => ({ ok: false, error: errorMessage(error) }),
 		);
 	}
 }

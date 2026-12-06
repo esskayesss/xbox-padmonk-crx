@@ -17,6 +17,7 @@ function shownLabel(key: Parameters<typeof aimDisplayValue>[1]): string {
 describe('aim-settings display mapping', () => {
 	it('shows defaults in user-facing units', () => {
 		expect(shownLabel('sensitivity')).toBe('80%');
+		expect(shownLabel('verticalScale')).toBe('100%');
 		expect(shownLabel('smoothing')).toBe('12%');
 		expect(shownLabel('aimMin')).toBe('12%');
 		expect(shownLabel('aimCurve')).toBe('25%');
@@ -25,11 +26,13 @@ describe('aim-settings display mapping', () => {
 	it('keeps README defaults aligned with canonical display conversion', () => {
 		const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
 		expect(readme).toContain(`| **Look speed** | \`${shownLabel('sensitivity')}\` |`);
+		expect(readme).toContain(`| **Vertical scale** | \`${shownLabel('verticalScale')}\` |`);
 		expect(readme).toContain(`| **Smoothing** | \`${shownLabel('smoothing')}\` |`);
 	});
 
 	it('computes slider fill from display ranges', () => {
-		expect(aimDisplayFill(DEFAULT_CONFIG, 'sensitivity')).toBeCloseTo(25.9259, 3);
+		expect(aimDisplayFill(DEFAULT_CONFIG, 'sensitivity')).toBeCloseTo(14.2857, 3);
+		expect(aimDisplayFill(DEFAULT_CONFIG, 'verticalScale')).toBeCloseTo(33.3333, 3);
 		expect(aimDisplayFill(DEFAULT_CONFIG, 'smoothing')).toBeCloseTo(12.6316, 3);
 	});
 
@@ -43,7 +46,9 @@ describe('aim-settings display mapping', () => {
 
 	it('clamps through the display mapping', () => {
 		expect(aimConfigValue('sensitivity', '-999')).toBe(0.0018);
-		expect(aimConfigValue('sensitivity', '999')).toBe(0.0504);
+		expect(aimConfigValue('sensitivity', '999')).toBe(0.09);
+		expect(aimConfigValue('verticalScale', '-999')).toBe(0.25);
+		expect(aimConfigValue('verticalScale', '999')).toBe(2.5);
 		expect(aimConfigValue('smoothing', '999')).toBe(0.95);
 		expect(aimConfigValue('aimMin', '999')).toBe(0.5);
 		expect(aimConfigValue('aimCurve', '999')).toBe(0.25);
@@ -60,20 +65,20 @@ describe('aim-settings display mapping', () => {
 		expect(aimConfigValue('aimMin', '0')).toBe(0);
 	});
 
-	it('round-trips sensitivity min (10%), max (280%), and all 5% steps cleanly', () => {
+	it('round-trips sensitivity min (10%), max (500%), and all 5% steps cleanly', () => {
 		const minInternal = aimConfigValue('sensitivity', '10');
 		expect(minInternal).toBe(0.0018);
 		expect(
 			aimDisplayValue({ ...DEFAULT_CONFIG, sensitivity: minInternal }, 'sensitivity').toFixed(0),
 		).toBe('10');
 
-		const maxInternal = aimConfigValue('sensitivity', '280');
-		expect(maxInternal).toBe(0.0504);
+		const maxInternal = aimConfigValue('sensitivity', '500');
+		expect(maxInternal).toBe(0.09);
 		expect(
 			aimDisplayValue({ ...DEFAULT_CONFIG, sensitivity: maxInternal }, 'sensitivity').toFixed(0),
-		).toBe('280');
+		).toBe('500');
 
-		for (let pct = 10; pct <= 280; pct += 5) {
+		for (let pct = 10; pct <= 500; pct += 5) {
 			const internal = aimConfigValue('sensitivity', String(pct));
 			const shown = aimDisplayValue(
 				{ ...DEFAULT_CONFIG, sensitivity: internal },

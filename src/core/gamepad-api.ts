@@ -32,14 +32,14 @@ export function createGetGamepadsOverride(
 ): () => (Gamepad | null)[] {
 	const { native, state } = opts;
 	return function getGamepadsOverride(): (Gamepad | null)[] {
-		const real = native ? Array.from(native()) : [];
+		// Normalize sparse/undefined slots to null so pages filtering `!== null`
+		// never see holes, whether or not the virtual pad is connected.
+		const real = native ? Array.from(native(), (pad) => pad ?? null) : [];
 		if (!state.connected || state.virtualIndex === null) return real;
 
 		const index = state.virtualIndex;
 		if (real[index] !== null && real[index] !== undefined) return real;
 		const out = [...real];
-		// Never leave sparse `undefined` holes before `index` (e.g. `play.xbox.com`
-		// calls `navigator.getGamepads().filter((e) => e !== null)`).
 		while (out.length <= index) out.push(null);
 		out[index] = snapshot(state, index);
 		return out;

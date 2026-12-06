@@ -30,10 +30,16 @@
 //     check for capture-phase listeners (which run before the components see the
 //     event) and for pointer-lock suppression.
 //
-// STYLE ISOLATION (REBUILD.md "Style isolation" + Bug 7):
-//   - Compiled Tailwind CSS is imported as a string via `?inline` and injected
-//     into a `<style>` inside the shadow root — NOT a page-level `<style>`.
-//     This isolates from the page and dodges page `style-src` CSP.
+// WORLD: mounted by the ISOLATED bridge (top frame only). Hosts live in the
+// shared DOM, so MAIN-world input capture still recognizes them via
+// composedPath + `data-padmonk`.
+//
+// STYLE ISOLATION:
+//   - Compiled Tailwind CSS is imported as a string via `?inline` and parsed
+//     ONCE into a constructable CSSStyleSheet shared by every shadow root via
+//     `adoptedStyleSheets` (one parse, no 3× duplicated <style> blocks). A
+//     per-root `<style>` is only a fallback when constructable sheets fail.
+//     Neither touches page-level styles, which also dodges page `style-src` CSP.
 //   - Uses a clean local/system font stack with zero external CDN requests.
 //   - Hosts reparent cleanly into `document.fullscreenElement` on fullscreenchange.
 //
@@ -44,7 +50,8 @@ import { createPropsBox } from './reactive-props.svelte';
 import Hud from './hud/Hud.svelte';
 import BindsOverlay from './binds-overlay/BindsOverlay.svelte';
 import Toast from './binds-overlay/Toast.svelte';
-import type { Bindings, Combo } from '../core/types';
+import type { AimSettingKey } from '../core/aim-settings';
+import type { Bindings, Combo, Config } from '../core/types';
 import type { Locale } from '../core/i18n';
 // Compiled Tailwind + theme tokens as a string (CSP-safe shadow injection).
 import compiledCss from './styles/theme.css?inline';
@@ -107,6 +114,12 @@ export type HudProps = {
 	mouseLStickActive: boolean;
 	/** Resolved URL for the left-stick bind icon. */
 	mouseLStickIconUrl: string;
+	/** Resolved cursor-release shortcut (explicit or browser-aware default). */
+	unlockCombo: Combo;
+	/** True while padmonk owns pointer lock (not yielded to site native M&K). */
+	pointerLocked?: boolean;
+	/** True when clicking the game canvas requests pointer lock. */
+	lockPointerOnClick?: boolean;
 };
 
 export type OverlayProps = {
@@ -116,6 +129,8 @@ export type OverlayProps = {
 	/** Optional layout-aware physical-to-printed key map. */
 	layoutMap?: ReadonlyMap<string, string>;
 	bindings: Bindings;
+	/** Mouse→left-stick activation input for the active profile, when bound. */
+	mouseLStickInput?: string | null;
 	bindIconBase: string;
 	/** Recolored Xbox controller art (center pad-map). */
 	controllerUrl: string;
@@ -148,6 +163,15 @@ export type OverlayProps = {
 	onSelectProfile: (profileId: string) => void;
 	/** Makes active profile default for current game or global context. */
 	onSaveAsDefault: () => void;
+	/** Registers the nested-popup dismiss hook used by the trusted Escape handler. */
+	onRegisterDismiss?: (dismiss: (() => boolean) | null) => void;
+	// Live aim tuning controls synced through the isolated bridge.
+	aim: Pick<Config, AimSettingKey>;
+	invertY: boolean;
+	rawMouseInput: boolean;
+	onAimSlider: (key: AimSettingKey, raw: string, terminal: boolean) => void;
+	onAimNumber: (key: AimSettingKey, raw: string) => void;
+	onAimToggle: (key: 'invertY' | 'rawMouseInput', value: boolean) => void;
 };
 
 /** Props for the transient auto-load toast surface. */
@@ -174,9 +198,41 @@ function buildStyleText(): string {
 	return `${compiledCss}\n${base}`;
 }
 
+let sharedSheet: CSSStyleSheet | null | undefined;
+
+/** One parsed stylesheet for every Padmonk shadow root, or null when unsupported. */
+function sharedStyleSheet(): CSSStyleSheet | null {
+	if (sharedSheet !== undefined) return sharedSheet;
+	try {
+		const sheet = new CSSStyleSheet();
+		sheet.replaceSync(buildStyleText());
+		sharedSheet = sheet;
+	} catch {
+		sharedSheet = null;
+	}
+	return sharedSheet;
+}
+
+function applyStyles(root: ShadowRoot): void {
+	const sheet = sharedStyleSheet();
+	if (sheet) {
+		try {
+			root.adoptedStyleSheets = [sheet];
+			// Content-script worlds have historically dropped cross-world adoption
+			// silently; only trust it when the sheet is observably attached.
+			if (root.adoptedStyleSheets.length === 1) return;
+		} catch {
+			/* fall through to an inline <style> */
+		}
+	}
+	const style = document.createElement('style');
+	style.textContent = buildStyleText();
+	root.appendChild(style);
+}
+
 /**
- * Create a fixed, full-viewport, click-through shadow host and inject the
- * compiled CSS (+ font) into its open shadow root. Returns the host, root, and
+ * Create a fixed, full-viewport, click-through shadow host and attach the
+ * shared compiled CSS (+ font) to its open shadow root. Returns the host, root, and
  * a mount target div (class `padmonk-ui`, where the Svelte component mounts).
  */
 function createShadowHost(hostValue: string): {
@@ -191,10 +247,7 @@ function createShadowHost(hostValue: string): {
 		'position:fixed;inset:0;z-index:2147483647;pointer-events:none;border:0;margin:0;padding:0;';
 
 	const root = host.attachShadow({ mode: 'open' });
-
-	const style = document.createElement('style');
-	style.textContent = buildStyleText();
-	root.appendChild(style);
+	applyStyles(root);
 
 	const target = document.createElement('div');
 	target.className = 'padmonk-ui';

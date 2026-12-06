@@ -42,3 +42,6 @@ export const GAMEPAD_ID =
 
 /** W3C mapping reported by the virtual pad. */
 export const GAMEPAD_MAPPING = 'standard';
+
+/** Aim integrator sentinel for "no tick / mouse move yet" (0 is a valid rAF timestamp). */
+export const AIM_UNSET = -1;

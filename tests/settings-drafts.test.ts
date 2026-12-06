@@ -9,7 +9,6 @@ import {
 	rebaseGlobalsDraft,
 	rebaseProfileDraft,
 } from '../src/options/settings-drafts';
-import { settleDraftSave } from '../src/options/settings-save-coordinator';
 
 describe('settings draft patches', () => {
 	it('sends only fields changed from committed base, preserving concurrent fields', () => {
@@ -57,13 +56,7 @@ describe('settings draft patches', () => {
 		const authority = structuredClone(submittedDraft);
 		authority.bindings[externalId] = { t: 'b', i: 1 }; // concurrent authority change
 
-		const settled = settleDraftSave(
-			{ base, draft, generation: 2, dirty: true },
-			submittedDraft,
-			1,
-			{ ok: true, authority },
-			rebaseProfileDraft,
-		);
+		const settled = rebaseProfileDraft(submittedDraft, draft, authority);
 
 		expect(settled.dirty).toBe(true);
 		expect(settled.draft.bindings[externalId]).toEqual({ t: 'b', i: 1 });
@@ -105,13 +98,7 @@ describe('settings draft patches', () => {
 			...base,
 			enabled: draft.enabled,
 		};
-		const settled = settleDraftSave(
-			{ base, draft, generation: 2, dirty: true },
-			submittedDraft,
-			1,
-			{ ok: true, authority },
-			rebaseGlobalsDraft,
-		);
+		const settled = rebaseGlobalsDraft(submittedDraft, draft, authority);
 
 		expect(settled.dirty).toBe(true);
 		expect(settled.draft).toMatchObject({ locale: draft.locale, helpCombo: authority.helpCombo });
@@ -131,13 +118,7 @@ describe('settings draft patches', () => {
 		const authority = structuredClone(submittedDraft);
 		authority.bindings[externalId] = { t: 'b', i: 1 };
 
-		const settled = settleDraftSave(
-			{ base, draft, generation: 2, dirty: true },
-			submittedDraft,
-			1,
-			{ ok: true, authority },
-			rebaseProfileDraft,
-		);
+		const settled = rebaseProfileDraft(submittedDraft, draft, authority);
 
 		expect(settled.base.bindings[externalId]).toEqual({ t: 'b', i: 1 });
 		expect(settled.draft.bindings).toEqual({
@@ -177,5 +158,34 @@ describe('settings draft patches', () => {
 		expect(hasPatch(globalsPatch(base.globals, editedGlobals))).toBe(true);
 		const revertedGlobals: Globals = { ...editedGlobals, enabled: base.globals.enabled };
 		expect(hasPatch(globalsPatch(base.globals, revertedGlobals))).toBe(false);
+	});
+
+	it('settles a save with no later edits as clean committed authority', () => {
+		const state = normalizeProfilesState(undefined);
+		const base = structuredClone(state.profiles[0]);
+		const submittedDraft = { ...structuredClone(base), sensitivity: base.sensitivity + 0.001 };
+		const authority = { ...structuredClone(submittedDraft), smoothing: 0.3 };
+
+		const settled = rebaseProfileDraft(submittedDraft, submittedDraft, authority);
+
+		expect(settled.dirty).toBe(false);
+		expect(settled.draft).toEqual(authority);
+		expect(settled.base).toEqual(authority);
+	});
+
+	it('tracks and rebases custom unlockCombo additions and resets (null)', () => {
+		const custom = { code: 'F8', ctrl: false, alt: false, shift: true, meta: false };
+		const base = normalizeProfilesState(undefined).globals;
+		const added: Globals = { ...base, unlockCombo: custom };
+		expect(globalsPatch(base, added)).toEqual({ unlockCombo: custom });
+
+		const cleared: Globals = { ...added };
+		delete cleared.unlockCombo;
+		expect(globalsPatch(added, cleared)).toEqual({ unlockCombo: null });
+
+		const rebased = rebaseGlobalsDraft(added, cleared, { ...added, enabled: false });
+		expect(rebased.dirty).toBe(true);
+		expect('unlockCombo' in rebased.draft).toBe(false);
+		expect(globalsPatch(rebased.base, rebased.draft)).toEqual({ unlockCombo: null });
 	});
 });

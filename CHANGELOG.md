@@ -5,7 +5,66 @@ All notable changes to padmonk are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.1.0] - Unreleased
+
+### v2 extension shell
+
+The extension shell (everything around the virtual gamepad engine) was rebuilt.
+The gamepad/aim engine, default bindings, translations, and every stored
+setting, Sync backup, and import/export format are unchanged and load as-is.
+
+#### Security & privacy
+
+- The in-page HUD, binds overlay, and toast now live in the extension's isolated
+  content-script world. Page scripts can no longer toggle padmonk, change your
+  default profiles, switch profiles, or open the options page by posting
+  messages: shortcuts only react to real (trusted) key presses.
+- `chrome.storage.session` is no longer opened to content scripts. The per-tab
+  profile you pick in the overlay is kept in that tab's memory and the popup
+  asks the tab directly.
+- Removed the hidden background tabs that used to refresh game names and cover
+  art. Names and covers are now captured passively while you visit a game page.
+- Disabled toolbar icons are no longer exposed to web pages.
+
+#### Changed
+
+- The page-facing script is now a small input/gamepad driver (~21 kB instead of
+  ~106 kB) with no UI code, and it pauses its frame loop while padmonk is off.
+- When a game takes its own pointer lock (native mouse & keyboard titles such as
+  Fortnite), padmonk steps aside instead of aiming twice through the virtual pad.
+- The three in-page UI surfaces share one stylesheet instead of three copies.
+- Settings saves, structural profile edits, and imports apply the worker's
+  committed result directly (one round trip instead of two).
+- Cloud Sync backups are written as one batched chunk write plus one index
+  write, abandoned chunk generations are cleaned up, and a backup interrupted by
+  a service-worker shutdown is resumed on the next start.
+- Mapping links keep localized (percent-encoded) game slugs.
+
+#### Added
+
+- Delete Profile confirmation dialog; every Options dialog now traps and
+  restores keyboard focus.
+- Mouse4 (forward) is handled by the back/forward guard alongside Mouse3.
+- The binds overlay shows the mouse → left-stick activation input.
+- Diagnostics report when padmonk is yielding to the site's own mouse & keyboard.
+
+#### Fixed
+
+- Reloading or updating the extension now cleanly removes the in-page UI and
+  restores the page's native gamepad API instead of leaving a stale pad behind.
+- macOS/Linux cursor-warp spikes no longer jerk the right stick.
+- Long frame hitches (GC, tab resume) no longer stall aim; out-of-range
+  sensitivity is clamped in the mapper.
+- No-op edits no longer bump the stored revision; duplicated profiles get fresh
+  timestamps.
+- Unclassified cover art can no longer replace a known poster.
+- Future-version single-profile exports report "needs a newer version" instead
+  of "invalid"; combos that name their own modifier (e.g. Shift on ShiftLeft)
+  are repaired on load.
+- Toolbar icon and Options no longer freeze if local storage is reset.
+- The options page opened from the overlay always acknowledges the request.
+
+### Earlier unreleased work
 
 Full rewrite of the runtime from a flat, framework-free, no-build extension into
 a bundled, modular, type-safe codebase. No behavioral regressions intended — the
@@ -60,8 +119,8 @@ preserved, including legacy per-axis diagonal behavior.
 - Storage source-of-truth moved from the flat `config` key to a `profiles` store;
   an existing `config` install auto-migrates into a "Default" profile on first
   read, after which the legacy `config` key is removed.
-- Per-frame/document profile resolution via `chrome.storage.session`, so each
-  injected document resolves independently.
+- Per-frame/document profile resolution, so each injected document resolves
+  independently.
 - Popup is now tab-aware.
 - Left-stick diagonals retain legacy per-axis clamp: each axis reaches full
   deflection, so diagonal vector magnitude is ~1.41× cardinal magnitude.
