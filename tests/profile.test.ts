@@ -7,11 +7,11 @@ describe('configToProfile', () => {
 		const p = configToProfile(DEFAULT_CONFIG);
 		expect(p.version).toBe(PROFILE_VERSION);
 		expect(p.version).toBe(2);
-		expect(p.sensitivity).toBe(80);
-		expect(p.verticalScale).toBe(100);
+		expect(p.sensitivity).toBe(150);
+		expect(p.verticalScale).toBe(120);
 		expect(p.smoothing).toBe(12);
-		expect(p.aimMin).toBe(12);
-		expect(p.aimCurve).toBe(25);
+		expect(p.aimMin).toBe(30);
+		expect(p.aimCurve).toBe(45);
 		// non-aim fields carried through unchanged
 		expect(p.enabled).toBe(DEFAULT_CONFIG.enabled);
 		expect(p.locale).toBe(DEFAULT_CONFIG.locale);
@@ -83,6 +83,7 @@ describe('profileToConfig v2 display decoding', () => {
 		const c = profileToConfig({
 			...configToProfile(DEFAULT_CONFIG),
 			sensitivity: 80,
+			verticalScale: 100,
 			smoothing: 12,
 			aimMin: 12,
 			aimCurve: 25,
@@ -99,7 +100,7 @@ describe('profileToConfig v2 display decoding', () => {
 		delete legacyV2.verticalScale;
 		delete legacyV2.rawMouseInput;
 		const decoded = profileToConfig(legacyV2);
-		expect(decoded.verticalScale).toBe(1);
+		expect(decoded.verticalScale).toBe(1.2);
 		expect(decoded.rawMouseInput).toBe(false);
 	});
 });

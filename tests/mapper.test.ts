@@ -110,7 +110,7 @@ describe('mapper.step — right stick (mouse)', () => {
 	it('framerate-independent: same hand speed yields ~same deflection at 60 vs 180fps', () => {
 		const run = (dtMs: number, pxPerFrame: number): number => {
 			const s = createGamepadState();
-			const c = cfg({ smoothing: 0.25 });
+			const c = cfg({ smoothing: 0.25, verticalScale: 1 });
 			let t = 0;
 			for (let i = 0; i < 80; i++) {
 				s.mouseDX = pxPerFrame;
@@ -153,7 +153,7 @@ describe('mapper.step — right stick (mouse)', () => {
 		const dt = 1000 / 180;
 		const run = (axis: 'x' | 'y'): number => {
 			const s = createGamepadState();
-			const c = cfg({ smoothing: 0.25 });
+			const c = cfg({ smoothing: 0.25, verticalScale: 1 });
 			let t = 0;
 			// slow creep ~0.3px/frame (~55px/s) — below the old magnitude deadzone,
 			// which silently dropped it (worst on the smaller-motion vertical axis).
@@ -355,7 +355,7 @@ describe('aimResponse', () => {
 
 describe('mapper.step — 2D radial velocity aim feel', () => {
 	it('preserves exact pointer angle across oblique angles and keeps fast diagonals circular', () => {
-		const c = cfg({ smoothing: 0 });
+		const c = cfg({ smoothing: 0, verticalScale: 1 });
 		const cases: Array<[number, number]> = [
 			[1, 11], // ~84.8°
 			[10, 1], // ~5.7°
@@ -494,7 +494,7 @@ describe('mapper.step — 2D radial velocity aim feel', () => {
 	});
 
 	it('registers 1px micro-movements above aimMin for ~1 game frame without ghost linger', () => {
-		const c = cfg({ smoothing: 0, aimMin: 0.12, aimCurve: 0.75 });
+		const c = cfg({ smoothing: 0, verticalScale: 1, aimMin: 0.12, aimCurve: 0.75 });
 		// 60Hz single 1px nudge registers cleanly then returns to 0 on next frame
 		const s60 = createGamepadState();
 		step(c, s60, 1000);

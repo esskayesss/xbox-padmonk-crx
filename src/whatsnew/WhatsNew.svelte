@@ -107,6 +107,10 @@
 					</li>
 				{/each}
 			</ul>
+			<p class="text-pad-muted mt-3 text-xs leading-relaxed">
+				Note: with the new aim engine, your old sensitivity may feel a little different than before.
+				Sorry for the inconvenience, and you can dial it back in live anytime from the F9 menu.
+			</p>
 		</section>
 
 		<section class="mt-4">
