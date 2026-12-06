@@ -122,7 +122,9 @@ export function attachCaptureListeners(target: EventTarget, h: CaptureHandlers):
 	const detach = (): void => {
 		clearSuppress();
 		pendingModifier = null;
-		for (const [type, fn] of listeners) target.removeEventListener(type, fn as EventListener, true);
+		for (const [type, fn, options] of listeners) {
+			target.removeEventListener(type, fn as EventListener, options);
+		}
 	};
 	return Object.assign(detach, {
 		reset: (): void => {
