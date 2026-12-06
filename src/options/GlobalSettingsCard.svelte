@@ -4,7 +4,7 @@
 	import { locales, localeName, m } from '../core/i18n';
 	import type { Locale } from '../core/i18n';
 	import type { Globals } from '../core/profiles';
-	import { supportsKeyboardLock } from '../shared/keyboard-layout';
+	import { supportsRightControlUnlock } from '../shared/keyboard-layout';
 
 	type ComboCapture = 'toggle' | 'help' | 'unlock' | null;
 
@@ -44,10 +44,12 @@
 		onSave,
 	}: Props = $props();
 
-	const canLockEscape = supportsKeyboardLock();
+	const platformHasRightCtrl = supportsRightControlUnlock();
 	const toggleLabel = $derived(comboLabel(globals.toggleCombo, locale, layoutMap));
 	const helpLabel = $derived(comboLabel(globals.helpCombo, locale, layoutMap));
-	const effectiveUnlockCombo = $derived(resolveUnlockCombo(globals.unlockCombo, canLockEscape));
+	const effectiveUnlockCombo = $derived(
+		resolveUnlockCombo(globals.unlockCombo, platformHasRightCtrl),
+	);
 	const unlockLabel = $derived(comboLabel(effectiveUnlockCombo, locale, layoutMap));
 
 	function captureLabel(kind: Exclude<ComboCapture, null>, label: string): string {

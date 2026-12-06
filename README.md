@@ -10,7 +10,7 @@ This repo is for players, tinkerers, and contributors who want xCloud controls t
 
 Play Xbox Cloud Gaming (`play.xbox.com` and `xbox.com/play`) with mouse and keyboard through a virtual Xbox controller—no drivers or desktop helper needed.
 
-Map keys, mouse buttons, and wheel input to Xbox controls. Tune sharp, radial mouse aim with look speed, vertical scale, smoothing, deadzone lift, fine aim boost, invert Y, and optional raw mouse input—live inside the F9 in-game overlay or from the popup. Lock your pointer on click, release it with Esc or your own fullscreen-safe hotkey, and keep your preferred bindings ready with named control profiles.
+Map keys, mouse buttons, and wheel input to Xbox controls. Tune sharp, radial mouse aim with look speed, vertical scale, smoothing, deadzone lift, fine aim boost, invert Y, and optional raw mouse input—live inside the F9 in-game overlay or from the popup. Lock your pointer on click, release it with R-Ctrl (Shift+F8 on macOS) or your own fullscreen-safe hotkey, and keep your preferred bindings ready with named control profiles.
 
 Give each game its own default profile so padmonk loads your preferred setup when you return. Games with built-in mouse and keyboard support take over automatically with no double aiming. Use Mapping to manage detected games (names and cover art populate automatically), reset assignments, and launch directly into Xbox Cloud Gaming.
 
@@ -60,12 +60,12 @@ If tester sees pad and inputs move, xCloud should see same controller layer.
 1. Go to <https://play.xbox.com> (or <https://www.xbox.com/play>).
 2. Start a game.
 3. Click game video to lock mouse for aim.
-4. Press your release aim lock shortcut (default `Esc` where supported, or a custom hotkey) to free the cursor without leaving fullscreen.
+4. Press your release aim lock shortcut (default `R-Ctrl`, or `Shift+F8` on macOS / when unavailable) to free the cursor without leaving fullscreen.
 5. Press your toggle combo (default `F8`) to toggle padmonk if you need real-controller control back.
 6. Press your show-binds combo (default `F9`) while the game page has focus to view controller binds, switch profiles, and tune aim live in-game.
 7. Open the extension popup or Advanced Settings for full keybind remapping and per-game defaults.
 
-The toggle, show-binds, and release aim lock shortcuts are configurable combos (defaults `F8` / `F9` / `Esc`). Change them in Advanced Settings.
+The toggle, show-binds, and release aim lock shortcuts are configurable combos (defaults `F8` / `F9` / `R-Ctrl` or `Shift+F8`). Change them in Advanced Settings.
 
 ## Settings
 
@@ -115,7 +115,7 @@ In-game, raise look sensitivity and disable aim deadzone when the game allows it
 | Arrows or 1-4 | D-pad |
 | Toggle combo (default F8) | Toggle padmonk |
 | Show-binds combo (default F9) | Show/hide keybind & live aim-tuning overlay |
-| Release aim lock combo (default Esc) | Free mouse cursor (keeps fullscreen where supported) |
+| Release aim lock combo (default R-Ctrl / Shift+F8) | Free mouse cursor (keeps fullscreen) |
 
 Open the extension popup, then Advanced Settings, to change bindings or global shortcuts. Multiple inputs per Xbox control are supported, and remapping warns when an input is already bound elsewhere.
 

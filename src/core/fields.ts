@@ -36,7 +36,7 @@ export const DEFAULT_HELP_COMBO: Readonly<Combo> = {
 };
 
 export const DEFAULT_UNLOCK_COMBO: Readonly<Combo> = {
-	code: 'Escape',
+	code: 'ControlRight',
 	ctrl: false,
 	alt: false,
 	shift: false,
@@ -119,11 +119,14 @@ export function normalizeOptionalCombo(raw: unknown): Combo | undefined {
 	return normalizeCombo(raw, DEFAULT_UNLOCK_COMBO);
 }
 
-/** Resolve explicit unlockCombo or browser-capability default (Esc vs Shift+F8). */
-export function resolveUnlockCombo(unlockCombo: Combo | undefined, canLockEscape: boolean): Combo {
+/** Resolve explicit unlockCombo or default (R-Ctrl when available, else Shift+F8). */
+export function resolveUnlockCombo(
+	unlockCombo: Combo | undefined,
+	rightCtrlAvailable: boolean,
+): Combo {
 	return (
 		unlockCombo ??
-		(canLockEscape ? { ...DEFAULT_UNLOCK_COMBO } : { ...DEFAULT_UNLOCK_COMBO_FALLBACK })
+		(rightCtrlAvailable ? { ...DEFAULT_UNLOCK_COMBO } : { ...DEFAULT_UNLOCK_COMBO_FALLBACK })
 	);
 }
 

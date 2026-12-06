@@ -47,7 +47,7 @@ import {
 	type MainDiagnosticsSnapshot,
 	type TabDiagnosticsSnapshot,
 } from '../shared/diagnostics';
-import { subscribeKeyboardLayout, supportsKeyboardLock } from '../shared/keyboard-layout';
+import { subscribeKeyboardLayout, supportsRightControlUnlock } from '../shared/keyboard-layout';
 import { mutateProfiles, readProfilesAuthority } from '../shared/profiles-mutation-client';
 import { isAuthorityAdvance, onProfilesChanged } from '../shared/profiles-storage';
 import { TAB_STATE, type TabState } from '../shared/tab-state';
@@ -73,8 +73,12 @@ const isTopFrame = ((): boolean => {
 	}
 })();
 
-const canLockEscape = supportsKeyboardLock();
-const effectiveUnlockCombo = (cfg: Config) => resolveUnlockCombo(cfg.unlockCombo, canLockEscape);
+const platformHasRightCtrl = supportsRightControlUnlock();
+const effectiveUnlockCombo = (cfg: Config) =>
+	resolveUnlockCombo(
+		cfg.unlockCombo,
+		platformHasRightCtrl && !cfg.bindings.ControlRight && cfg.mouseLStickInput !== 'ControlRight',
+	);
 
 // --- Document state ------------------------------------------------------------
 let committedState: ProfilesState | null = null;
@@ -549,7 +553,7 @@ function tabDiagnostics(main: MainDiagnosticsSnapshot | null): TabDiagnosticsSna
 		locale: config.locale,
 		toggleCombo: comboLabel(config.toggleCombo, 'en'),
 		helpCombo: comboLabel(config.helpCombo, 'en'),
-		unlockCombo: comboLabel(resolveUnlockCombo(config.unlockCombo, supportsKeyboardLock()), 'en'),
+		unlockCombo: comboLabel(effectiveUnlockCombo(config), 'en'),
 		main,
 	};
 }

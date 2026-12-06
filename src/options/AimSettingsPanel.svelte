@@ -3,7 +3,7 @@
 	import { isBareEscapeCombo, resolveUnlockCombo } from '../core/fields';
 	import { m, t as translate } from '../core/i18n';
 	import { prettyInput } from '../core/labels';
-	import { supportsKeyboardLock } from '../shared/keyboard-layout';
+	import { supportsRightControlUnlock } from '../shared/keyboard-layout';
 	import type { AimSettingKey } from '../core/aim-settings';
 	import type { Locale } from '../core/i18n';
 	import type { Profile } from '../core/profiles';
@@ -51,8 +51,15 @@
 		onModeChange,
 	}: Props = $props();
 
-	const canLockEscape = supportsKeyboardLock();
-	const effectiveUnlock = $derived(resolveUnlockCombo(config.unlockCombo, canLockEscape));
+	const platformHasRightCtrl = supportsRightControlUnlock();
+	const effectiveUnlock = $derived(
+		resolveUnlockCombo(
+			config.unlockCombo,
+			platformHasRightCtrl &&
+				!config.bindings.ControlRight &&
+				config.mouseLStickInput !== 'ControlRight',
+		),
+	);
 
 	/**
 	 * Commit a typed number, then write the clamped display value back to the
