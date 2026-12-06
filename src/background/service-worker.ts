@@ -298,11 +298,14 @@ async function maybeEnrichSeenGame(
 	productId: string,
 	existing: SeenGame | undefined,
 	locale?: string,
+	wasStale = false,
 ): Promise<void> {
 	if (!isLiveExtensionRuntime()) return;
 	const now = Date.now();
 	const lastChecked = catalogCheckedAt.get(productId) ?? 0;
 	const hasPosterAndName = Boolean(existing?.name.trim()) && existing?.imageKind === 'poster';
+	// Skip when passive DOM capture already supplied a fresh name + poster.
+	if (hasPosterAndName && !wasStale) return;
 	if (hasPosterAndName && now - lastChecked < CATALOG_REFRESH_TTL_MS) return;
 	if (!hasPosterAndName && now - lastChecked < 60_000) return;
 
@@ -404,25 +407,33 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 				sendResponse({ ok: false, error: 'Unauthorized profiles mutation' });
 				return true;
 			}
-			void profilesMutationOwner.mutate(request.command).then((result) => {
+			const observeCmd =
+				typeof request.command === 'object' &&
+				request.command !== null &&
+				(request.command as Record<string, unknown>).type === 'observe-seen-game'
+					? (request.command as { productId?: unknown; observation?: { locale?: unknown } })
+					: null;
+			const previousLastSeenPromise =
+				observeCmd && typeof observeCmd.productId === 'string'
+					? profilesMutationOwner
+							.readAuthority()
+							.then((s) => s.seenGames[observeCmd.productId as string]?.lastSeen ?? 0)
+							.catch(() => 0)
+					: null;
+			void profilesMutationOwner.mutate(request.command).then(async (result) => {
 				sendResponse(result);
-				if (
-					result.ok &&
-					typeof request.command === 'object' &&
-					request.command !== null &&
-					(request.command as Record<string, unknown>).type === 'observe-seen-game'
-				) {
-					const cmd = request.command as {
-						productId?: unknown;
-						observation?: { locale?: unknown };
-					};
-					if (typeof cmd.productId === 'string') {
-						void maybeEnrichSeenGame(
-							cmd.productId,
-							result.state.seenGames[cmd.productId],
-							typeof cmd.observation?.locale === 'string' ? cmd.observation.locale : undefined,
-						);
-					}
+				if (result.ok && observeCmd && typeof observeCmd.productId === 'string') {
+					const previousLastSeen = previousLastSeenPromise ? await previousLastSeenPromise : 0;
+					const wasStale =
+						previousLastSeen > 0 && Date.now() - previousLastSeen >= CATALOG_REFRESH_TTL_MS;
+					void maybeEnrichSeenGame(
+						observeCmd.productId,
+						result.state.seenGames[observeCmd.productId],
+						typeof observeCmd.observation?.locale === 'string'
+							? observeCmd.observation.locale
+							: undefined,
+						wasStale,
+					);
 				}
 			});
 			return true;

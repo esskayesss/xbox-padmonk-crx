@@ -165,6 +165,13 @@ try {
 	await context.route('https://store-images.s-microsoft.com/**', async (route) => {
 		await route.fulfill({ contentType: 'image/svg+xml', body: posterSvg });
 	});
+	// Keep the smoke test hermetic: Display Catalog enrichment must not hit live Microsoft APIs.
+	await context.route('https://displaycatalog.mp.microsoft.com/**', async (route) => {
+		await route.fulfill({
+			contentType: 'application/json',
+			body: JSON.stringify({ Products: [] }),
+		});
+	});
 
 	for (const path of [
 		'src/popup/index.html',
@@ -375,6 +382,20 @@ try {
 		'virtual gamepad did not connect on play.xbox.com under strict CSP',
 	);
 	await playXbox.keyboard.up('Space');
+	await playXbox.evaluate(() =>
+		Promise.all(
+			Array.from(
+				document.querySelector('[data-padmonk="hud"]')?.shadowRoot?.querySelectorAll('img') ?? [],
+			).map((img) =>
+				img.complete
+					? Promise.resolve()
+					: new Promise((resolve) => {
+							img.addEventListener('load', resolve, { once: true });
+							img.addEventListener('error', resolve, { once: true });
+						}),
+			),
+		),
+	);
 	await playXbox.close();
 
 	await tester.keyboard.down('Space');
@@ -938,6 +959,20 @@ try {
 		'normal stable game page did not passively re-register name + poster without game default',
 	);
 	await mappingLink.waitFor({ state: 'visible', timeout });
+	await normalGamePage.evaluate(() =>
+		Promise.all(
+			Array.from(
+				document.querySelector('[data-padmonk="hud"]')?.shadowRoot?.querySelectorAll('img') ?? [],
+			).map((img) =>
+				img.complete
+					? Promise.resolve()
+					: new Promise((resolve) => {
+							img.addEventListener('load', resolve, { once: true });
+							img.addEventListener('error', resolve, { once: true });
+						}),
+			),
+		),
+	);
 	await normalGamePage.close();
 	await mapping.close();
 } catch (error) {
