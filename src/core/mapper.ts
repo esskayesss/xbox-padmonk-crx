@@ -2,17 +2,24 @@
 // No side effects beyond mutating the passed state's buttons/axes/timestamp and
 // consuming (zeroing) its mouse delta. Deterministic + unit-testable.
 
-import { AXIS } from './constants';
+import { AIM_UNSET, AXIS } from './constants';
+
+export { AIM_UNSET };
 import { AIM_LIMITS } from './aim-settings';
 import { DEFAULT_CONFIG } from './config';
 import { clearMouseAim } from './gamepad-state';
 import { clamp } from './math';
 import type { AimTarget, Config, GamepadState } from './types';
 
+const FRAME_MS = 1000 / 60;
 const MIN_TAU_MS = 8;
-const IDLE_HOLD_MS = 30;
-const IDLE_FADE_MS = 60;
-const REST_RAW_THRESHOLD = 0.02;
+const MAX_SMOOTH_MS = 120;
+const MIN_ACTIVE_MS = 16;
+const MAX_ACTIVE_MS = 45;
+const MAX_GAP_HOLD_INPUT_MS = 75;
+const MAX_GAP_ACTIVE_MS = 80;
+const REST_AXIS_THRESHOLD = 0.02;
+const MAX_DT_MS = 250;
 
 /**
  * Aim response curve: shapes a raw normalized mouse delta into a stick output.
@@ -118,7 +125,7 @@ export function syncInputs(config: Config, state: GamepadState, now: number): vo
 	}
 	state.aimTarget = nextTarget;
 
-	const aimCleared = state.lastAimT === 0;
+	const aimCleared = state.lastAimT < 0;
 	const axes = state.axes;
 	let changed = heldScratch.buttonsChanged;
 
@@ -177,49 +184,80 @@ export function step(config: Config, state: GamepadState, now: number): void {
 		clearMouseAim(state);
 	}
 
-	const dtMs = state.lastAimT > 0 ? Math.max(1, now - state.lastAimT) : 1000 / 60;
+	const dtMs = state.lastAimT >= 0 ? clamp(now - state.lastAimT, 1, MAX_DT_MS) : FRAME_MS;
 	state.lastAimT = now;
 	const dtS = dtMs / 1000;
 
-	if (state.mouseDX !== 0 || state.mouseDY !== 0) state.lastMoveT = now;
-	const idleMs = state.lastMoveT > 0 ? Math.max(0, now - state.lastMoveT) : Infinity;
-
-	const instVx = state.mouseDX / dtS;
-	const instVy = state.mouseDY / dtS;
+	const dx = state.mouseDX;
+	const dy = state.mouseDY;
 	state.mouseDX = 0;
 	state.mouseDY = 0;
 
-	// 8ms minimum time constant keeps smoothing=0 crisp (~88% in one 60Hz frame)
-	// while bridging a single missed 125Hz mouse report on 144Hz–240Hz displays
-	// so the stick never blinks to 0 mid-sweep.
-	const tauMs =
-		MIN_TAU_MS + clamp(config.smoothing, AIM_LIMITS.smoothing.min, AIM_LIMITS.smoothing.max) * 240;
-	const a = 1 - Math.exp(-dtMs / tauMs);
-	state.velX += a * (instVx - state.velX);
-	state.velY += a * (instVy - state.velY);
+	if (dx !== 0 || dy !== 0) {
+		if (state.lastMoveT >= 0) {
+			const gap = now - state.lastMoveT;
+			if (gap > 0) state.lastMoveGapMs = gap;
+		}
+		state.lastMoveT = now;
+	}
+	const idleMs = state.lastMoveT >= 0 ? Math.max(0, now - state.lastMoveT) : Infinity;
 
-	const activeFactor =
-		idleMs <= IDLE_HOLD_MS ? 1 : clamp(1 - (idleMs - IDLE_HOLD_MS) / IDLE_FADE_MS, 0, 1);
-	const effectiveMin = config.aimMin * activeFactor;
-	const baseCurve = clamp(config.aimCurve, AIM_LIMITS.aimCurve.min, AIM_LIMITS.aimCurve.max);
-	const effectiveCurve = baseCurve < 1 ? 1 - (1 - baseCurve) * activeFactor : baseCurve;
+	const sensitivity = clamp(
+		config.sensitivity,
+		AIM_LIMITS.sensitivity.min,
+		AIM_LIMITS.sensitivity.max,
+	);
+	const verticalScale =
+		nextTarget === 'rstick'
+			? clamp(config.verticalScale, AIM_LIMITS.verticalScale.min, AIM_LIMITS.verticalScale.max)
+			: 1;
+	const smoothing = clamp(config.smoothing, AIM_LIMITS.smoothing.min, AIM_LIMITS.smoothing.max);
+	const curve = clamp(config.aimCurve, AIM_LIMITS.aimCurve.min, AIM_LIMITS.aimCurve.max);
+
+	// Normalized 60Hz stick-velocity vector with pre-radial Y/X scaling.
+	const instVx = (dx / dtS / 60) * sensitivity;
+	const instVy = (dy / dtS / 60) * sensitivity * verticalScale;
+
+	// Rotationally symmetric 2D EMA velocity filter (no burst queue, no sign-flip wipes).
+	const tauMs = MIN_TAU_MS + smoothing * MAX_SMOOTH_MS;
+	const a = 1 - Math.exp(-dtMs / tauMs);
+	let vx = state.velX + a * (instVx - state.velX);
+	let vy = state.velY + a * (instVy - state.velY);
+
+	// Radial clamp on internal velocity (<= 1.0): preserves exact direction and
+	// prevents post-flick cruise control at any sensitivity or smoothing level.
+	let velMag = Math.hypot(vx, vy);
+	if (velMag > 1) {
+		const scale = 1 / velMag;
+		vx *= scale;
+		vy *= scale;
+		velMag = 1;
+	}
+
+	const baseActiveMs = clamp(tauMs * 1.5, MIN_ACTIVE_MS, MAX_ACTIVE_MS);
+	const gapHoldMs = state.lastMoveGapMs <= MAX_GAP_HOLD_INPUT_MS ? state.lastMoveGapMs * 1.25 : 0;
+	const activeMs = Math.min(MAX_GAP_ACTIVE_MS, Math.max(baseActiveMs, gapHoldMs));
+	const active = idleMs < activeMs;
+	const min = active ? clamp(config.aimMin, AIM_LIMITS.aimMin.min, AIM_LIMITS.aimMin.max) : 0;
 
 	const invertYSign = nextTarget === 'rstick' && config.invertY ? -1 : 1;
-	const rawX = (state.velX / 60) * config.sensitivity;
-	const rawY = (state.velY / 60) * config.sensitivity * invertYSign;
-	const rawMag = Math.hypot(rawX, rawY);
-
 	let nx = 0;
 	let ny = 0;
-	if (activeFactor === 0 && rawMag < REST_RAW_THRESHOLD) {
-		state.velX = 0;
-		state.velY = 0;
-	} else if (rawMag > 0) {
-		const outMag = aimResponse(rawMag, effectiveMin, effectiveCurve);
-		const scale = outMag / rawMag;
-		nx = clamp(rawX * scale, -1, 1);
-		ny = clamp(rawY * scale, -1, 1);
+
+	if (velMag > 0) {
+		if (!active && velMag < REST_AXIS_THRESHOLD) {
+			vx = 0;
+			vy = 0;
+		} else {
+			// Linearize tail once inactive so concave fine-aim boost never stretches post-stop glide.
+			const outMag = aimResponse(velMag, min, active ? curve : 1);
+			nx = (vx / velMag) * outMag;
+			ny = (vy / velMag) * outMag * invertYSign;
+		}
 	}
+
+	state.velX = vx;
+	state.velY = vy;
 
 	if (nextTarget === 'lstick') {
 		if (setAxis(axes, AXIS.LX, nx)) changed = true;

@@ -1,27 +1,14 @@
-import type { ProfilesState } from '../core/profiles';
-import {
-	clearTabProfiles,
-	listTrackedTabIds,
-	onProfilesChanged,
-	onTabProfileChanged,
-	setSessionAccessLevel,
-} from '../shared/profiles-storage';
+import disabledIcon16 from '../../icons/icon-disabled-16.png?url';
+import disabledIcon32 from '../../icons/icon-disabled-32.png?url';
+import disabledIcon48 from '../../icons/icon-disabled-48.png?url';
+import disabledIcon128 from '../../icons/icon-disabled-128.png?url';
+import type { ProfilesState, SeenGame, SeenGameObservation } from '../core/profiles';
+import { imageKindRank } from '../core/game-art';
+import { fetchDisplayCatalogMetadata } from '../shared/display-catalog';
+import { isAuthorityAdvance, onProfilesChanged } from '../shared/profiles-storage';
 import { ProfilesMutationOwner } from './profiles-mutations';
-import {
-	browserRefreshScheduler,
-	chromeRefreshSessionApi,
-	chromeRefreshTabsApi,
-	GameMetadataRefreshCoordinator,
-} from './game-metadata-refresh';
-import { gameRefFromPath } from '../content/page-match';
-import { detectGameSurface } from '../content/game-metadata';
+import { detectGameSurface, gameRefFromPath } from '../core/game-route';
 import { isDeclaredContentSurface } from '../shared/surface-authorization';
-import {
-	parseRefreshGameMetadataReport,
-	parseRefreshGameMetadataRequest,
-	REFRESH_GAME_METADATA,
-	REFRESH_GAME_METADATA_REPORT,
-} from '../shared/game-metadata-refresh-protocol';
 import {
 	parseProfilesWorkerRequest,
 	PROFILES_IMPORT,
@@ -36,42 +23,19 @@ const COLORED_ICON = {
 	128: 'icons/icon-128.png',
 };
 
+// Disabled icons are only used by the worker, so they are bundled as hashed
+// assets rather than exposed to web pages through web_accessible_resources.
 const DISABLED_ICON = {
-	16: 'icons/icon-disabled-16.png',
-	32: 'icons/icon-disabled-32.png',
-	48: 'icons/icon-disabled-48.png',
-	128: 'icons/icon-disabled-128.png',
+	16: disabledIcon16,
+	32: disabledIcon32,
+	48: disabledIcon48,
+	128: disabledIcon128,
 };
 
 // Sole durable authority owner. Reads share its tail with mutations/imports so
 // initialization repair/recovery cannot overwrite a newer committed mutation.
 const profilesMutationOwner = new ProfilesMutationOwner();
 let observedActionAuthority: ProfilesState | null = null;
-
-// Background metadata refresh: Options-only, productId-only, temporary tabs.
-const gameMetadataRefresh = new GameMetadataRefreshCoordinator({
-	tabs: chromeRefreshTabsApi(),
-	session: chromeRefreshSessionApi(),
-	scheduler: browserRefreshScheduler(),
-	readSeenGame: async (productId) => {
-		const state = await profilesMutationOwner.readAuthority();
-		return state.seenGames[productId];
-	},
-});
-// Gate Options refreshes until stale-marker snapshot cleanup completes. A failed
-// snapshot is not safe to treat as clean: reject this request, clear gate, retry next.
-let refreshStartupReady: Promise<void> | null = null;
-function ensureRefreshStartupReady(): Promise<void> {
-	if (refreshStartupReady) return refreshStartupReady;
-	refreshStartupReady = gameMetadataRefresh.cleanupStaleMarkers().catch((error: unknown) => {
-		refreshStartupReady = null;
-		throw error;
-	});
-	return refreshStartupReady;
-}
-void ensureRefreshStartupReady().catch((error: unknown) => {
-	console.warn('padmonk: refresh marker cleanup failed:', error);
-});
 
 async function setActionIcon(enabled: boolean): Promise<void> {
 	await chrome.action.setIcon({ path: enabled ? COLORED_ICON : DISABLED_ICON });
@@ -81,7 +45,7 @@ async function setActionIcon(enabled: boolean): Promise<void> {
 async function updateActionIconFromStorage(): Promise<void> {
 	try {
 		const state = await profilesMutationOwner.readAuthority();
-		if (observedActionAuthority && state.revision < observedActionAuthority.revision) return;
+		if (!isAuthorityAdvance(observedActionAuthority, state)) return;
 		observedActionAuthority = state;
 		await setActionIcon(state.globals.enabled);
 	} catch (error) {
@@ -97,60 +61,6 @@ async function updateActionIcon(enabled: boolean): Promise<void> {
 	}
 }
 
-const knownTabIds = new Set<number>();
-let knownTabsSeeded = false;
-let knownTabsSeedPromise: Promise<void> | null = null;
-
-function ensureKnownTabsSeeded(): Promise<void> {
-	if (knownTabsSeeded) return Promise.resolve();
-	if (knownTabsSeedPromise) return knownTabsSeedPromise;
-	knownTabsSeedPromise = listTrackedTabIds()
-		.then((ids) => {
-			for (const id of ids) knownTabIds.add(id);
-			knownTabsSeeded = true;
-		})
-		.catch((error: unknown) => {
-			knownTabsSeedPromise = null;
-			throw error;
-		});
-	return knownTabsSeedPromise;
-}
-
-async function clearTabProfileSafely(tabId: number): Promise<void> {
-	try {
-		if (!knownTabIds.has(tabId)) {
-			if (knownTabsSeeded) return;
-			await ensureKnownTabsSeeded();
-			if (!knownTabIds.has(tabId)) return;
-		}
-		await clearTabProfiles(tabId);
-		knownTabIds.delete(tabId);
-	} catch (error) {
-		// Tab removal also fires while Chrome tears down storage during browser shutdown.
-		if (error instanceof Error && error.message.includes('The browser is shutting down.')) return;
-		console.error('padmonk: tab profile cleanup failed:', error);
-	}
-}
-
-// Worker lifecycle owns bounded access-level retries. Storage helper rejects
-// invocation failure; catches here prevent unhandled rejections on worker boot.
-const SESSION_ACCESS_RETRY_MS = 250;
-const SESSION_ACCESS_ATTEMPTS = 3;
-function configureSessionAccessLevel(attempt = 1): Promise<void> {
-	return setSessionAccessLevel().catch((error: unknown) => {
-		console.warn(`padmonk: setSessionAccessLevel failed (attempt ${attempt}):`, error);
-		if (attempt < SESSION_ACCESS_ATTEMPTS) {
-			setTimeout(() => {
-				void configureSessionAccessLevel(attempt + 1);
-			}, SESSION_ACCESS_RETRY_MS);
-		}
-	});
-}
-
-// Grant content scripts session access, then sync toolbar icon. Repeat on
-// lifecycle events because access level may reset across browser updates.
-// Awaits the initial attempt (best-effort; never rejects, retries in background).
-let sessionAccessReady: Promise<void> = configureSessionAccessLevel();
 void updateActionIconFromStorage();
 
 // --- What's-new gating -----------------------------------------------------
@@ -169,6 +79,8 @@ function isMeaningful(prev: string | undefined, current: string): boolean {
 	const parse = (v: string | undefined): [number, number] | null => {
 		if (typeof v !== 'string') return null;
 		const parts = v.split('.');
+		// Empty or trailing-dot segments ('', '1.') are malformed: fail open.
+		if (parts.some((part) => part.trim() === '')) return null;
 		const major = Number(parts[0]);
 		const minor = Number(parts[1] ?? 0);
 		if (!Number.isFinite(major) || !Number.isFinite(minor)) return null;
@@ -181,15 +93,14 @@ function isMeaningful(prev: string | undefined, current: string): boolean {
 	return p[0] !== c[0] || p[1] !== c[1];
 }
 
-// onInstalled: keep the existing install-time wiring (session access level +
-// toolbar icon) AND gate the what's-new tab. A fresh install only SEEDS
+// onInstalled: keep the existing install-time wiring (toolbar icon) AND gate
+// the what's-new tab. A fresh install only SEEDS
 // lastWhatsNewVersion (no tab). A meaningful update opens the page once per
 // version. chrome.tabs.create works for extension pages WITHOUT the `tabs`
 // permission, so no manifest change. lastWhatsNewVersion is a standalone
 // chrome.storage.local key, intentionally separate from the profiles store.
 chrome.runtime.onInstalled.addListener(({ reason, previousVersion }) => {
 	chrome.runtime.setUninstallURL('https://reviews.esskayesss.dev/uninstall/padmonk');
-	sessionAccessReady = configureSessionAccessLevel();
 	void updateActionIconFromStorage();
 	void (async () => {
 		try {
@@ -213,18 +124,14 @@ chrome.runtime.onInstalled.addListener(({ reason, previousVersion }) => {
 });
 
 chrome.runtime.onStartup.addListener(() => {
-	sessionAccessReady = configureSessionAccessLevel();
 	void updateActionIconFromStorage();
 });
 
-onProfilesChanged((state) => {
-	if (observedActionAuthority && state.revision < observedActionAuthority.revision) return;
+onProfilesChanged((state, info) => {
+	// A storage wipe/reseed restarts revisions: adopt it unconditionally.
+	if (!info.reset && !isAuthorityAdvance(observedActionAuthority, state)) return;
 	observedActionAuthority = state;
 	void updateActionIcon(state.globals.enabled);
-});
-
-onTabProfileChanged((tabId, _frameId, tab) => {
-	if (tab !== null) knownTabIds.add(tabId);
 });
 
 function isExtensionDocumentSender(
@@ -242,7 +149,7 @@ function isExtensionDocumentSender(
 			actual.pathname !== expected.pathname
 		)
 			return false;
-		return sender.tab ? sender.frameId === 0 : sender.frameId === undefined;
+		return sender.tab ? sender.frameId === 0 : sender.frameId === undefined || sender.frameId === 0;
 	} catch {
 		return false;
 	}
@@ -271,6 +178,15 @@ interface ContentBridgeContext {
 	surface: ReturnType<typeof detectGameSurface>;
 }
 
+function parseUrl(raw: unknown): URL | null {
+	if (typeof raw !== 'string') return null;
+	try {
+		return new URL(raw);
+	} catch {
+		return null;
+	}
+}
+
 /** Content scripts on declared Xbox/tester surfaces may relay in every matched frame. */
 function contentBridgeContext(sender: chrome.runtime.MessageSender): ContentBridgeContext | null {
 	if (sender.id !== chrome.runtime.id || !sender.tab || typeof sender.url !== 'string') return null;
@@ -282,13 +198,24 @@ function contentBridgeContext(sender: chrome.runtime.MessageSender): ContentBrid
 		// MessageSender.url can therefore retain the original document URL while the
 		// top tab URL reflects the live SPA route used by bridge location.pathname.
 		// Only frame 0 may borrow that top-level URL; child frames keep their own.
+		// At document_start, sender.tab.url may still hold the previous pre-commit
+		// URL (e.g. chrome://newtab/, login.live.com, or www.xbox.com → play.xbox.com);
+		// only a committed same-origin SPA exit away from every declared surface has
+		// no content context.
 		let contextUrl = frameUrl;
 		if ((sender.frameId ?? 0) === 0 && typeof sender.tab.url === 'string') {
-			try {
-				const tabUrl = new URL(sender.tab.url);
-				if (isDeclaredContentSurface(tabUrl)) contextUrl = tabUrl;
-			} catch {
-				// Keep the already-validated frame URL when tab metadata is malformed.
+			const tabUrl = parseUrl(sender.tab.url);
+			if (tabUrl) {
+				if (isDeclaredContentSurface(tabUrl)) {
+					contextUrl = tabUrl;
+				} else {
+					const pendingUrl = parseUrl(sender.tab.pendingUrl);
+					const loadingIntoDeclaredSurface =
+						pendingUrl !== null
+							? isDeclaredContentSurface(pendingUrl)
+							: sender.tab.status === 'loading';
+					if (tabUrl.origin === frameUrl.origin && !loadingIntoDeclaredSurface) return null;
+				}
 			}
 		}
 		return {
@@ -312,6 +239,27 @@ function isRemoveSeenGameCommand(
 	);
 }
 
+const CONTENT_AIM_NUMERIC_KEYS = new Set([
+	'sensitivity',
+	'verticalScale',
+	'smoothing',
+	'aimMin',
+	'aimCurve',
+]);
+const CONTENT_AIM_BOOLEAN_KEYS = new Set(['invertY', 'rawMouseInput']);
+
+function isAllowedContentAimPatch(patch: unknown): boolean {
+	if (typeof patch !== 'object' || patch === null || Array.isArray(patch)) return false;
+	const entries = Object.entries(patch as Record<string, unknown>);
+	if (entries.length === 0) return false;
+	return entries.every(([key, value]) => {
+		if (CONTENT_AIM_NUMERIC_KEYS.has(key))
+			return typeof value === 'number' && Number.isFinite(value);
+		if (CONTENT_AIM_BOOLEAN_KEYS.has(key)) return typeof value === 'boolean';
+		return false;
+	});
+}
+
 function isAllowedContentMutation(command: unknown, context: ContentBridgeContext): boolean {
 	if (typeof command !== 'object' || command === null) return false;
 	const raw = command as Record<string, unknown>;
@@ -326,6 +274,8 @@ function isAllowedContentMutation(command: unknown, context: ContentBridgeContex
 				typeof (patch as Record<string, unknown>).enabled === 'boolean'
 			);
 		}
+		case 'update-profile':
+			return typeof raw.id === 'string' && raw.id.length > 0 && isAllowedContentAimPatch(raw.patch);
 		case 'observe-seen-game':
 			return context.productId !== null && raw.productId === context.productId;
 		case 'set-game-default':
@@ -335,6 +285,75 @@ function isAllowedContentMutation(command: unknown, context: ContentBridgeContex
 		default:
 			return false;
 	}
+}
+
+const CATALOG_REFRESH_TTL_MS = 24 * 60 * 60 * 1000;
+const catalogCheckedAt = new Map<string, number>();
+
+function isLiveExtensionRuntime(): boolean {
+	return typeof chrome !== 'undefined' && /^[a-p]{32}$/.test(chrome.runtime?.id ?? '');
+}
+
+async function maybeEnrichSeenGame(
+	productId: string,
+	existing: SeenGame | undefined,
+	locale?: string,
+	wasStale = false,
+): Promise<void> {
+	if (!isLiveExtensionRuntime()) return;
+	const now = Date.now();
+	const lastChecked = catalogCheckedAt.get(productId) ?? 0;
+	const hasPosterAndName = Boolean(existing?.name.trim()) && existing?.imageKind === 'poster';
+	// Skip when passive DOM capture already supplied a fresh name + poster.
+	if (hasPosterAndName && !wasStale) return;
+	if (hasPosterAndName && now - lastChecked < CATALOG_REFRESH_TTL_MS) return;
+	if (!hasPosterAndName && now - lastChecked < 60_000) return;
+
+	catalogCheckedAt.set(productId, now);
+	const entries = await fetchDisplayCatalogMetadata([productId], {
+		locale: locale ?? existing?.locale,
+	});
+	const entry = entries.get(productId);
+	if (!entry) return;
+
+	const observation: SeenGameObservation = { touchLastSeen: false };
+	let changed = false;
+	if (entry.name && entry.name !== existing?.name) {
+		observation.name = entry.name;
+		changed = true;
+	}
+	if (
+		entry.imageUrl &&
+		entry.imageUrl !== existing?.imageUrl &&
+		imageKindRank(entry.imageKind) >= imageKindRank(existing?.imageKind)
+	) {
+		observation.imageUrl = entry.imageUrl;
+		observation.imageKind = entry.imageKind;
+		changed = true;
+	}
+	if (!changed) return;
+	try {
+		await profilesMutationOwner.mutate({
+			type: 'observe-seen-game',
+			productId,
+			observation,
+		});
+	} catch {
+		/* best-effort background enrichment */
+	}
+}
+
+async function openOptionsTab(): Promise<void> {
+	const url = chrome.runtime.getURL('src/options/index.html');
+	try {
+		if (typeof chrome.tabs?.create === 'function') {
+			await chrome.tabs.create({ url, active: true });
+			return;
+		}
+	} catch {
+		/* Fall back to runtime.openOptionsPage if tabs.create fails. */
+	}
+	await chrome.runtime.openOptionsPage();
 }
 
 // Content-bridge relays are accepted from every manifest-matched frame. Options/
@@ -347,64 +366,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 			sendResponse({ ok: false, error: 'Unauthorized content bridge sender' });
 			return true;
 		}
-		void chrome.runtime.openOptionsPage();
-		return;
-	}
-	if (msg?.__padmonk === 'whoami') {
-		const tabId = contentContext ? (sender.tab?.id ?? null) : null;
-		const frameId = contentContext ? (sender.frameId ?? 0) : null;
-		if (tabId !== null) knownTabIds.add(tabId);
-		// Top frame of an active refresh job gets narrow context; child frames get none.
-		void (async (): Promise<void> => {
-			await sessionAccessReady;
-			const refresh =
-				tabId != null && frameId === 0
-					? await gameMetadataRefresh.getWhoamiContext(tabId, frameId)
-					: undefined;
-			sendResponse({ tabId, frameId, ...(refresh ? { refresh } : {}) });
-		})();
-		return true;
-	}
-	if (msg?.__padmonk === REFRESH_GAME_METADATA) {
-		// Options top-level only. productId is the only accepted field.
-		if (!isOptionsImportSender(sender)) {
-			sendResponse({ status: 'failed', message: 'Unauthorized refresh sender' });
-			return true;
-		}
-		const parsed = parseRefreshGameMetadataRequest(msg);
-		if (!parsed) {
-			sendResponse({ status: 'failed', message: 'Invalid refresh request' });
-			return true;
-		}
-		void ensureRefreshStartupReady()
-			.then(() => gameMetadataRefresh.requestRefresh(parsed.productId))
-			.then(
-				(result) => sendResponse(result),
-				(error: unknown) =>
-					sendResponse({
-						status: 'failed',
-						message: error instanceof Error ? error.message : String(error),
-					}),
-			);
-		return true;
-	}
-	if (msg?.__padmonk === REFRESH_GAME_METADATA_REPORT) {
-		const report = parseRefreshGameMetadataReport(msg);
-		if (!report || !contentContext || typeof sender.tab?.id !== 'number') {
-			sendResponse({ ok: false });
-			return true;
-		}
-		void gameMetadataRefresh
-			.handleReport(report, {
-				tabId: sender.tab.id,
-				frameId: sender.frameId ?? 0,
-				productId: contentContext.productId,
-				surface: contentContext.surface,
-			})
-			.then(
-				(accepted) => sendResponse({ ok: accepted }),
-				() => sendResponse({ ok: false }),
-			);
+		void openOptionsTab().then(
+			() => sendResponse({ ok: true }),
+			(error: unknown) =>
+				sendResponse({ ok: false, error: error instanceof Error ? error.message : String(error) }),
+		);
 		return true;
 	}
 	const request = parseProfilesWorkerRequest(msg);
@@ -425,12 +391,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 			);
 			return true;
 		case PROFILES_MUTATION: {
-			let removedProductId: string | null = null;
-			if (isRemoveSeenGameCommand(request.command)) {
-				removedProductId = request.command.productId;
-			}
 			const optionsOnly =
-				removedProductId !== null ||
+				isRemoveSeenGameCommand(request.command) ||
 				(typeof request.command === 'object' &&
 					request.command !== null &&
 					(request.command as Record<string, unknown>).type === 'clear-all-game-defaults');
@@ -445,10 +407,34 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 				sendResponse({ ok: false, error: 'Unauthorized profiles mutation' });
 				return true;
 			}
-			void profilesMutationOwner.mutate(request.command).then((response) => {
-				// Only completed, durable removal may cancel a same-product refresh.
-				if (response.ok && removedProductId) gameMetadataRefresh.cancelProduct(removedProductId);
-				sendResponse(response);
+			const observeCmd =
+				typeof request.command === 'object' &&
+				request.command !== null &&
+				(request.command as Record<string, unknown>).type === 'observe-seen-game'
+					? (request.command as { productId?: unknown; observation?: { locale?: unknown } })
+					: null;
+			const previousLastSeenPromise =
+				observeCmd && typeof observeCmd.productId === 'string'
+					? profilesMutationOwner
+							.readAuthority()
+							.then((s) => s.seenGames[observeCmd.productId as string]?.lastSeen ?? 0)
+							.catch(() => 0)
+					: null;
+			void profilesMutationOwner.mutate(request.command).then(async (result) => {
+				sendResponse(result);
+				if (result.ok && observeCmd && typeof observeCmd.productId === 'string') {
+					const previousLastSeen = previousLastSeenPromise ? await previousLastSeenPromise : 0;
+					const wasStale =
+						previousLastSeen > 0 && Date.now() - previousLastSeen >= CATALOG_REFRESH_TTL_MS;
+					void maybeEnrichSeenGame(
+						observeCmd.productId,
+						result.state.seenGames[observeCmd.productId],
+						typeof observeCmd.observation?.locale === 'string'
+							? observeCmd.observation.locale
+							: undefined,
+						wasStale,
+					);
+				}
 			});
 			return true;
 		}
@@ -460,12 +446,4 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 			void profilesMutationOwner.importValidated(request.state).then(sendResponse);
 			return true;
 	}
-});
-
-// Clean up a tab's ephemeral profile record when the tab closes. Also settle any
-// refresh job that owned the tab. onRemoved + sender.tab.id both work WITHOUT
-// the `tabs` permission, so no manifest change.
-chrome.tabs.onRemoved.addListener((tabId) => {
-	gameMetadataRefresh.handleTabRemoved(tabId);
-	void clearTabProfileSafely(tabId);
 });

@@ -160,10 +160,31 @@ describe('normalizeProfilesState', () => {
 		const s = normalizeProfilesState({
 			profiles: [{ id: '1', name: 'X', sensitivity: 999, smoothing: 5, aimMin: 9, aimCurve: 100 }],
 		});
-		expect(s.profiles[0].sensitivity).toBe(0.0504);
+		expect(s.profiles[0].sensitivity).toBe(0.09);
 		expect(s.profiles[0].smoothing).toBe(0.95);
 		expect(s.profiles[0].aimMin).toBe(0.5);
 		expect(s.profiles[0].aimCurve).toBe(2);
+	});
+
+	it('migrates v1 smoothing values on version=1 state while keeping v2 values verbatim', () => {
+		const v1 = normalizeProfilesState({
+			version: 1,
+			profiles: [
+				{ id: 'd12', name: 'Old Default', smoothing: 0.12 },
+				{ id: 'd0', name: 'Old Crisp', smoothing: 0 },
+				{ id: 'd95', name: 'Old Max', smoothing: 0.95 },
+			],
+		});
+		expect(v1.version).toBe(SCHEMA_VERSION);
+		expect(v1.profiles[0].smoothing).toBeCloseTo(0.38, 10);
+		expect(v1.profiles[1].smoothing).toBeCloseTo(0.14, 10);
+		expect(v1.profiles[2].smoothing).toBeCloseTo(0.95, 10);
+		expect(v1.profiles[0].verticalScale).toBe(1);
+		expect(v1.profiles[0].rawMouseInput).toBe(false);
+
+		// Already-v2 state must NOT migrate smoothing a second time.
+		const alreadyV2 = normalizeProfilesState(v1);
+		expect(alreadyV2.profiles[0].smoothing).toBeCloseTo(0.38, 10);
 	});
 
 	it('falls back a dangling globalDefaultProfileId to profiles[0]', () => {
@@ -244,7 +265,7 @@ describe('createProfile', () => {
 		const p = createProfile('  My  Profile  ', { sensitivity: 999, invertY: true });
 		expect(p.id).toMatch(/^p_/);
 		expect(p.name).toBe('My Profile');
-		expect(p.sensitivity).toBe(0.0504); // clamped
+		expect(p.sensitivity).toBe(0.09); // clamped
 		expect(p.invertY).toBe(true);
 		expect(Number.isFinite(p.createdAt)).toBe(true);
 		expect(Number.isFinite(p.updatedAt)).toBe(true);
@@ -328,7 +349,7 @@ describe('updateProfile', () => {
 		await new Promise((r) => setTimeout(r, 2));
 		const next = updateProfile(s, 'b', { sensitivity: 999, invertY: true });
 		const b = next.profiles.find((p) => p.id === 'b')!;
-		expect(b.sensitivity).toBe(0.0504); // clamped through normalizeConfig
+		expect(b.sensitivity).toBe(0.09); // clamped through normalizeConfig
 		expect(b.invertY).toBe(true);
 		expect(b.updatedAt).toBeGreaterThanOrEqual(before);
 	});
@@ -516,7 +537,7 @@ describe('projectProfileConfig', () => {
 		});
 		const cfg = projectProfileConfig(s, 'a');
 		expect(cfg.enabled).toBe(false);
-		expect(cfg.sensitivity).toBe(0.0504); // clamped/normalized
+		expect(cfg.sensitivity).toBe(0.09); // clamped/normalized
 		expect(cfg.bindings).toEqual(DEFAULT_CONFIG.bindings);
 		expect(cfg.toggleCombo).toEqual(DEFAULT_CONFIG.toggleCombo);
 	});
@@ -565,17 +586,6 @@ describe('resolveProfileId precedence', () => {
 });
 
 describe('observeSeenGame & canonical normalization guards', () => {
-	it('respects requireExisting: true and skips absent entries', () => {
-		const base = normalizeProfilesState(undefined);
-		const next = observeSeenGame(base, 'C17GQF31D617', {
-			name: 'Halo Infinite',
-			touchLastSeen: false,
-			requireExisting: true,
-		});
-		expect(next).toBe(base);
-		expect(next.seenGames.C17GQF31D617).toBeUndefined();
-	});
-
 	it('drops arrays and empty/whitespace map keys so normalized states remain canonical', () => {
 		const normalized = normalizeProfilesState({
 			profiles: [{ id: 'p1', name: 'P1' }],

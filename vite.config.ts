@@ -23,13 +23,24 @@ export default defineConfig({
 			// so Paraglide's own detection never runs — baseLocale is a safe stub.
 			strategy: ['baseLocale'],
 		}),
-		crx({ manifest }),
+		crx({
+			manifest,
+			contentScripts: {
+				// Build the MAIN-world driver as a self-contained IIFE: no dynamic
+				// import() loader, immune to host-page script-src CSP (play.xbox.com)
+				// and relative URL resolution, and patches navigator.getGamepads
+				// synchronously at document_start before page scripts run.
+				standaloneFiles: ['src/content/inject.ts'],
+			},
+		}),
 		svelte(),
 		tailwindcss(),
 	],
 	build: {
 		outDir: 'dist',
 		emptyOutDir: true,
+		// chrome.action.setIcon needs real files: never inline toolbar icons as data URIs.
+		assetsInlineLimit: (file) => (/[\\/]icons[\\/]/.test(file) ? false : undefined),
 		rollupOptions: {
 			// The what's-new page is NOT manifest-referenced (the SW opens it via
 			// chrome.tabs.create), so crxjs won't discover it. Register it as an

@@ -5,6 +5,7 @@
 	// already bound to a DIFFERENT action in the SAME profile. It asks the user
 	// to confirm unbinding the current control before reusing the input. No
 	// business logic — the parent owns `open` and the confirm/cancel actions.
+	// ModalBackdrop focuses the safe Cancel default and traps/restores focus.
 	import { actionKey, groupsForOptions } from '../core/controller-actions';
 	import { m, type Locale } from '../core/i18n';
 	import ModalBackdrop from './ModalBackdrop.svelte';
@@ -45,13 +46,6 @@
 	);
 	const confirmLabel = $derived(m.opt_conflict_confirm({}, { locale }));
 	const cancelLabel = $derived(m.opt_conflict_cancel({}, { locale }));
-
-	let cancelButton = $state<HTMLButtonElement | null>(null);
-
-	// Focus the safe (Cancel) default whenever the dialog opens.
-	$effect(() => {
-		if (open) cancelButton?.focus();
-	});
 </script>
 
 {#if open}
@@ -64,7 +58,7 @@
 			<p class="text-pad-text/85 mb-5 text-sm leading-relaxed">{body}</p>
 			<div class="flex justify-end gap-2.5">
 				<button
-					bind:this={cancelButton}
+					data-autofocus
 					type="button"
 					class="bg-pad-chip text-pad-text border-pad-border cursor-pointer rounded-md border px-3.5 py-2 text-sm hover:brightness-125"
 					onclick={onCancel}

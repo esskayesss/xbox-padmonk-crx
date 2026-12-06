@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_CONFIG, normalizeConfig } from '../src/core/config';
+import { migrateV1Smoothing } from '../src/core/fields';
 import { SCHEMA_VERSION, migrateLegacyConfig } from '../src/core/profiles';
 
 const CUSTOM_CONFIG = {
@@ -40,11 +41,12 @@ describe('migrateLegacyConfig has no binding/aim loss', () => {
 		const ref = normalizeConfig(CUSTOM_CONFIG);
 		const p = migrateLegacyConfig(CUSTOM_CONFIG).profiles[0];
 		expect(p.sensitivity).toBe(ref.sensitivity);
-		expect(p.smoothing).toBe(ref.smoothing);
+		expect(p.smoothing).toBe(migrateV1Smoothing(ref.smoothing));
 		expect(p.aimMin).toBe(ref.aimMin);
 		expect(p.aimCurve).toBe(ref.aimCurve);
 		expect(p.invertY).toBe(ref.invertY);
 		expect(p.lockPointerOnClick).toBe(ref.lockPointerOnClick);
+		expect(p.rawMouseInput).toBe(ref.rawMouseInput);
 	});
 
 	it('splits globals (enabled/locale/toggleCombo/helpCombo) correctly', () => {

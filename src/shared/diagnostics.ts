@@ -2,9 +2,17 @@
 // Used by Popup ("Copy diagnostics") to request runtime state from the active
 // matched tab's isolated bridge + MAIN inject coordinator.
 
-import type { PointerLockDiagnostics } from '../content/pointer-lock';
-
-export type { PointerLockDiagnostics };
+/** Local-only pointer-lock counters and ownership for bug reports. */
+export interface PointerLockDiagnostics {
+	locked: boolean;
+	ownsLock: boolean;
+	lockTargetTag: string | null;
+	lockRequestCount: number;
+	lockErrorCount: number;
+	lastLockError: string | null;
+	keyboardLocked: boolean;
+	lastKeyboardLockError: string | null;
+}
 
 export const GET_DIAGNOSTICS = 'get-diagnostics';
 export const DIAGNOSTICS_SNAPSHOT = 'diagnostics-snapshot';
@@ -16,6 +24,8 @@ export interface MainDiagnosticsSnapshot {
 	};
 	effectiveEnabled: boolean;
 	nativeSuppressed: boolean;
+	/** Site owns pointer lock (native mouse & keyboard); padmonk passes input through. */
+	yieldingToSite: boolean;
 	pointerLock: PointerLockDiagnostics;
 	blockingDialogVisible: boolean;
 	fullscreenActive: boolean;
@@ -35,6 +45,7 @@ export interface TabDiagnosticsSnapshot {
 	locale: string;
 	toggleCombo: string;
 	helpCombo: string;
+	unlockCombo: string;
 	main: MainDiagnosticsSnapshot | null;
 }
 
@@ -48,6 +59,7 @@ export interface FallbackDiagnosticsSnapshot {
 	locale: string;
 	toggleCombo: string;
 	helpCombo: string;
+	unlockCombo: string;
 	profileCount: number;
 	note: string;
 }
@@ -93,6 +105,7 @@ export function parseMainDiagnosticsSnapshot(raw: unknown): MainDiagnosticsSnaps
 		(raw.virtualPad.virtualIndex !== null && !isNonNegativeInt(raw.virtualPad.virtualIndex)) ||
 		typeof raw.effectiveEnabled !== 'boolean' ||
 		typeof raw.nativeSuppressed !== 'boolean' ||
+		typeof raw.yieldingToSite !== 'boolean' ||
 		!isRecord(raw.pointerLock) ||
 		typeof raw.pointerLock.locked !== 'boolean' ||
 		typeof raw.pointerLock.ownsLock !== 'boolean' ||
@@ -100,6 +113,8 @@ export function parseMainDiagnosticsSnapshot(raw: unknown): MainDiagnosticsSnaps
 		!isNonNegativeInt(raw.pointerLock.lockRequestCount) ||
 		!isNonNegativeInt(raw.pointerLock.lockErrorCount) ||
 		!isBoundedNullableString(raw.pointerLock.lastLockError) ||
+		typeof raw.pointerLock.keyboardLocked !== 'boolean' ||
+		!isBoundedNullableString(raw.pointerLock.lastKeyboardLockError) ||
 		typeof raw.blockingDialogVisible !== 'boolean' ||
 		typeof raw.fullscreenActive !== 'boolean' ||
 		typeof raw.overlayOpen !== 'boolean'
@@ -113,6 +128,7 @@ export function parseMainDiagnosticsSnapshot(raw: unknown): MainDiagnosticsSnaps
 		},
 		effectiveEnabled: raw.effectiveEnabled,
 		nativeSuppressed: raw.nativeSuppressed,
+		yieldingToSite: raw.yieldingToSite,
 		pointerLock: {
 			locked: raw.pointerLock.locked,
 			ownsLock: raw.pointerLock.ownsLock,
@@ -120,6 +136,8 @@ export function parseMainDiagnosticsSnapshot(raw: unknown): MainDiagnosticsSnaps
 			lockRequestCount: raw.pointerLock.lockRequestCount,
 			lockErrorCount: raw.pointerLock.lockErrorCount,
 			lastLockError: raw.pointerLock.lastLockError,
+			keyboardLocked: raw.pointerLock.keyboardLocked,
+			lastKeyboardLockError: raw.pointerLock.lastKeyboardLockError,
 		},
 		blockingDialogVisible: raw.blockingDialogVisible,
 		fullscreenActive: raw.fullscreenActive,
@@ -141,7 +159,8 @@ export function parseTabDiagnosticsSnapshot(raw: unknown): TabDiagnosticsSnapsho
 		typeof raw.lockPointerOnClick !== 'boolean' ||
 		typeof raw.locale !== 'string' ||
 		typeof raw.toggleCombo !== 'string' ||
-		typeof raw.helpCombo !== 'string'
+		typeof raw.helpCombo !== 'string' ||
+		typeof raw.unlockCombo !== 'string'
 	) {
 		return null;
 	}
@@ -164,6 +183,7 @@ export function parseTabDiagnosticsSnapshot(raw: unknown): TabDiagnosticsSnapsho
 		locale: raw.locale.slice(0, 32),
 		toggleCombo: raw.toggleCombo.slice(0, MAX_DIAG_STRING_LEN),
 		helpCombo: raw.helpCombo.slice(0, MAX_DIAG_STRING_LEN),
+		unlockCombo: raw.unlockCombo.slice(0, MAX_DIAG_STRING_LEN),
 		main,
 	};
 }

@@ -100,6 +100,23 @@ describe('validateBindPlan global-collision', () => {
 		expect(issues).toContainEqual({ kind: 'global-collision', inputId: 'F8', comboKind: 'toggle' });
 		expect(issues).toContainEqual({ kind: 'global-collision', inputId: 'F8', comboKind: 'help' });
 	});
+
+	it('flags explicit unlockCombo collisions and merges multiple hits as both', () => {
+		const s = baseState();
+		const unlockGlobals: Globals = {
+			...s.globals,
+			unlockCombo: { code: 'CapsLock', ctrl: false, alt: false, shift: false, meta: false },
+		};
+		expect(globalCollisions(unlockGlobals, 'CapsLock')).toEqual(['unlock']);
+		expect(globalCollision(unlockGlobals, 'CapsLock')).toBe('unlock');
+
+		const overlap: Globals = {
+			...s.globals,
+			unlockCombo: { code: 'F8', ctrl: false, alt: false, shift: false, meta: false },
+		};
+		expect(globalCollisions(overlap, 'F8')).toEqual(['toggle', 'unlock']);
+		expect(globalCollision(overlap, 'F8')).toBe('both');
+	});
 });
 
 describe('validateBindPlan unmapped', () => {

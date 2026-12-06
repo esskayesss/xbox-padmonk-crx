@@ -8,6 +8,7 @@ describe('configToProfile', () => {
 		expect(p.version).toBe(PROFILE_VERSION);
 		expect(p.version).toBe(2);
 		expect(p.sensitivity).toBe(80);
+		expect(p.verticalScale).toBe(100);
 		expect(p.smoothing).toBe(12);
 		expect(p.aimMin).toBe(12);
 		expect(p.aimCurve).toBe(25);
@@ -16,6 +17,7 @@ describe('configToProfile', () => {
 		expect(p.locale).toBe(DEFAULT_CONFIG.locale);
 		expect(p.invertY).toBe(DEFAULT_CONFIG.invertY);
 		expect(p.lockPointerOnClick).toBe(DEFAULT_CONFIG.lockPointerOnClick);
+		expect(p.rawMouseInput).toBe(DEFAULT_CONFIG.rawMouseInput);
 		expect(p.toggleCombo).toEqual(DEFAULT_CONFIG.toggleCombo);
 		expect(p.helpCombo).toEqual(DEFAULT_CONFIG.helpCombo);
 		expect(p.bindings).toEqual(DEFAULT_CONFIG.bindings);
@@ -67,7 +69,7 @@ describe('profileToConfig v2 display decoding', () => {
 	it('clamps out-of-range display values via normalizeConfig', () => {
 		const c = profileToConfig({ ...configToProfile(DEFAULT_CONFIG), sensitivity: 999 });
 		// 999% display -> raw clamps to AIM_LIMITS.sensitivity.max
-		expect(c.sensitivity).toBe(0.0504);
+		expect(c.sensitivity).toBe(0.09);
 	});
 
 	it('rejects incomplete or non-finite marked profile instead of defaulting fields', () => {
@@ -89,5 +91,15 @@ describe('profileToConfig v2 display decoding', () => {
 		expect(c.smoothing).toBeCloseTo(0.12, 10);
 		expect(c.aimMin).toBeCloseTo(0.12, 10);
 		expect(c.aimCurve).toBeCloseTo(0.75, 10);
+		expect(c.verticalScale).toBe(1);
+	});
+
+	it('decodes legacy v2 exports that omit verticalScale and rawMouseInput', () => {
+		const legacyV2 = configToProfile(DEFAULT_CONFIG);
+		delete legacyV2.verticalScale;
+		delete legacyV2.rawMouseInput;
+		const decoded = profileToConfig(legacyV2);
+		expect(decoded.verticalScale).toBe(1);
+		expect(decoded.rawMouseInput).toBe(false);
 	});
 });

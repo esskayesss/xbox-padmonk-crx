@@ -3,7 +3,6 @@ import { normalizeProfilesState } from '../src/core/profiles';
 import {
 	importProfiles,
 	mutateProfiles,
-	mutateProfilesAndReread,
 	readProfilesAuthority,
 } from '../src/shared/profiles-mutation-client';
 
@@ -38,58 +37,32 @@ describe('mutateProfiles', () => {
 		await expect(readProfilesAuthority()).rejects.toThrow('Invalid profiles read response');
 	});
 
-	it('accepts acknowledgement-only worker success; callers reread authority', async () => {
-		sendMessage.mockResolvedValue({ ok: true });
+	it('returns the committed authority snapshot from mutations (no reread)', async () => {
+		const state = normalizeProfilesState({ revision: 4, globals: { enabled: false } });
+		sendMessage.mockResolvedValue({ ok: true, state, changed: true });
 
 		await expect(
 			mutateProfiles({ type: 'update-globals', patch: { enabled: false } }),
-		).resolves.toEqual({ ok: true });
+		).resolves.toEqual({ ok: true, state, changed: true });
+		expect(sendMessage).toHaveBeenCalledTimes(1);
 		expect(sendMessage).toHaveBeenCalledWith({
 			__padmonk: 'profiles-mutation',
 			command: { type: 'update-globals', patch: { enabled: false } },
 		});
 	});
 
-	it('rereads authoritative state only after save ACK', async () => {
-		const state = normalizeProfilesState({ globals: { enabled: false } });
-		const steps: string[] = [];
-		sendMessage.mockImplementation(async () => {
-			steps.push('ack');
-			return { ok: true };
-		});
-		const reread = vi.fn(async () => {
-			steps.push('reread');
-			return state;
-		});
-
+	it('rejects acknowledgement-only success without a state snapshot', async () => {
+		sendMessage.mockResolvedValue({ ok: true });
 		await expect(
-			mutateProfilesAndReread(
-				{
-					type: 'save-profile',
-					id: state.profiles[0].id,
-					patch: { sensitivity: 0.02 },
-					delta: {},
-				},
-				reread,
-			),
-		).resolves.toEqual({ response: { ok: true }, authority: state });
-		expect(steps).toEqual(['ack', 'reread']);
-		expect(sendMessage).toHaveBeenCalledWith({
-			__padmonk: 'profiles-mutation',
-			command: {
-				type: 'save-profile',
-				id: state.profiles[0].id,
-				patch: { sensitivity: 0.02 },
-				delta: {},
-			},
-		});
+			mutateProfiles({ type: 'update-globals', patch: { enabled: false } }),
+		).resolves.toEqual({ ok: false, error: 'Invalid profiles mutation response' });
 	});
 
 	it('sends validated-import state over dedicated worker route', async () => {
 		const state = normalizeProfilesState({ globals: { enabled: false } });
-		sendMessage.mockResolvedValue({ ok: true });
+		sendMessage.mockResolvedValue({ ok: true, state, changed: true });
 
-		await expect(importProfiles(state)).resolves.toEqual({ ok: true });
+		await expect(importProfiles(state)).resolves.toEqual({ ok: true, state, changed: true });
 		expect(sendMessage).toHaveBeenCalledWith({ __padmonk: 'profiles-import', state });
 	});
 
@@ -108,9 +81,10 @@ describe('mutateProfiles', () => {
 		).resolves.toEqual({ ok: false, error: 'worker unavailable' });
 
 		for (const malformed of [
-			{ ok: true, state: {} },
+			{ ok: true, state: {}, changed: true },
 			{ ok: true, extra: true },
-			{ ok: true, state: [] },
+			{ ok: true, state: [], changed: false },
+			{ ok: true, state: normalizeProfilesState(undefined) },
 		]) {
 			sendMessage.mockResolvedValue(malformed);
 			await expect(

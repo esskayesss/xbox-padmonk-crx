@@ -1,15 +1,31 @@
 // padmonk input-capture — MAIN-world DOM event wiring.
 //
-// All keyboard / mouse / wheel / pointer-lock / focus-loss listeners live here.
-// The coordinator (inject.ts) owns state + config + UI and passes a typed
-// `CaptureController` so this module stays pure DOM plumbing.
+// All gameplay keyboard / mouse / wheel / pointer-lock / focus-loss listeners
+// live here. The driver (inject.ts) owns state + config and passes a typed
+// `CaptureController` so this module stays pure DOM plumbing. Toggle/help
+// shortcuts are NOT handled here: they belong to the trusted ISOLATED bridge.
 //
 // Capture-phase on window/document: we attach in CAPTURE phase so we intercept
 // mapped gameplay keys before page handlers while yielding cleanly to Xbox
-// dialogs, editable fields, interactive controls, and first-click pointer lock.
+// dialogs, editable fields, interactive controls, first-click pointer lock, and
+// site-owned pointer lock (native mouse & keyboard mode).
 
 import { comboMatches } from '../core/combos';
-import type { Config } from '../core/types';
+import { DEFAULT_UNLOCK_COMBO } from '../core/fields';
+import type { Combo, Config } from '../core/types';
+
+/**
+ * Toggle/help shortcuts belong to the trusted ISOLATED bridge. This world may
+ * register its capture listener first, so a shortcut whose base key is also a
+ * gameplay bind (e.g. Alt+KeyF with KeyF bound) must pass through untouched.
+ */
+export function isGlobalShortcut(config: Config, e: KeyboardEvent): boolean {
+	return comboMatches(config.toggleCombo, e) || comboMatches(config.helpCombo, e);
+}
+/** Accept a pointer-locked mousemove delta if both components are finite. */
+export function acceptMouseDelta(dx: number, dy: number): boolean {
+	return Number.isFinite(dx) && Number.isFinite(dy);
+}
 
 /** Hardware-originated events only. Synthetic page events must not mutate pad state. */
 export function isTrustedHardwareEvent(event: Pick<Event, 'isTrusted'>): boolean {
@@ -49,12 +65,11 @@ export interface CaptureController {
 	isBound(id: string): boolean;
 	/** Apply input edge; releases clear held state even after disable/remapping. */
 	apply(id: string, down: boolean): void;
-	/** Toggle-combo pressed (F8): flip enabled. */
-	onToggleCombo(): void;
-	/** Help-combo pressed (F9): toggle the binds overlay. */
-	onHelpCombo(): void;
-	/** Escape pressed: close overlay if open; returns true when consumed. */
-	onEscape(): boolean;
+	/**
+	 * True while the SITE (not padmonk) holds pointer lock: the game is in native
+	 * mouse & keyboard mode, so gameplay input passes through untouched.
+	 */
+	isYieldingToSite(): boolean;
 	/** True when an event originated inside our HUD/overlay shadow hosts. */
 	isUiEvent(e: Event): boolean;
 	/** True when keyboard input is aimed at an editable input/textarea/contentEditable. */
@@ -75,6 +90,12 @@ export interface CaptureController {
 	clearInputs(): void;
 	/** Notify the coordinator when pointer-lock engages/releases (nav-guard arming). */
 	onPointerLockChange(locked: boolean): void;
+	/** Shortcut combo that releases pointer lock (defaults to bare Escape). */
+	getUnlockCombo?(): Combo;
+	/** Unlock combo pressed while pointer-locked: return 'released', 'defer-keyup', or false. */
+	onEscapeWhileLocked?(): 'released' | 'defer-keyup' | false;
+	/** Called on matching unlock keyup when onEscapeWhileLocked returned 'defer-keyup'. */
+	onEscapeKeyUp?(): void;
 }
 
 function swallow(e: Event): void {
@@ -102,7 +123,10 @@ export function installInputCapture(ctrl: CaptureController): () => void {
 	ctrl.onPointerLockChange(pointerLocked);
 
 	const eventCoordinator = createInputEventCoordinator();
-	const swallowedComboCodes = new Set<string>();
+	/** Codes whose keydown was a global shortcut: their keyup is not ours either. */
+	const shortcutCodes = new Set<string>();
+	let swallowUnlockCode: string | null = null;
+	let pendingUnlockRelease = false;
 	const passedThroughButtons = new Set<number>();
 	let pendingLockButton: number | null = null;
 	const wheelPulses: Record<WheelId, WheelPulseState> = {
@@ -158,48 +182,44 @@ export function installInputCapture(ctrl: CaptureController): () => void {
 	// --- Keyboard --------------------------------------------------------------
 	function onKey(e: KeyboardEvent, down: boolean): void {
 		const config = ctrl.getConfig();
-
-		// Release matching swallowed combo/Escape keys cleanly so the page never sees
-		// an unmatched keyup.
-		if (!down && swallowedComboCodes.has(e.code)) {
-			swallowedComboCodes.delete(e.code);
+		if (down && isGlobalShortcut(config, e)) {
+			shortcutCodes.add(e.code);
+			return;
+		}
+		if (!down && shortcutCodes.delete(e.code)) {
+			ctrl.apply(e.code, false);
+			return;
+		}
+		if (!down && swallowUnlockCode !== null && e.code === swallowUnlockCode) {
+			swallowUnlockCode = null;
+			const shouldRelease = pendingUnlockRelease;
+			pendingUnlockRelease = false;
 			ctrl.apply(e.code, false);
 			swallow(e);
-			return;
-		}
-		if (down && e.repeat && swallowedComboCodes.has(e.code)) {
-			swallow(e);
-			return;
-		}
-
-		// Combos are checked BEFORE the UI-event and enabled gates so clicking HUD
-		// controls (or toggling while disabled) never strands F8/Shift+F9 hotkeys.
-		if (down && !e.repeat && comboMatches(config.helpCombo, e)) {
-			ctrl.onHelpCombo();
-			swallowedComboCodes.add(e.code);
-			swallow(e);
-			return;
-		}
-		if (down && !e.repeat && comboMatches(config.toggleCombo, e)) {
-			ctrl.onToggleCombo();
-			swallowedComboCodes.add(e.code);
-			swallow(e);
+			if (shouldRelease) ctrl.onEscapeKeyUp?.();
 			return;
 		}
 		if (ctrl.isUiEvent(e)) {
 			if (!down) ctrl.apply(e.code, false);
 			return;
 		}
-		if (down && e.code === 'Escape' && !e.repeat && ctrl.onEscape()) {
-			swallowedComboCodes.add(e.code);
-			swallow(e);
-			return;
+		if (down && !e.repeat && pointerLocked) {
+			const unlockCombo = ctrl.getUnlockCombo?.() ?? DEFAULT_UNLOCK_COMBO;
+			if (comboMatches(unlockCombo, e)) {
+				const handled = ctrl.onEscapeWhileLocked?.();
+				if (handled) {
+					swallowUnlockCode = e.code;
+					pendingUnlockRelease = handled === 'defer-keyup';
+					swallow(e);
+					return;
+				}
+			}
 		}
 
 		// A release can arrive after config disabled or remapped its id. It must still
 		// drop held state, but disabled/unbound releases should not swallow page input.
 		if (!down) ctrl.apply(e.code, false);
-		if (!config.enabled) return;
+		if (!config.enabled || ctrl.isYieldingToSite()) return;
 
 		const mapped = ctrl.isBound(e.code);
 		if (!mapped) return;
@@ -258,7 +278,7 @@ export function installInputCapture(ctrl: CaptureController): () => void {
 			return;
 		}
 
-		if (!config.enabled) {
+		if (!config.enabled || ctrl.isYieldingToSite()) {
 			pendingLockButton = null;
 			return;
 		}
@@ -315,15 +335,19 @@ export function installInputCapture(ctrl: CaptureController): () => void {
 	window.addEventListener('mousedown', mousedownHandler, true);
 	window.addEventListener('mouseup', mouseupHandler, true);
 
-	// --- Mouse move (right stick; only while pointer-locked) -------------------
+	// --- Mouse move (right stick; only while padmonk owns the pointer lock) ----
 	const mousemoveHandler = (e: Event): void => {
 		eventCoordinator.handle(e, (event) => {
 			const me = event as MouseEvent;
 			const config = ctrl.getConfig();
 			if (!config.enabled) return;
 			// Only steer when the pointer is locked; otherwise the OS cursor is in charge.
-			if (!pointerLocked) return;
-			ctrl.addMouseDelta(me.movementX || 0, me.movementY || 0);
+			// A site-owned lock means native MNK aims: never double-aim through the pad.
+			if (!pointerLocked || ctrl.isYieldingToSite()) return;
+			const dx = me.movementX || 0;
+			const dy = me.movementY || 0;
+			if (!acceptMouseDelta(dx, dy)) return;
+			ctrl.addMouseDelta(dx, dy);
 		});
 	};
 	window.addEventListener('mousemove', mousemoveHandler, true);
@@ -333,7 +357,7 @@ export function installInputCapture(ctrl: CaptureController): () => void {
 		eventCoordinator.handle(e, (event) => {
 			if (ctrl.isUiEvent(event)) return;
 			const config = ctrl.getConfig();
-			if (!config.enabled) return;
+			if (!config.enabled || ctrl.isYieldingToSite()) return;
 			const we = event as WheelEvent;
 			if (we.deltaY === 0) return;
 			const id: WheelId = we.deltaY < 0 ? 'WheelUp' : 'WheelDown';
@@ -349,7 +373,7 @@ export function installInputCapture(ctrl: CaptureController): () => void {
 	const contextmenuHandler = (e: Event): void => {
 		eventCoordinator.handle(e, (event) => {
 			const config = ctrl.getConfig();
-			if (config.enabled && pointerLocked) event.preventDefault();
+			if (config.enabled && pointerLocked && !ctrl.isYieldingToSite()) event.preventDefault();
 		});
 	};
 	window.addEventListener('contextmenu', contextmenuHandler, true);
@@ -373,7 +397,9 @@ export function installInputCapture(ctrl: CaptureController): () => void {
 	function resetOnFocusLoss(): void {
 		pendingLockButton = null;
 		passedThroughButtons.clear();
-		swallowedComboCodes.clear();
+		shortcutCodes.clear();
+		swallowUnlockCode = null;
+		pendingUnlockRelease = false;
 		clearWheelPulses();
 		ctrl.cancelPendingPointerLock();
 		ctrl.clearInputs();
@@ -392,7 +418,8 @@ export function installInputCapture(ctrl: CaptureController): () => void {
 	return function uninstall(): void {
 		clearWheelPulses();
 		passedThroughButtons.clear();
-		swallowedComboCodes.clear();
+		swallowUnlockCode = null;
+		pendingUnlockRelease = false;
 		window.removeEventListener('keydown', keydownHandler, true);
 		window.removeEventListener('keyup', keyupHandler, true);
 		window.removeEventListener('mousedown', mousedownHandler, true);

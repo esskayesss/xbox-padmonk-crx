@@ -353,45 +353,265 @@ describe('aimResponse', () => {
 	});
 });
 
-describe('mapper.step — Phase 2 aim engine fixes', () => {
-	it('radial shaping prevents zig-zag drift on pure horizontal motion after diagonal', () => {
-		const s = createGamepadState();
-		const c = cfg({ smoothing: 0.25, aimMin: 0.2, aimCurve: 0.75 });
-		const dt = 1000 / 120;
-		let t = 0;
-		// Establish diagonal velocity first
-		for (let i = 0; i < 10; i++) {
-			s.mouseDX = 10;
-			s.mouseDY = 10;
-			t += dt;
-			step(c, s, t);
+describe('mapper.step — 2D radial velocity aim feel', () => {
+	it('preserves exact pointer angle across oblique angles and keeps fast diagonals circular', () => {
+		const c = cfg({ smoothing: 0 });
+		const cases: Array<[number, number]> = [
+			[1, 11], // ~84.8°
+			[10, 1], // ~5.7°
+			[3, 4], // 3-4-5 diagonal
+			[200, 200], // saturating 45° diagonal
+		];
+		for (const [dx, dy] of cases) {
+			const s = createGamepadState();
+			s.mouseDX = dx;
+			s.mouseDY = dy;
+			step(c, s, 16);
+			expect(Math.atan2(s.axes[3], s.axes[2])).toBeCloseTo(Math.atan2(dy, dx), 6);
 		}
-		// Now move purely horizontally for several frames
-		for (let i = 0; i < 15; i++) {
-			s.mouseDX = 10;
-			s.mouseDY = 0;
-			t += dt;
-			step(c, s, t);
-		}
-		// Residual Y must decay smoothly well below aimMin (never pinned to ±aimMin)
-		expect(Math.abs(s.axes[3])).toBeLessThan(c.aimMin * 0.5);
-		expect(s.axes[2]).toBeGreaterThan(0.2);
-	});
 
-	it('radial shaping keeps fast diagonals on unit circle and preserves angles', () => {
 		const diag = createGamepadState();
-		diag.mouseDX = 100;
-		diag.mouseDY = 100;
-		step(cfg({ smoothing: 0 }), diag, 16);
-		expect(Math.hypot(diag.axes[2], diag.axes[3])).toBeLessThanOrEqual(1 + 1e-12);
+		diag.mouseDX = 200;
+		diag.mouseDY = 200;
+		step(c, diag, 16);
+		expect(Math.hypot(diag.axes[2], diag.axes[3])).toBeCloseTo(1, 6);
 		expect(diag.axes[2]).toBeCloseTo(Math.SQRT1_2, 6);
 		expect(diag.axes[3]).toBeCloseTo(Math.SQRT1_2, 6);
+	});
 
-		const angled = createGamepadState();
-		angled.mouseDX = 30;
-		angled.mouseDY = 10;
-		step(cfg({ smoothing: 0 }), angled, 16);
-		expect(angled.axes[2] / angled.axes[3]).toBeCloseTo(3, 6);
+	it('reaches full 1.00 radius across all 360° sectors (0% circularity notches near ±90°)', () => {
+		const runCircle = (dtMs: number, stepsPerRev: number): void => {
+			const c = cfg({ smoothing: 0 });
+			const s = createGamepadState();
+			let t = 0;
+			// Saturating circular motion at constant angular velocity (two full revolutions).
+			const speedPerFrame = (120 * dtMs) / (1000 / 60);
+			const totalSteps = stepsPerRev * 2;
+			const sectorPeaks = new Array<number>(36).fill(0);
+			for (let i = 0; i < totalSteps; i++) {
+				const theta = ((i % stepsPerRev) / stepsPerRev) * Math.PI * 2;
+				s.mouseDX = Math.cos(theta) * speedPerFrame;
+				s.mouseDY = Math.sin(theta) * speedPerFrame;
+				t += dtMs;
+				step(c, s, t);
+				if (i >= stepsPerRev) {
+					const angle = (Math.atan2(s.axes[3], s.axes[2]) + Math.PI * 2) % (Math.PI * 2);
+					const sector = Math.floor((angle / (Math.PI * 2)) * 36) % 36;
+					sectorPeaks[sector] = Math.max(sectorPeaks[sector], Math.hypot(s.axes[2], s.axes[3]));
+				}
+			}
+			for (let sec = 0; sec < 36; sec++) {
+				expect(sectorPeaks[sec], `sector ${sec} dropped`).toBeGreaterThanOrEqual(0.999);
+			}
+		};
+
+		runCircle(1000 / 60, 72);
+		runCircle(1000 / 180, 216);
+	});
+
+	it('+45° diagonal decays identically to pure +X and resists ±1px tremor', () => {
+		const c = cfg({ smoothing: 0.25 });
+		const dt = 1000 / 180;
+		const xOnly = createGamepadState();
+		const diag = createGamepadState();
+		let t = 0;
+
+		for (let i = 0; i < 25; i++) {
+			xOnly.mouseDX = Math.SQRT2 * 10;
+			diag.mouseDX = 10;
+			diag.mouseDY = 10;
+			t += dt;
+			step(c, xOnly, t);
+			step(c, diag, t);
+		}
+		expect(Math.hypot(diag.axes[2], diag.axes[3])).toBeCloseTo(xOnly.axes[2], 6);
+
+		// Small opposing/perpendicular 1px tremor does not wipe diagonal velocity to 0
+		diag.mouseDX = -1;
+		diag.mouseDY = 1;
+		t += dt;
+		step(c, diag, t);
+		expect(Math.hypot(diag.axes[2], diag.axes[3])).toBeGreaterThan(0.3);
+
+		// Pure +45° vs pure +X equal-magnitude release follows identical decay curve
+		const x2 = createGamepadState();
+		const d2 = createGamepadState();
+		let t2 = 0;
+		for (let i = 0; i < 25; i++) {
+			x2.mouseDX = Math.SQRT2 * 10;
+			d2.mouseDX = 10;
+			d2.mouseDY = 10;
+			t2 += dt;
+			step(c, x2, t2);
+			step(c, d2, t2);
+		}
+		for (let i = 0; i < 15; i++) {
+			t2 += dt;
+			step(c, x2, t2);
+			step(c, d2, t2);
+			expect(Math.hypot(d2.axes[2], d2.axes[3])).toBeCloseTo(x2.axes[2], 6);
+		}
+	});
+
+	it('has zero multi-frame post-flick cruise after huge flicks at high sensitivity', () => {
+		const c = cfg({
+			smoothing: 0,
+			aimMin: 0,
+			aimCurve: 1,
+			sensitivity: (500 * 0.018) / 100,
+		});
+		const s = createGamepadState();
+		const dt = 1000 / 60;
+		step(c, s, 1000);
+		s.mouseDX = 2000;
+		step(c, s, 1000 + dt);
+		expect(s.axes[2]).toBeCloseTo(1, 6);
+
+		// Very next 60Hz frame drops immediately off 1.0 (no held burst plateau)
+		step(c, s, 1000 + 2 * dt);
+		expect(s.axes[2]).toBeLessThan(0.2);
+		step(c, s, 1000 + 3 * dt);
+		expect(s.axes[2]).toBe(0);
+	});
+
+	it('scales Y relative to X before radial clamping via verticalScale', () => {
+		const c = cfg({ smoothing: 0, aimMin: 0, aimCurve: 1, verticalScale: 1.5 });
+
+		// Sub-saturating oblique stroke boosts Y by 1.5x before radial normalization
+		const sub = createGamepadState();
+		sub.mouseDX = 10;
+		sub.mouseDY = 10;
+		step(c, sub, 16);
+		expect(sub.axes[3] / sub.axes[2]).toBeCloseTo(1.5, 6);
+
+		// Saturating diagonal stays strictly on the unit circle (hypot = 1.0)
+		const sat = createGamepadState();
+		sat.mouseDX = 200;
+		sat.mouseDY = 200;
+		step(c, sat, 16);
+		expect(Math.hypot(sat.axes[2], sat.axes[3])).toBeCloseTo(1, 6);
+		expect(sat.axes[3] / sat.axes[2]).toBeCloseTo(1.5, 6);
+	});
+
+	it('registers 1px micro-movements above aimMin for ~1 game frame without ghost linger', () => {
+		const c = cfg({ smoothing: 0, aimMin: 0.12, aimCurve: 0.75 });
+		// 60Hz single 1px nudge registers cleanly then returns to 0 on next frame
+		const s60 = createGamepadState();
+		step(c, s60, 1000);
+		s60.mouseDX = 1;
+		step(c, s60, 1000 + 1000 / 60);
+		expect(s60.axes[2]).toBeGreaterThanOrEqual(0.12);
+		step(c, s60, 1000 + 2000 / 60);
+		expect(s60.axes[2]).toBe(0);
+
+		// 180Hz single 1px oblique nudge clears aimMin at exact angle and drains past 16ms
+		const s180 = createGamepadState();
+		const dt180 = 1000 / 180;
+		step(c, s180, 1000);
+		s180.mouseDX = 1;
+		s180.mouseDY = 1;
+		step(c, s180, 1000 + dt180);
+		expect(Math.hypot(s180.axes[2], s180.axes[3])).toBeGreaterThanOrEqual(0.12);
+		expect(Math.atan2(s180.axes[3], s180.axes[2])).toBeCloseTo(Math.PI / 4, 6);
+
+		// Still visible within the first 16ms game-frame window
+		step(c, s180, 1000 + 2 * dt180);
+		expect(Math.hypot(s180.axes[2], s180.axes[3])).toBeGreaterThanOrEqual(0.12);
+
+		// Past 16ms (next 180Hz tick at +16.67ms idle after single isolated move), snaps cleanly to 0
+		step(c, s180, 1000 + 3 * dt180);
+		step(c, s180, 1000 + 4 * dt180);
+		expect(s180.axes[2]).toBe(0);
+		expect(s180.axes[3]).toBe(0);
+	});
+
+	it('maintains continuous non-pulsing output during slow 30px/s tracking at smoothing=0', () => {
+		const c = cfg({ smoothing: 0, aimMin: 0.12, aimCurve: 0.75 });
+		const s = createGamepadState();
+		const dt = 1000 / 60;
+		const pollInterval = 1; // 1000Hz mouse
+		let nextPoll = pollInterval * 0.37;
+		let accum = 0;
+		let t = 0;
+		let zeroFrames = 0;
+		let totalFrames = 0;
+
+		for (let f = 1; f <= 120; f++) {
+			t += dt;
+			while (nextPoll <= t) {
+				accum += (30 * pollInterval) / 1000;
+				const whole = Math.floor(accum);
+				if (whole > 0) {
+					s.mouseDX += whole;
+					accum -= whole;
+				}
+				nextPoll += pollInterval;
+			}
+			step(c, s, t);
+			if (t >= 300) {
+				totalFrames++;
+				if (s.axes[2] === 0) zeroFrames++;
+			}
+		}
+		expect(zeroFrames / totalFrames).toBe(0);
+	});
+
+	it('linearizes inactive decay so +75% fine-aim boost never leaves a long post-flick tail', () => {
+		const c = cfg({ smoothing: 0, aimMin: 0.12, aimCurve: 0.25 });
+		const s = createGamepadState();
+		const dt = 1000 / 60;
+		step(c, s, 1000);
+		s.mouseDX = 200;
+		step(c, s, 1000 + dt);
+		expect(s.axes[2]).toBeCloseTo(1, 6);
+
+		// Within 2 idle frames (~33.3ms), stick settles cleanly to 0 (not stretched to 125+ ms)
+		step(c, s, 1000 + 2 * dt);
+		step(c, s, 1000 + 3 * dt);
+		expect(s.axes[2]).toBe(0);
+	});
+
+	it('scopes verticalScale to RStick only and leaves Mouse→LStick 1:1', () => {
+		const c = cfg({
+			smoothing: 0,
+			aimMin: 0,
+			aimCurve: 1,
+			verticalScale: 1.8,
+			mouseLStickInput: 'KeyV',
+			mouseLStickMode: 'hold',
+		});
+		const rs = createGamepadState();
+		rs.mouseDX = 10;
+		rs.mouseDY = 10;
+		step(c, rs, 16);
+		expect(rs.axes[3] / rs.axes[2]).toBeCloseTo(1.8, 6);
+
+		const ls = createGamepadState();
+		ls.mouseLStickHoldDown = true;
+		ls.mouseDX = 10;
+		ls.mouseDY = 10;
+		step(c, ls, 16);
+		expect(ls.axes[1] / ls.axes[0]).toBeCloseTo(1, 6);
+	});
+
+	it('holds aimMin across active intervals (< 45ms) then drops aimMin to settle at rest', () => {
+		const s = createGamepadState();
+		const c = cfg({ smoothing: 0.25, aimMin: 0.12, aimCurve: 0.75 });
+		step(c, s, 1000);
+		s.mouseDX = 20;
+		step(c, s, 1016);
+		// Sparse gap of 30ms (< 45ms active window): active floor remains intact
+		step(c, s, 1046);
+		expect(s.axes[2]).toBeGreaterThanOrEqual(c.aimMin - 1e-9);
+
+		// Once idle past activeMs and decayed below threshold, stick settles cleanly to 0
+		let t = 1046;
+		for (let i = 0; i < 60; i++) {
+			t += 16;
+			step(c, s, t);
+		}
+		expect(s.axes[2]).toBe(0);
+		expect(s.velX).toBe(0);
 	});
 
 	it('syncInputs updates buttons/keyboard LStick without touching aim integrator or mouse deltas', () => {
@@ -424,117 +644,6 @@ describe('mapper.step — Phase 2 aim engine fixes', () => {
 		expect(s.velY).toBe(prevVelY);
 		expect(s.axes[2]).toBe(prevRx);
 		expect(s.axes[3]).toBe(prevRy);
-	});
-
-	it('100ms frame hitch does not double velocity or spike stick deflection', () => {
-		const s = createGamepadState();
-		const c = cfg({ smoothing: 0.25 });
-		let t = 0;
-		// Steady 600 px/s at 60Hz (10px per 16.67ms)
-		for (let i = 0; i < 40; i++) {
-			s.mouseDX = 10;
-			t += 1000 / 60;
-			step(c, s, t);
-		}
-		const steadyAxis = s.axes[2];
-		const steadyVel = s.velX;
-
-		// 100ms hitch carrying equivalent 60px (still 600 px/s)
-		s.mouseDX = 60;
-		t += 100;
-		step(c, s, t);
-		expect(s.velX).toBeCloseTo(steadyVel, 1);
-		expect(s.axes[2]).toBeCloseTo(steadyAxis, 3);
-	});
-
-	it('settles smoothly without an abrupt cliff at 60ms', () => {
-		const s = createGamepadState();
-		const c = cfg({ smoothing: 0.5, aimMin: 0.3, aimCurve: 1 });
-		let t = 0;
-		for (let i = 0; i < 30; i++) {
-			s.mouseDX = 16;
-			t += 16;
-			step(c, s, t);
-		}
-		let prev = s.axes[2];
-		let maxDrop = 0;
-		for (let i = 0; i < 40; i++) {
-			t += 16;
-			step(c, s, t);
-			const drop = prev - s.axes[2];
-			if (drop > maxDrop) maxDrop = drop;
-			prev = s.axes[2];
-		}
-		expect(maxDrop).toBeLessThan(0.12);
-		expect(s.axes[2]).toBe(0);
-	});
-
-	it('settles to true zero within 1s even at low aimCurve (0.25) and high smoothing (0.95)', () => {
-		const s = createGamepadState();
-		const c = cfg({ smoothing: 0.95, aimCurve: 0.25, aimMin: 0.2 });
-		let t = 0;
-		const dt = 1000 / 60;
-		for (let i = 0; i < 60; i++) {
-			s.mouseDX = 60;
-			t += dt;
-			step(c, s, t);
-		}
-		expect(s.axes[2]).toBeGreaterThan(0.5);
-
-		for (let i = 0; i < 60; i++) {
-			t += dt;
-			step(c, s, t);
-		}
-		expect(s.axes[2]).toBe(0);
-		expect(s.velX).toBe(0);
-	});
-
-	it('smoothing = 0 reaches >85% on frame 1, bridges missed 180Hz mouse events, and stays framerate-independent', () => {
-		const s60 = createGamepadState();
-		const s180 = createGamepadState();
-		const c = cfg({ smoothing: 0, aimMin: 0, aimCurve: 1 });
-
-		// Establish initial frame timestamp (at t=1000) before measuring dt-based step
-		step(c, s60, 1000);
-		step(c, s180, 1000);
-
-		const expected = aimResponse((1440 / 60) * c.sensitivity, 0, 1);
-
-		// Frame 1 at 60Hz: >85% immediate response (vs ~49% with legacy 25ms floor)
-		s60.mouseDX = 24;
-		step(c, s60, 1000 + 1000 / 60);
-		expect(s60.axes[2]).toBeGreaterThan(expected * 0.85);
-
-		// At 180Hz, a single event-less frame mid-sweep does not blink stick to 0
-		s180.mouseDX = 8;
-		step(c, s180, 1000 + 1000 / 180);
-		s180.mouseDX = 0;
-		step(c, s180, 1000 + 2000 / 180);
-		expect(s180.axes[2]).toBeGreaterThan(0);
-
-		// Steady 1440 px/s sweeps converge to the same target across refresh rates
-		let t60 = 1000 + 1000 / 60;
-		for (let i = 0; i < 10; i++) {
-			s60.mouseDX = 24;
-			t60 += 1000 / 60;
-			step(c, s60, t60);
-		}
-		let t180 = 1000 + 2000 / 180;
-		for (let i = 0; i < 30; i++) {
-			s180.mouseDX = 8;
-			t180 += 1000 / 180;
-			step(c, s180, t180);
-		}
-		expect(s60.axes[2]).toBeCloseTo(expected, 4);
-		expect(s180.axes[2]).toBeCloseTo(expected, 4);
-
-		// Settles cleanly to 0 after stopping
-		for (let i = 0; i < 10; i++) {
-			t60 += 1000 / 60;
-			step(c, s60, t60);
-		}
-		expect(s60.axes[2]).toBe(0);
-		expect(s60.velX).toBe(0);
 	});
 
 	it('clears stale velocity when transitioning between RStick and Mouse→LStick or while suppressed', () => {

@@ -38,12 +38,8 @@ export function resolvePlayPreviewLocale(
 	);
 }
 
-export function seenGameLocaleImportValid(entry: Record<string, unknown>): boolean {
+/** An optional `locale` field is valid when absent or a normalizable play locale. */
+export function seenGameLocaleValid(entry: Record<string, unknown>): boolean {
 	if (!('locale' in entry) || entry.locale === undefined) return true;
 	return typeof entry.locale === 'string' && normalizePlayLocale(entry.locale) !== undefined;
-}
-
-export function seenGameObservationLocaleValid(value: Record<string, unknown>): boolean {
-	if (!('locale' in value) || value.locale === undefined) return true;
-	return typeof value.locale === 'string' && normalizePlayLocale(value.locale) !== undefined;
 }

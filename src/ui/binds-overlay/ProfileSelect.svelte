@@ -29,8 +29,14 @@
 		activeProfileId: string;
 		locale: Locale;
 		onSelect: (id: string) => void;
+		/**
+		 * Registers `dismiss` with the overlay's trusted Escape handler. Escape is
+		 * consumed in the ISOLATED capture phase (it never reaches this subtree),
+		 * so the first Escape must close only this panel through the hook.
+		 */
+		onRegisterDismiss?: (dismiss: (() => boolean) | null) => void;
 	}
-	let { profiles, activeProfileId, locale, onSelect }: Props = $props();
+	let { profiles, activeProfileId, locale, onSelect, onRegisterDismiss }: Props = $props();
 
 	// Second line of defense (see overlay): swallow on our own subtree so the
 	// backdrop click-to-close + the page underneath never see these events.
@@ -76,8 +82,23 @@
 		closePanel(true);
 	}
 
+	/** Close the open panel (returns true) or report nothing to dismiss. */
+	function dismiss(): boolean {
+		if (!open) return false;
+		closePanel(true);
+		return true;
+	}
+
+	$effect(() => {
+		const register = onRegisterDismiss;
+		register?.(dismiss);
+		return () => register?.(null);
+	});
+
 	// All keyboard nav lives here because the TRIGGER holds focus the whole time.
 	function onTriggerKeydown(e: KeyboardEvent) {
+		// Open shadow root: page script can dispatch synthetic keys here.
+		if (!e.isTrusted) return;
 		if (!open) {
 			// CLOSED: any of these opens the panel (seeded to the active profile).
 			if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Enter' || e.key === ' ') {
@@ -177,7 +198,9 @@
 		aria-controls={listboxId}
 		aria-activedescendant={open ? optionId(highlight) : undefined}
 		aria-label={triggerLabel}
-		onclick={toggle}
+		onclick={(e) => {
+			if (e.isTrusted) toggle();
+		}}
 		onkeydown={onTriggerKeydown}
 	>
 		<span class="max-w-32 truncate">{activeName}</span>
@@ -209,7 +232,9 @@
 					role="option"
 					aria-selected={isHighlight}
 					tabindex="-1"
-					onclick={() => pick(profile.id)}
+					onclick={(e) => {
+						if (e.isTrusted) pick(profile.id);
+					}}
 					onmouseenter={() => (highlight = i)}
 				>
 					<span class="min-w-0 flex-1 truncate">{profile.name}</span>

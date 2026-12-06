@@ -4,8 +4,7 @@ import {
 	normalizePlayLocale,
 	playLocaleFromPathname,
 	resolvePlayPreviewLocale,
-	seenGameLocaleImportValid,
-	seenGameObservationLocaleValid,
+	seenGameLocaleValid,
 } from '../src/core/game-locale';
 
 describe('Xbox BCP-47 locale support', () => {
@@ -51,12 +50,12 @@ describe('Xbox BCP-47 locale support', () => {
 
 	it('keeps import and observation locale validators aligned', () => {
 		for (const valid of ['es-419', 'zh-Hans-CN', 'zh-hans-cn', 'sr-Latn-RS']) {
-			expect(seenGameLocaleImportValid({ locale: valid }), valid).toBe(true);
-			expect(seenGameObservationLocaleValid({ locale: valid }), valid).toBe(true);
+			expect(seenGameLocaleValid({ locale: valid }), valid).toBe(true);
+			expect(seenGameLocaleValid({ locale: valid }), valid).toBe(true);
 		}
 		for (const invalid of ['en_US', 'english', 'en-USA', 'zh-Hans-CN-extra']) {
-			expect(seenGameLocaleImportValid({ locale: invalid }), invalid).toBe(false);
-			expect(seenGameObservationLocaleValid({ locale: invalid }), invalid).toBe(false);
+			expect(seenGameLocaleValid({ locale: invalid }), invalid).toBe(false);
+			expect(seenGameLocaleValid({ locale: invalid }), invalid).toBe(false);
 		}
 	});
 });

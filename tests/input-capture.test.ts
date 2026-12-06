@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_CONFIG } from '../src/core/config';
-import type { Config } from '../src/core/types';
+import type { Combo, Config } from '../src/core/types';
 import {
 	createEventDeduper,
+	acceptMouseDelta,
 	createInputEventCoordinator,
 	installInputCapture,
 	isTrustedHardwareEvent,
@@ -142,16 +143,20 @@ describe('installInputCapture surface yield & pointer-lock behavior', () => {
 
 	let dom: ReturnType<typeof createFakeDom>;
 	let cfg: Config;
-	let overlayOpen: boolean;
+	let yielding: boolean;
+	let mouseDeltas: Array<[number, number]>;
 	let uiEvent: boolean;
 	let blockingDialog: boolean;
 	let editableTarget: boolean;
 	let interactiveTarget: boolean;
+	let escapeWhileLockedResult: 'released' | 'defer-keyup' | false;
+	let unlockCombo: Combo | undefined;
+	let onEscapeWhileLockedSpy: ReturnType<typeof vi.fn>;
+	let onEscapeKeyUpSpy: ReturnType<typeof vi.fn>;
 	let applied: Array<[string, boolean]>;
 	let schedulePointerLock: ReturnType<typeof vi.fn>;
 	let cancelPendingPointerLock: ReturnType<typeof vi.fn>;
 	let onPointerLockError: ReturnType<typeof vi.fn>;
-	let onToggleComboSpy: ReturnType<typeof vi.fn>;
 	let clearInputsSpy: ReturnType<typeof vi.fn>;
 	let isEditableTargetSpy: ReturnType<typeof vi.fn>;
 	let hasBlockingDialogSpy: ReturnType<typeof vi.fn>;
@@ -169,16 +174,20 @@ describe('installInputCapture surface yield & pointer-lock behavior', () => {
 			lockPointerOnClick: true,
 			bindings: { ...DEFAULT_CONFIG.bindings, WheelUp: { t: 'b', i: 4 } },
 		};
-		overlayOpen = false;
+		yielding = false;
+		mouseDeltas = [];
 		uiEvent = false;
 		blockingDialog = false;
 		editableTarget = false;
 		interactiveTarget = false;
+		escapeWhileLockedResult = false;
+		unlockCombo = undefined;
+		onEscapeWhileLockedSpy = vi.fn(() => escapeWhileLockedResult);
+		onEscapeKeyUpSpy = vi.fn();
 		applied = [];
 		schedulePointerLock = vi.fn();
 		cancelPendingPointerLock = vi.fn();
 		onPointerLockError = vi.fn();
-		onToggleComboSpy = vi.fn();
 		clearInputsSpy = vi.fn();
 		isEditableTargetSpy = vi.fn(() => editableTarget);
 		hasBlockingDialogSpy = vi.fn(() => blockingDialog);
@@ -187,13 +196,7 @@ describe('installInputCapture surface yield & pointer-lock behavior', () => {
 			getConfig: () => cfg,
 			isBound: (id) => Boolean(cfg.bindings[id]),
 			apply: (id, down) => applied.push([id, down]),
-			onToggleCombo: onToggleComboSpy as unknown as () => void,
-			onHelpCombo: vi.fn(),
-			onEscape: () => {
-				if (!overlayOpen) return false;
-				overlayOpen = false;
-				return true;
-			},
+			isYieldingToSite: () => yielding,
 			isUiEvent: () => uiEvent,
 			isEditableTarget: isEditableTargetSpy as unknown as () => boolean,
 			hasBlockingDialog: hasBlockingDialogSpy as unknown as () => boolean,
@@ -201,9 +204,16 @@ describe('installInputCapture surface yield & pointer-lock behavior', () => {
 			schedulePointerLock: schedulePointerLock as unknown as () => void,
 			cancelPendingPointerLock: cancelPendingPointerLock as unknown as () => void,
 			onPointerLockError: onPointerLockError as unknown as () => void,
-			addMouseDelta: vi.fn(),
+			addMouseDelta: (dx, dy) => mouseDeltas.push([dx, dy]),
 			clearInputs: clearInputsSpy as unknown as () => void,
 			onPointerLockChange: vi.fn(),
+			getUnlockCombo: () =>
+				unlockCombo ?? { code: 'Escape', ctrl: false, alt: false, shift: false, meta: false },
+			onEscapeWhileLocked: onEscapeWhileLockedSpy as unknown as () =>
+				| 'released'
+				| 'defer-keyup'
+				| false,
+			onEscapeKeyUp: onEscapeKeyUpSpy as unknown as () => void,
 		};
 		uninstall = installInputCapture(ctrl);
 	});
@@ -281,19 +291,6 @@ describe('installInputCapture surface yield & pointer-lock behavior', () => {
 		const up = dom.dispatchWindow('keyup', { code: 'KeyW' });
 		expect(up.defaultPrevented).toBe(false);
 		expect(applied).toEqual([['KeyW', false]]);
-	});
-
-	it('swallows Escape (and its keyup) only when closing Padmonk overlay', () => {
-		const pass = dom.dispatchWindow('keydown', { code: 'Escape', repeat: false });
-		expect(pass.defaultPrevented).toBe(false);
-
-		overlayOpen = true;
-		const consumed = dom.dispatchWindow('keydown', { code: 'Escape', repeat: false });
-		expect(consumed.defaultPrevented).toBe(true);
-		expect(overlayOpen).toBe(false);
-
-		const consumedUp = dom.dispatchWindow('keyup', { code: 'Escape' });
-		expect(consumedUp.defaultPrevented).toBe(true);
 	});
 
 	it('lets matching mouseup pass through if site locks pointer between mousedown and mouseup', () => {
@@ -404,21 +401,141 @@ describe('installInputCapture surface yield & pointer-lock behavior', () => {
 		expect(schedulePointerLock).not.toHaveBeenCalled();
 	});
 
-	it('still handles toggleCombo while focus is inside Padmonk UI, while skipping gameplay keys', () => {
-		uiEvent = true;
-		const toggleDown = dom.dispatchWindow('keydown', { code: 'F8', repeat: false });
-		expect(toggleDown.defaultPrevented).toBe(true);
-		expect(onToggleComboSpy).toHaveBeenCalledOnce();
-
-		const moveDown = dom.dispatchWindow('keydown', { code: 'KeyW', repeat: false });
-		expect(moveDown.defaultPrevented).toBe(false);
-		expect(applied).toEqual([]);
-	});
-
 	it('yields unlocked wheel events when over editable targets', () => {
 		editableTarget = true;
 		const w = dom.dispatchWindow('wheel', { deltaY: -100 });
 		expect(w.defaultPrevented).toBe(false);
 		expect(applied).toEqual([]);
+	});
+
+	it('lets a modified shortcut whose base key is bound reach the ISOLATED bridge untouched', () => {
+		cfg = {
+			...cfg,
+			toggleCombo: { code: 'KeyF', ctrl: false, alt: true, shift: false, meta: false },
+			bindings: { ...cfg.bindings, KeyF: { t: 'b', i: 2 } },
+		};
+		const down = dom.dispatchWindow('keydown', { code: 'KeyF', altKey: true, repeat: false });
+		expect(down.defaultPrevented).toBe(false);
+		expect(down.immediateStopped).toBe(false);
+		expect(applied).toEqual([]);
+		const up = dom.dispatchWindow('keyup', { code: 'KeyF', altKey: true });
+		expect(up.immediateStopped).toBe(false);
+
+		// The unmodified bound key still drives the pad.
+		const plain = dom.dispatchWindow('keydown', { code: 'KeyF', repeat: false });
+		expect(plain.defaultPrevented).toBe(true);
+		expect(applied).toContainEqual(['KeyF', true]);
+	});
+
+	it('never handles toggle/help shortcuts: those belong to the trusted ISOLATED bridge', () => {
+		const toggle = dom.dispatchWindow('keydown', { code: 'F8', repeat: false });
+		const help = dom.dispatchWindow('keydown', { code: 'F9', shiftKey: true, repeat: false });
+		expect(toggle.defaultPrevented).toBe(false);
+		expect(help.defaultPrevented).toBe(false);
+		expect(applied).toEqual([]);
+	});
+
+	it('yields keys, buttons, wheel, and aim to native MNK while the site owns pointer lock', () => {
+		dom.doc.pointerLockElement = {} as Element;
+		dom.dispatchDocument('pointerlockchange', { timeStamp: 0 });
+		yielding = true;
+
+		const key = dom.dispatchWindow('keydown', { code: 'KeyW', repeat: false });
+		const click = dom.dispatchWindow('mousedown', { button: 0 });
+		const wheel = dom.dispatchWindow('wheel', { deltaY: -100 });
+		dom.dispatchWindow('mousemove', { movementX: 5, movementY: 5, timeStamp: 1000 });
+		const menu = dom.dispatchWindow('contextmenu', {});
+		for (const event of [key, click, wheel, menu]) expect(event.defaultPrevented).toBe(false);
+		expect(mouseDeltas).toEqual([]);
+		expect(applied).toEqual([]);
+
+		// Releases still clear any held state.
+		dom.dispatchWindow('keyup', { code: 'KeyW' });
+		expect(applied).toEqual([['KeyW', false]]);
+	});
+
+	it('forwards fast flick deltas immediately after lock and drops only non-finite deltas', () => {
+		dom.doc.pointerLockElement = {} as Element;
+		dom.dispatchDocument('pointerlockchange', { timeStamp: 1000 });
+		dom.dispatchWindow('mousemove', { movementX: 900, movementY: 0, timeStamp: 1005 });
+		dom.dispatchWindow('mousemove', {
+			movementX: Number.POSITIVE_INFINITY,
+			movementY: 10,
+			timeStamp: 1008,
+		});
+		dom.dispatchWindow('mousemove', { movementX: 120, movementY: -700, timeStamp: 1010 });
+		dom.dispatchWindow('mousemove', { movementX: 12, movementY: -3, timeStamp: 1012 });
+		expect(mouseDeltas).toEqual([
+			[900, 0],
+			[120, -700],
+			[12, -3],
+		]);
+	});
+
+	it('handles Escape while locked for immediate release, keyup-deferred fullscreen release, and site pass-through', () => {
+		// Unlocked: does not call onEscapeWhileLocked and passes through.
+		escapeWhileLockedResult = 'released';
+		const unlocked = dom.dispatchWindow('keydown', { code: 'Escape', repeat: false });
+		expect(onEscapeWhileLockedSpy).not.toHaveBeenCalled();
+		expect(unlocked.defaultPrevented).toBe(false);
+
+		// Locked & non-fullscreen immediate release: swallows down + up without calling onEscapeKeyUp.
+		dom.doc.pointerLockElement = {} as Element;
+		dom.dispatchDocument('pointerlockchange');
+		const releasedDown = dom.dispatchWindow('keydown', { code: 'Escape', repeat: false });
+		expect(onEscapeWhileLockedSpy).toHaveBeenCalledTimes(1);
+		expect(releasedDown.defaultPrevented).toBe(true);
+		expect(releasedDown.immediateStopped).toBe(true);
+		const releasedUp = dom.dispatchWindow('keyup', { code: 'Escape' });
+		expect(releasedUp.defaultPrevented).toBe(true);
+		expect(onEscapeKeyUpSpy).not.toHaveBeenCalled();
+
+		// Locked & fullscreen deferred release: waits until Escape keyup before calling onEscapeKeyUp.
+		escapeWhileLockedResult = 'defer-keyup';
+		const deferredDown = dom.dispatchWindow('keydown', { code: 'Escape', repeat: false });
+		expect(deferredDown.defaultPrevented).toBe(true);
+		expect(onEscapeKeyUpSpy).not.toHaveBeenCalled();
+		const deferredUp = dom.dispatchWindow('keyup', { code: 'Escape' });
+		expect(deferredUp.defaultPrevented).toBe(true);
+		expect(onEscapeKeyUpSpy).toHaveBeenCalledTimes(1);
+
+		// Locked & site-owned (hook returns false): passes Escape through untouched.
+		escapeWhileLockedResult = false;
+		const siteDown = dom.dispatchWindow('keydown', { code: 'Escape', repeat: false });
+		expect(onEscapeWhileLockedSpy).toHaveBeenCalledTimes(3);
+		expect(siteDown.defaultPrevented).toBe(false);
+		const siteUp = dom.dispatchWindow('keyup', { code: 'Escape' });
+		expect(siteUp.defaultPrevented).toBe(false);
+		expect(onEscapeKeyUpSpy).toHaveBeenCalledTimes(1);
+	});
+
+	it('triggers unlock hook on custom unlockCombo (Shift+F8) and leaves Escape untouched', () => {
+		unlockCombo = { code: 'F8', ctrl: false, alt: false, shift: true, meta: false };
+		escapeWhileLockedResult = 'released';
+		dom.doc.pointerLockElement = {} as Element;
+		dom.dispatchDocument('pointerlockchange');
+
+		const esc = dom.dispatchWindow('keydown', { code: 'Escape', repeat: false });
+		expect(esc.defaultPrevented).toBe(false);
+		expect(onEscapeWhileLockedSpy).not.toHaveBeenCalled();
+
+		const down = dom.dispatchWindow('keydown', { code: 'F8', shiftKey: true, repeat: false });
+		expect(onEscapeWhileLockedSpy).toHaveBeenCalledTimes(1);
+		expect(down.defaultPrevented).toBe(true);
+		expect(down.immediateStopped).toBe(true);
+
+		const up = dom.dispatchWindow('keyup', { code: 'F8', shiftKey: false });
+		expect(up.defaultPrevented).toBe(true);
+		expect(applied).toEqual([['F8', false]]);
+	});
+});
+
+describe('acceptMouseDelta', () => {
+	it('accepts large finite deltas and rejects NaN / Infinity', () => {
+		expect(acceptMouseDelta(Number.NaN, 0)).toBe(false);
+		expect(acceptMouseDelta(Number.POSITIVE_INFINITY, 0)).toBe(false);
+		expect(acceptMouseDelta(0, Number.NEGATIVE_INFINITY)).toBe(false);
+		expect(acceptMouseDelta(900, -700)).toBe(true);
+		expect(acceptMouseDelta(10, 10)).toBe(true);
 	});
 });

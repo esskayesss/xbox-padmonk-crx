@@ -3,7 +3,7 @@
 // before it can replace durable state.
 
 import { seenGameImageImportValid } from './game-art';
-import { seenGameLocaleImportValid } from './game-locale';
+import { seenGameLocaleValid } from './game-locale';
 import { locales } from './i18n';
 import type { Action, Bindings, Combo } from './types';
 
@@ -117,7 +117,7 @@ export function isSeenGames(value: unknown): boolean {
 					entry.imageKind === 'tile' ||
 					entry.imageKind === 'hero') &&
 				seenGameImageImportValid(entry) &&
-				seenGameLocaleImportValid(entry),
+				seenGameLocaleValid(entry),
 		)
 	);
 }

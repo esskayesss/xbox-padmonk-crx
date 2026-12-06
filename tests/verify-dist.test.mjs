@@ -294,4 +294,35 @@ describe('built artifact verifier', () => {
 			);
 		}
 	});
+
+	it('accepts self-contained world MAIN content scripts and rejects static/dynamic imports', async () => {
+		const validRoot = fixture();
+		const manifest = manifestOf(validRoot);
+		manifest.content_scripts.push({
+			matches: ['https://example.test/*'],
+			js: ['main-world.js'],
+			world: 'MAIN',
+		});
+		write(validRoot, 'manifest.json', JSON.stringify(manifest));
+		write(validRoot, 'main-world.js', '(function(){window.__padmonkInstalled=true;})();');
+		expect((await verifyDist(validRoot)).errors).toEqual([]);
+
+		for (const [label, source] of [
+			['static', "import './chunks/static.js';"],
+			['dynamic', "import('./chunks/dynamic.js');"],
+		]) {
+			const invalidRoot = fixture();
+			const invalidManifest = manifestOf(invalidRoot);
+			invalidManifest.content_scripts.push({
+				matches: ['https://example.test/*'],
+				js: ['main-world.js'],
+				world: 'MAIN',
+			});
+			write(invalidRoot, 'manifest.json', JSON.stringify(invalidManifest));
+			write(invalidRoot, 'main-world.js', source);
+			expect((await verifyDist(invalidRoot)).errors.join('\n'), label).toContain(
+				'MAIN-world content script main-world.js must be a self-contained bundle with no static or dynamic imports',
+			);
+		}
+	});
 });

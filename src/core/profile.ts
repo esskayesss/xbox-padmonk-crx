@@ -32,6 +32,12 @@ export const PROFILE_VERSION = 2;
 export const BUNDLE_VERSION = 2;
 
 const AIM_KEYS: readonly AimSettingKey[] = AIM_CONTROLS.map((control) => control.key);
+const REQUIRED_AIM_KEYS: readonly AimSettingKey[] = [
+	'sensitivity',
+	'smoothing',
+	'aimMin',
+	'aimCurve',
+];
 /** Keys always required on marked single-profile exports. */
 const REQUIRED_CONFIG_KEYS = [
 	'enabled',
@@ -47,7 +53,14 @@ const REQUIRED_CONFIG_KEYS = [
 	'bindings',
 ] as const;
 /** Optional keys accepted on historical + current single-profile documents. */
-const OPTIONAL_CONFIG_KEYS = ['showHud', 'mouseLStickInput', 'mouseLStickMode'] as const;
+const OPTIONAL_CONFIG_KEYS = [
+	'verticalScale',
+	'rawMouseInput',
+	'showHud',
+	'unlockCombo',
+	'mouseLStickInput',
+	'mouseLStickMode',
+] as const;
 const CONFIG_KEYS = [...REQUIRED_CONFIG_KEYS, ...OPTIONAL_CONFIG_KEYS] as const;
 const LEGACY_CONFIG_KEYS = [...CONFIG_KEYS, 'toggleKey'] as const;
 const HISTORICAL_PROFILE_V2_KEYS = [...CONFIG_KEYS, 'version', 'toggleKey'] as const;
@@ -60,12 +73,17 @@ function isMouseLStickModeValue(value: unknown): boolean {
 	return value === 'hold' || value === 'toggle';
 }
 
-export type ProfileExport = Omit<Config, 'sensitivity' | 'smoothing' | 'aimMin' | 'aimCurve'> & {
+export type ProfileExport = Omit<
+	Config,
+	'sensitivity' | 'verticalScale' | 'smoothing' | 'aimMin' | 'aimCurve' | 'rawMouseInput'
+> & {
 	version: number;
 	sensitivity: number;
+	verticalScale?: number;
 	smoothing: number;
 	aimMin: number;
 	aimCurve: number;
+	rawMouseInput?: boolean;
 };
 
 export interface BundleProfile {
@@ -73,11 +91,13 @@ export interface BundleProfile {
 	name: string;
 	bindings: Bindings;
 	sensitivity: number;
+	verticalScale?: number;
 	smoothing: number;
 	aimMin: number;
 	aimCurve: number;
 	invertY: boolean;
 	lockPointerOnClick: boolean;
+	rawMouseInput?: boolean;
 	mouseLStickInput: string | null;
 	mouseLStickMode: 'hold' | 'toggle';
 }
@@ -96,15 +116,21 @@ export interface ProfileBundle {
 /** Import errors carry stable codes for UI localization. */
 export class BundleImportError extends Error {
 	constructor(
-		readonly code: 'invalid' | 'newer-version',
+		readonly code: 'invalid' | 'newer-version' | 'is-bundle',
 		message: string,
 	) {
 		super(message);
+		this.name = 'BundleImportError';
 	}
 }
 
 function invalidBundle(message = 'Invalid profiles bundle'): never {
 	throw new BundleImportError('invalid', message);
+}
+
+/** A finite numeric version above `current` is a future document, whatever its shape. */
+function isFutureVersion(version: unknown, current: number): boolean {
+	return typeof version === 'number' && Number.isFinite(version) && version > current;
 }
 
 function newerVersion(): never {
@@ -120,10 +146,15 @@ function encodeAim(key: AimSettingKey, raw: number): number {
 }
 
 function decodeAimFields(record: Record<string, unknown>): void {
-	for (const key of AIM_KEYS) {
+	for (const key of REQUIRED_AIM_KEYS) {
 		const value = record[key];
 		if (!isFiniteNumber(value)) invalidBundle(`Invalid ${key}`);
 		record[key] = aimControlFor(key).toConfig(value);
+	}
+	if ('verticalScale' in record) {
+		const value = record.verticalScale;
+		if (!isFiniteNumber(value)) invalidBundle('Invalid verticalScale');
+		record.verticalScale = aimControlFor('verticalScale').toConfig(value);
 	}
 }
 
@@ -145,15 +176,18 @@ function isFlatConfigFields(value: Record<string, unknown>, requireAll: boolean)
 		(!('showHud' in value) || typeof value.showHud === 'boolean') &&
 		(!('locale' in value) || isSupportedLocale(value.locale)) &&
 		(!('sensitivity' in value) || isFiniteNumber(value.sensitivity)) &&
+		(!('verticalScale' in value) || isFiniteNumber(value.verticalScale)) &&
 		(!('smoothing' in value) || isFiniteNumber(value.smoothing)) &&
 		(!('aimMin' in value) || isFiniteNumber(value.aimMin)) &&
 		(!('aimCurve' in value) || isFiniteNumber(value.aimCurve)) &&
 		(!('invertY' in value) || typeof value.invertY === 'boolean') &&
 		(!('lockPointerOnClick' in value) || typeof value.lockPointerOnClick === 'boolean') &&
+		(!('rawMouseInput' in value) || typeof value.rawMouseInput === 'boolean') &&
 		(!('mouseLStickInput' in value) || isMouseLStickInputValue(value.mouseLStickInput)) &&
 		(!('mouseLStickMode' in value) || isMouseLStickModeValue(value.mouseLStickMode)) &&
 		(!('toggleCombo' in value) || isCombo(value.toggleCombo)) &&
 		(!('helpCombo' in value) || isCombo(value.helpCombo)) &&
+		(!('unlockCombo' in value) || isCombo(value.unlockCombo)) &&
 		(!('bindings' in value) || isBindings(value.bindings))
 	);
 }
@@ -186,11 +220,13 @@ function isLegacyConfigDocument(value: unknown): value is Record<string, unknown
 	return (
 		('bindings' in value && Object.keys(value.bindings as Record<string, unknown>).length > 0) ||
 		'sensitivity' in value ||
+		'verticalScale' in value ||
 		'smoothing' in value ||
 		'aimMin' in value ||
 		'aimCurve' in value ||
 		'toggleCombo' in value ||
 		'helpCombo' in value ||
+		'unlockCombo' in value ||
 		'toggleKey' in value ||
 		'locale' in value
 	);
@@ -211,18 +247,13 @@ function decodeCurrentProfile(value: Record<string, unknown>): Record<string, un
 export function profileToConfig(raw: unknown): Config {
 	if (!isRecord(raw)) invalidBundle('Invalid profile document');
 	if (raw.kind === 'padmonk-bundle') {
-		throw new Error('This is a profiles bundle — use Import profiles');
+		throw new BundleImportError('is-bundle', 'This is a profiles bundle — use Import profiles');
 	}
 	if ('version' in raw) {
 		if (raw.version === PROFILE_VERSION) return normalizeConfig(decodeCurrentProfile(raw));
-		if (
-			isMarkedProfileShape(raw) &&
-			typeof raw.version === 'number' &&
-			Number.isFinite(raw.version) &&
-			raw.version > PROFILE_VERSION
-		) {
-			newerVersion();
-		}
+		// Future exports may add fields the current shape check rejects: report the
+		// version mismatch, not a generic invalid document.
+		if (isFutureVersion(raw.version, PROFILE_VERSION)) newerVersion();
 		invalidBundle('Unsupported profile version');
 	}
 	if (!isLegacyConfigDocument(raw)) invalidBundle('Invalid legacy profile document');
@@ -238,11 +269,13 @@ export function profilesToBundle(state: ProfilesState): ProfileBundle {
 			name: profile.name,
 			bindings: profile.bindings,
 			sensitivity: encodeAim('sensitivity', profile.sensitivity),
+			verticalScale: encodeAim('verticalScale', profile.verticalScale),
 			smoothing: encodeAim('smoothing', profile.smoothing),
 			aimMin: encodeAim('aimMin', profile.aimMin),
 			aimCurve: encodeAim('aimCurve', profile.aimCurve),
 			invertY: profile.invertY,
 			lockPointerOnClick: profile.lockPointerOnClick,
+			rawMouseInput: profile.rawMouseInput,
 			mouseLStickInput: profile.mouseLStickInput,
 			mouseLStickMode: profile.mouseLStickMode,
 		})),
@@ -268,11 +301,13 @@ function isBundleProfile(value: unknown, strictAim: boolean): value is Record<st
 			'name',
 			'bindings',
 			'sensitivity',
+			'verticalScale',
 			'smoothing',
 			'aimMin',
 			'aimCurve',
 			'invertY',
 			'lockPointerOnClick',
+			'rawMouseInput',
 			'mouseLStickInput',
 			'mouseLStickMode',
 		]) &&
@@ -280,24 +315,40 @@ function isBundleProfile(value: unknown, strictAim: boolean): value is Record<st
 		isNonEmptyString(value.name) &&
 		isBindings(value.bindings) &&
 		(strictAim
-			? AIM_KEYS.every((key) => isAimDisplayValue(key, value[key]))
-			: AIM_KEYS.every((key) => isFiniteNumber(value[key]))) &&
+			? REQUIRED_AIM_KEYS.every((key) => isAimDisplayValue(key, value[key])) &&
+				(!('verticalScale' in value) || isAimDisplayValue('verticalScale', value.verticalScale))
+			: REQUIRED_AIM_KEYS.every((key) => isFiniteNumber(value[key])) &&
+				(!('verticalScale' in value) || isFiniteNumber(value.verticalScale))) &&
 		typeof value.invertY === 'boolean' &&
 		typeof value.lockPointerOnClick === 'boolean' &&
+		(!('rawMouseInput' in value) || typeof value.rawMouseInput === 'boolean') &&
 		(!('mouseLStickInput' in value) || isMouseLStickInputValue(value.mouseLStickInput)) &&
-		(!('mouseLStickMode' in value) || isMouseLStickModeValue(value.mouseLStickMode))
+		(!('mouseLStickMode' in value) || isMouseLStickModeValue(value.mouseLStickMode)) &&
+		// Current bundles come from canonical state, where activation never doubles
+		// as a binding. v1 collisions are repaired by migrateV1ToV2 instead.
+		(!strictAim ||
+			typeof value.mouseLStickInput !== 'string' ||
+			!Object.hasOwn(value.bindings as Record<string, unknown>, value.mouseLStickInput))
 	);
 }
 
 function isGlobals(value: unknown): value is Record<string, unknown> {
 	return (
 		isRecord(value) &&
-		hasOnlyKeys(value, ['enabled', 'showHud', 'locale', 'toggleCombo', 'helpCombo']) &&
+		hasOnlyKeys(value, [
+			'enabled',
+			'showHud',
+			'locale',
+			'toggleCombo',
+			'helpCombo',
+			'unlockCombo',
+		]) &&
 		typeof value.enabled === 'boolean' &&
 		(!('showHud' in value) || typeof value.showHud === 'boolean') &&
 		isSupportedLocale(value.locale) &&
 		isCombo(value.toggleCombo) &&
-		isCombo(value.helpCombo)
+		isCombo(value.helpCombo) &&
+		(!('unlockCombo' in value) || isCombo(value.unlockCombo))
 	);
 }
 
@@ -416,11 +467,13 @@ export function migrateV0ToV1(raw: Record<string, unknown>): ImportWireEnvelope 
 					name: 'Default',
 					bindings: config.bindings,
 					sensitivity: encodeAim('sensitivity', config.sensitivity),
+					verticalScale: encodeAim('verticalScale', config.verticalScale),
 					smoothing: encodeAim('smoothing', config.smoothing),
 					aimMin: encodeAim('aimMin', config.aimMin),
 					aimCurve: encodeAim('aimCurve', config.aimCurve),
 					invertY: config.invertY,
 					lockPointerOnClick: config.lockPointerOnClick,
+					rawMouseInput: config.rawMouseInput,
 					mouseLStickInput: config.mouseLStickInput,
 					mouseLStickMode: config.mouseLStickMode,
 				},
@@ -431,6 +484,7 @@ export function migrateV0ToV1(raw: Record<string, unknown>): ImportWireEnvelope 
 				locale: config.locale,
 				toggleCombo: config.toggleCombo,
 				helpCombo: config.helpCombo,
+				...(config.unlockCombo ? { unlockCombo: config.unlockCombo } : {}),
 			},
 			globalDefaultProfileId: id,
 			gameDefaults: {},
@@ -454,12 +508,16 @@ export function migrateV1ToV2(raw: Record<string, unknown>): ImportWireEnvelope 
 		const migrated: Record<string, unknown> = { ...profileFields, bindings };
 		if ('mouseLStickInput' in profile) {
 			migrated.mouseLStickInput =
-				typeof mouseLStickInput === 'string' && globalCollision(globals, mouseLStickInput, inputs)
+				typeof mouseLStickInput === 'string' &&
+				(globalCollision(globals, mouseLStickInput, inputs) ||
+					Object.hasOwn(bindings, mouseLStickInput))
 					? null
 					: mouseLStickInput;
 		}
 		for (const key of AIM_KEYS) {
-			migrated[key] = encodeAim(key, aimControlFor(key).toConfig(profile[key] as number));
+			if (key in profile) {
+				migrated[key] = encodeAim(key, aimControlFor(key).toConfig(profile[key] as number));
+			}
 		}
 		return migrated;
 	});
@@ -496,14 +554,7 @@ function detectImportDocument(raw: unknown): ImportWireEnvelope {
 	}
 	if ('version' in raw) {
 		if (raw.version === PROFILE_VERSION) return { version: 0, document: decodeCurrentProfile(raw) };
-		if (
-			isMarkedProfileShape(raw) &&
-			typeof raw.version === 'number' &&
-			Number.isFinite(raw.version) &&
-			raw.version > PROFILE_VERSION
-		) {
-			newerVersion();
-		}
+		if (isFutureVersion(raw.version, PROFILE_VERSION)) newerVersion();
 		invalidBundle('Unsupported profile version');
 	}
 	if (isLegacyConfigDocument(raw)) return { version: 0, document: raw };

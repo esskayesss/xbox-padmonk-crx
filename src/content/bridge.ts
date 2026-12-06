@@ -1,411 +1,99 @@
-// padmonk bridge — ISOLATED content-script world.
+// padmonk bridge — ISOLATED content-script world (trusted extension context).
 //
-// Only this world has chrome.* APIs. The MAIN-world inject coordinator has NO
-// chrome.* access (different JS world), so the bridge is the sole channel that:
-//   1. reads worker-owned profiles authority after its serialized init/mutation
-//      queue (see shared/profiles-mutation-client.ts),
-//   2. resolves per-frame active profile from session state and durable defaults,
-//      then projects it to a Config, and
-//   3. resolves extension asset URLs via chrome.runtime.getURL and ships them to
-//      MAIN through window.postMessage. MAIN cannot compute these URLs itself.
-//
-import { onProfilesChanged, readTabProfile, writeTabProfile } from '../shared/profiles-storage';
-import { projectProfileConfig, resolveProfileId } from '../core/profiles';
-import type { ProfilesMutationCommand, ProfilesState } from '../core/profiles';
-import { mutateProfiles, readProfilesAuthority } from '../shared/profiles-mutation-client';
-import { gameNameFromTitle, gameRefFromPath } from './page-match';
-import { detectGameSurface, gameContextFromUrl } from './game-metadata';
-import {
-	GameMetadataSession,
-	metadataSampleMatchesLiveRoute,
-	observationChangesMetadata,
-	observationFromSample,
-	type MetadataSample,
-	type MetadataSessionCompleteInfo,
-} from './game-metadata-session';
-import { imageKindRank } from '../core/game-art';
-import { resolvePlayPreviewLocale } from '../core/game-locale';
-import type { GameImageKind } from '../core/game-surfaces';
-import type { SeenGame } from '../core/profiles';
-import {
-	REFRESH_GAME_METADATA_REPORT,
-	REFRESH_URL_HINT,
-	isWhoamiRefreshContext,
-	type RefreshChangedField,
-	type WhoamiRefreshContext,
-} from '../shared/game-metadata-refresh-protocol';
-import { SelectionCoordinator } from './selection-coordinator';
-import { watchSpaNavigation } from './spa-nav';
-import { explicitOverrideForDocument } from './tab-profile-resolution';
-import { parseMainBridgeCommand } from './bridge-command';
+// Owns everything privileged on a matched page:
+//   - worker-owned profiles authority (one read, then storage broadcasts and
+//     state-returning mutation replies),
+//   - this document's explicit profile pick, kept IN MEMORY (document-scoped;
+//     survives SPA navigation within the same game, never a reload),
+//   - the Shadow DOM UI (HUD, binds overlay, toast) in the top frame,
+//   - trusted toggle/help/Escape shortcuts (page scripts cannot forge them),
+//   - passive game metadata capture, diagnostics, and Popup tab-state replies,
+//   - teardown on extension reload/invalidation (UI, listeners, and MAIN).
+// MAIN (inject.ts) only receives resolved runtime config and reports read-only
+// status; nothing it posts can mutate durable state.
+
+import { aimConfigValue, type AimSettingKey } from '../core/aim-settings';
 import { comboLabel } from '../core/combos';
 import { normalizeConfig } from '../core/config';
-import type { Config } from '../core/types';
+import { resolveUnlockCombo } from '../core/fields';
+import { resolvePlayPreviewLocale } from '../core/game-locale';
 import {
-	DIAGNOSTICS_SNAPSHOT,
+	detectGameSurface,
+	gameContextFromUrl,
+	gameNameFromTitle,
+	gameRefFromPath,
+	isActiveGamePath,
+} from '../core/game-route';
+import {
+	projectProfileConfig,
+	resolveProfileId,
+	updateProfile,
+	type ProfilesMutationCommand,
+	type ProfilesState,
+} from '../core/profiles';
+import type { Config } from '../core/types';
+import { CoalescedMutationDispatcher } from '../popup/coalesced-mutation-dispatch';
+import {
+	cancelPendingSliderPatch,
+	pruneDeletedPendingSliderPatches,
+	reapplyLiveProfilePatches,
+	sliderPatchKey,
+	type QueuedProfilePatch,
+} from '../popup/pending-patches';
+import {
 	GET_DIAGNOSTICS,
 	parseMainDiagnosticsSnapshot,
 	sanitizeDiagnosticsPath,
 	type MainDiagnosticsSnapshot,
 	type TabDiagnosticsSnapshot,
 } from '../shared/diagnostics';
+import { subscribeKeyboardLayout, supportsKeyboardLock } from '../shared/keyboard-layout';
+import { mutateProfiles, readProfilesAuthority } from '../shared/profiles-mutation-client';
+import { isAuthorityAdvance, onProfilesChanged } from '../shared/profiles-storage';
+import { TAB_STATE, type TabState } from '../shared/tab-state';
+import {
+	acceptMainChannel,
+	parseFromMain,
+	wrapToMain,
+	type MainStatus,
+	type ToMainMessage,
+} from './bridge-protocol';
+import { extractCatalogCardsFromDocument, extractClickedCardMetadata } from './game-metadata';
+import { GameMetadataCapture } from './game-metadata-capture';
+import { decideToggle } from './native-pad';
+import { createPageUi, type PageUi } from './page-ui';
+import { handleOverlayEscape, installShortcuts } from './shortcuts';
+import { watchSpaNavigation } from './spa-nav';
 
-/**
- * Payload posted to MAIN: resolved Config, assets, profile list, and current
- * game/default context. MAIN sends narrow commands back through the
- * page-visible postMessage fallback; bridge validates their exact shape.
- */
-interface BridgePayload {
-	__padmonk: 'config';
-	config: Config | Record<string, never>;
-	controllerUrl: string;
-	iconUrl: string;
-	bindIconBase: string;
-	/** All profiles as {id,name} for the overlay dropselect. */
-	profiles: { id: string; name: string }[];
-	/** The profile id this tab currently resolves to. */
-	activeProfileId: string;
-	/** The product id of the game in this tab, or null off a game. */
-	productId: string | null;
-	/** The (localized, label-only) slug of the game in this tab, or null. */
-	slug: string | null;
-	/** The captured human name for productId from the seen-games registry, or null. */
-	gameName: string | null;
-	/** Best-effort poster/box-art URL for the current game, or '' when unknown. */
-	gameImageUrl: string;
-	/** The current default profile id for THIS context (game default or global). */
-	contextDefaultProfileId: string;
-	/** Whether a per-game default is in effect ('game') or the global one ('global'). */
-	contextScope: 'game' | 'global';
-}
-
-/** chrome.runtime.getURL with a guard for when chrome.* is unavailable. */
-function getURL(path: string): string {
+const isTopFrame = ((): boolean => {
 	try {
-		return chrome.runtime?.getURL?.(path) ?? '';
-	} catch {
-		return '';
-	}
-}
-
-/** Freshly-resolved asset URLs (independent of storage, posted on every payload). */
-function assetUrls(): Pick<BridgePayload, 'controllerUrl' | 'iconUrl' | 'bindIconBase'> {
-	return {
-		controllerUrl: getURL('assets/xbox-controller.svg'),
-		iconUrl: getURL('icons/padmonk.png'),
-		bindIconBase: getURL('assets/bind-icons/'),
-	};
-}
-
-// ---------------------------------------------------------------------------
-// Per-frame/document resolution state (module-scoped).
-// ---------------------------------------------------------------------------
-let tabId: number | null = null;
-let frameId: number | null = null;
-// Must be captured before async whoami. A refresh-hinted document is never
-// allowed to fall through to normal metadata observation on classification loss.
-const refreshHintedAtDocumentStart = (() => {
-	try {
-		return new URL(location.href).searchParams.get(REFRESH_URL_HINT) === '1';
+		return window.top === window;
 	} catch {
 		return false;
 	}
 })();
-let refreshClassification: 'not-hinted' | 'pending' | 'confirmed' | 'failed' =
-	refreshHintedAtDocumentStart ? 'pending' : 'not-hinted';
-// Module lifetime equals this content-script document. SPA navigation retains this
-// token; a full reload creates a new token and cannot revive stale explicit picks.
-const documentToken = (() => {
-	try {
-		return crypto.randomUUID();
-	} catch {
-		return `${Date.now()}-${Math.random()}`;
-	}
-})();
+
+const canLockEscape = supportsKeyboardLock();
+const effectiveUnlockCombo = (cfg: Config) => resolveUnlockCombo(cfg.unlockCombo, canLockEscape);
+
+// --- Document state ------------------------------------------------------------
+let committedState: ProfilesState | null = null;
 let pstate: ProfilesState | null = null;
-let activeProfileId = '';
 let productId: string | null = null;
 let slug: string | null = null;
-
-function setProfilesState(next: ProfilesState): void {
-	if (pstate && next.revision < pstate.revision) return;
-	pstate = next;
-}
-
-// Route-scoped metadata session: identity-bound capture with generation cancel.
-// lastSeen is touched once per real route entry (pathname+productId), not on
-// store-change re-resolves within the same route.
-// Background refresh tabs learn context via whoami (top frame only) and never touch lastSeen.
-let metadataRouteKey: string | null = null;
-let metadataTouchPending = false;
-let metadataSession: GameMetadataSession | null = null;
-let refreshContext: WhoamiRefreshContext | null = null;
-let refreshChangedFields = new Set<RefreshChangedField>();
-let refreshHadImage = false;
-let refreshBestImageKind: GameImageKind | undefined;
-let refreshReportSent = false;
-
-function metadataKey(pathname: string, productId: string): string {
-	return `${pathname}\0${productId}`;
-}
-
-function resetRefreshTracking(): void {
-	refreshChangedFields = new Set();
-	refreshHadImage = false;
-	refreshBestImageKind = undefined;
-	refreshReportSent = false;
-}
-
-/** Exact refresh fields changed by authoritative state, not pre-mutation observation. */
-function changedFieldsFromAuthority(
-	before: SeenGame | undefined,
-	after: SeenGame | undefined,
-): RefreshChangedField[] {
-	if (!before || !after) return [];
-	const fields: RefreshChangedField[] = [];
-	if (before.name !== after.name) fields.push('name');
-	if (before.slug !== after.slug) fields.push('slug');
-	// Locale is route/surface provenance. Protocol groups locale under surface.
-	if (before.surface !== after.surface || before.locale !== after.locale) fields.push('surface');
-	if (before.imageUrl !== after.imageUrl || before.imageKind !== after.imageKind) {
-		fields.push('cover');
-	}
-	return fields;
-}
-
-/** Refresh evidence counts only when this sample's image exists in post-write authority. */
-function trackRefreshSample(
-	observation: ReturnType<typeof observationFromSample>,
-	after: SeenGame | undefined,
-	changed: readonly RefreshChangedField[],
-): void {
-	if (!refreshContext) return;
-	for (const field of changed) refreshChangedFields.add(field);
-	if (
-		!observation.imageUrl ||
-		after?.imageUrl !== observation.imageUrl ||
-		after.imageKind !== observation.imageKind
-	) {
-		return;
-	}
-	refreshHadImage = true;
-	if (imageKindRank(observation.imageKind) > imageKindRank(refreshBestImageKind)) {
-		refreshBestImageKind = observation.imageKind;
-	}
-}
-
-/** Live location still matches the sample's immutable route stamp. */
-function sampleMatchesLiveRoute(sample: MetadataSample): boolean {
-	const liveProductId = gameRefFromPath(location.pathname)?.productId ?? null;
-	return metadataSampleMatchesLiveRoute(sample, location.pathname, liveProductId);
-}
-
-/**
- * True while the sample's generation owns the session, the route key matches,
- * and the live SPA location still equals the sample stamp. Re-checked after
- * every await so a nav mid-storage never commits under a stale product id.
- */
-function sampleCommitStillValid(sample: MetadataSample): boolean {
-	if (!metadataSession?.isLiveGeneration(sample.generation)) return false;
-	if (metadataKey(sample.pathname, sample.productId) !== metadataRouteKey) return false;
-	return sampleMatchesLiveRoute(sample);
-}
-
-/**
- * Persist one metadata sample. Returns explicit success for session early-complete:
- * - true: durable state already current (no-op) OR mutation + post-read succeeded
- * - false: invalid route, failed mutation, or failed completion (keeps retries + touch)
- */
-async function commitMetadataSample(sample: MetadataSample): Promise<boolean> {
-	if (!sampleCommitStillValid(sample)) return false;
-
-	const observation = observationFromSample(sample);
-	const fresh = await readProfilesAuthority();
-	if (!sampleCommitStillValid(sample)) return false;
-
-	const existing = fresh.seenGames[sample.productId];
-	// Refresh jobs never update lastSeen — background load is not a real visit.
-	const touchLastSeen = refreshContext ? false : metadataTouchPending;
-	const metadataChanged = observationChangesMetadata(existing, observation);
-	// A refresh may race a Mapping removal. Never recreate an entry it did not own.
-	if (refreshContext && !existing) return false;
-
-	// Durable state already current and touch already done → successful no-op.
-	if (!touchLastSeen && !metadataChanged) {
-		trackRefreshSample(observation, existing, []);
-		return true;
-	}
-
-	const committed = await mutateDurable({
-		type: 'observe-seen-game',
-		productId: sample.productId,
-		observation: {
-			...observation,
-			// Worker rechecks this inside its serialized mutation queue, preventing
-			// an in-flight refresh from recreating a row removed in Mapping.
-			...(refreshContext ? { requireExisting: true } : {}),
-			touchLastSeen,
-		},
-	});
-	// Failed mutation keeps touch pending and observer/retries live.
-	if (!committed) return false;
-	// Read queued authority before tracking: concurrent removal must never become
-	// a false "updated" report or recreate its row.
-	const after = await readProfilesAuthority();
-	const afterGame = after.seenGames[sample.productId];
-	if (refreshContext && !afterGame) return false;
-	if (!sampleCommitStillValid(sample)) return false;
-	// Only clear touch when this sample still owns the current route entry.
-	if (touchLastSeen && metadataKey(sample.pathname, sample.productId) === metadataRouteKey) {
-		metadataTouchPending = false;
-	}
-
-	// Refresh reports are computed from exact before/after authority.
-	trackRefreshSample(observation, afterGame, changedFieldsFromAuthority(existing, afterGame));
-	setProfilesState(after);
-	return true;
-}
-
-function sendRefreshCompletionReport(info: MetadataSessionCompleteInfo): void {
-	const ctx = refreshContext;
-	if (!ctx || refreshReportSent || ctx.productId !== info.productId) return;
-	void (async (): Promise<void> => {
-		// Completion cannot rely on cached pre-write state: Mapping may remove this
-		// entry after final sample. Missing/unknown authority always reports failure.
-		let entryExists = false;
-		try {
-			entryExists = !!(await readProfilesAuthority()).seenGames[ctx.productId];
-		} catch {
-			entryExists = false;
-		}
-		if (refreshContext !== ctx || refreshReportSent) return;
-		const surface = detectGameSurface(location.href);
-		if (!surface) return;
-		const payload =
-			info.persistenceSucceeded && entryExists
-				? {
-						__padmonk: REFRESH_GAME_METADATA_REPORT,
-						jobId: ctx.jobId,
-						productId: ctx.productId,
-						// Actual page surface, never marker-claimed attempt surface.
-						surface,
-						outcome: 'completed' as const,
-						changed: [...refreshChangedFields],
-						hadImage: refreshHadImage,
-						...((refreshBestImageKind ?? info.bestImageKind)
-							? { imageKind: refreshBestImageKind ?? info.bestImageKind }
-							: {}),
-					}
-				: {
-						__padmonk: REFRESH_GAME_METADATA_REPORT,
-						jobId: ctx.jobId,
-						productId: ctx.productId,
-						surface,
-						outcome: 'failed' as const,
-					};
-		for (const delay of [0, 250, 750]) {
-			if (delay) await new Promise<void>((resolve) => setTimeout(resolve, delay));
-			if (refreshContext !== ctx || refreshReportSent) return;
-			try {
-				const response = await chrome.runtime?.sendMessage?.(payload);
-				if ((response as { ok?: unknown } | undefined)?.ok === true) {
-					refreshReportSent = true;
-					return;
-				}
-			} catch {
-				// Keep bounded retry window; coordinator timeout drives fallback.
-			}
-		}
-	})();
-}
-
-function ensureMetadataSession(): GameMetadataSession {
-	if (metadataSession) return metadataSession;
-	metadataSession = new GameMetadataSession({
-		document,
-		// Pass the commit promise through — session awaits boolean result.
-		onSample: (sample) => commitMetadataSample(sample),
-		onComplete: (info) => sendRefreshCompletionReport(info),
-	});
-	return metadataSession;
-}
-
-function cancelMetadataSession(): void {
-	metadataSession?.cancel();
-	metadataRouteKey = null;
-	metadataTouchPending = false;
-}
-
-function syncMetadataSession(pathname: string, productId: string | null): void {
-	// A reserved refresh URL must prove worker ownership before any sample can
-	// touch lastSeen or omit requireExisting. Invalid/failed whoami stays closed.
-	if (refreshHintedAtDocumentStart && refreshClassification !== 'confirmed') {
-		cancelMetadataSession();
-		return;
-	}
-	if (!productId) {
-		cancelMetadataSession();
-		return;
-	}
-	const liveProductId = gameRefFromPath(location.pathname)?.productId ?? null;
-	// Never combine a stamped product id with a live path that no longer matches.
-	if (!metadataSampleMatchesLiveRoute({ pathname, productId }, location.pathname, liveProductId)) {
-		cancelMetadataSession();
-		return;
-	}
-	const surface = detectGameSurface(location.href);
-	if (!surface) {
-		cancelMetadataSession();
-		return;
-	}
-	// Refresh jobs only sample the product they were opened for.
-	if (refreshContext && refreshContext.productId !== productId) {
-		cancelMetadataSession();
-		return;
-	}
-	const key = metadataKey(pathname, productId);
-	// Same-route re-resolve (store change / selection): keep session, no retouch.
-	if (key === metadataRouteKey) return;
-
-	metadataRouteKey = key;
-	// Real visits touch lastSeen once; background refresh never does.
-	metadataTouchPending = refreshContext ? false : true;
-	if (refreshContext) resetRefreshTracking();
-	const ctx = gameContextFromUrl(location.href);
-	// Prefer stamped slug when context still matches the stamp product.
-	const slug = ctx?.productId === productId ? (ctx.slug ?? '') : '';
-	const pathLocale = ctx?.productId === productId ? ctx.locale : undefined;
-	const locale =
-		surface === 'play-preview'
-			? resolvePlayPreviewLocale(pathLocale, document.documentElement?.lang, navigator.language)
-			: pathLocale;
-	const session = ensureMetadataSession();
-	session.enterRoute({
-		pathname,
-		productId,
-		surface,
-		slug,
-		locale,
-		// Worker allows 15s per attempt; content finishes at 12s so report arrives
-		// before coordinator advances this surface.
-		...(refreshContext ? { maxDurationMs: 12_000 } : {}),
-	});
-}
-
-// Serialize resolveAndPost: init, SPA navigation, and onProfilesChanged can all
-// fire concurrently. Each run reads/writes module-scoped resolution state and
-// awaits storage — left unguarded, two runs interleave and tear the TabProfile /
-// seen-games writes. Chain them so only one runs at a time (errors swallowed so a
-// single failure can't wedge the chain).
-let resolveChain: Promise<void> = Promise.resolve();
-let retryTimer: ReturnType<typeof setTimeout> | null = null;
-let unsubscribeNav: (() => void) | null = null;
-let unsubscribeProfiles: (() => void) | null = null;
+let activeProfileId = '';
+/** Explicit overlay pick, honored only while the same game stays loaded. */
+let explicitPick: { profileId: string; productId: string | null } | null = null;
+let mainStatus: MainStatus | null = null;
+let mainChannel: string | null = null;
+let overlayOpen = false;
+let layoutMap: ReadonlyMap<string, string> | undefined;
+let toast: { id: number; profileName: string; gameName: string } | null = null;
+let toastSeq = 0;
 let tornDown = false;
-const selectionCoordinator = new SelectionCoordinator();
-let tabWriteChain: Promise<void> = Promise.resolve();
+const cleanups: Array<() => void> = [];
 
-function isExtensionContextInvalidated(error: unknown): boolean {
+function isInvalidated(error?: unknown): boolean {
 	try {
 		if (!chrome.runtime?.id) return true;
 	} catch {
@@ -414,451 +102,432 @@ function isExtensionContextInvalidated(error: unknown): boolean {
 	return error instanceof Error && /Extension context invalidated/i.test(error.message);
 }
 
-function teardownOnInvalidation(): void {
-	if (tornDown) return;
-	tornDown = true;
-	unsubscribeNav?.();
-	unsubscribeNav = null;
-	if (retryTimer !== null) {
-		clearTimeout(retryTimer);
-		retryTimer = null;
-	}
-	cancelMetadataSession();
-	unsubscribeProfiles?.();
-	unsubscribeProfiles = null;
-	if (runtimeMessageListener) {
-		try {
-			chrome.runtime?.onMessage?.removeListener?.(runtimeMessageListener);
-		} catch {
-			/* ignore */
-		}
-		runtimeMessageListener = null;
-	}
-	if (onWindowMessage) {
-		window.removeEventListener('message', onWindowMessage);
-		onWindowMessage = null;
-	}
+function postToMain(message: ToMainMessage): void {
+	window.postMessage(wrapToMain(message), '*');
 }
-
-/** Serialize session writes so a newer explicit selection always writes last. */
-function queueTabWrite(
-	tab: number,
-	frame: number,
-	record: Parameters<typeof writeTabProfile>[2],
-): Promise<void> {
-	tabWriteChain = tabWriteChain
-		.then(() => writeTabProfile(tab, frame, record))
-		.catch((error: unknown) => console.error('padmonk: bridge tab profile write failed:', error));
-	return tabWriteChain;
-}
-function scheduleResolve(isNavigation: boolean): Promise<void> {
-	if (tornDown) return resolveChain;
-	resolveChain = resolveChain
-		.then(() =>
-			selectionCoordinator.resolveUntilStable((generation) =>
-				resolveAndPost(isNavigation, generation),
-			),
-		)
-		.catch((error: unknown) => {
-			if (isExtensionContextInvalidated(error)) {
-				teardownOnInvalidation();
-				return;
-			}
-			console.error('padmonk: bridge resolution failed:', error);
-			if (retryTimer == null && !tornDown) {
-				retryTimer = setTimeout(() => {
-					retryTimer = null;
-					scheduleResolve(false);
-				}, 1000);
-			}
-		});
-	return resolveChain;
-}
-
-// Last fully-resolved payload posted to MAIN. Starts null until worker
-// authority actually resolves, so MAIN stays inert instead of treating an
-// asset-only handshake as hydrated default config.
-let lastResolvedPayload: BridgePayload | null = null;
 
 /**
- * Post extension asset URLs only (does not carry a Config and does not complete
- * MAIN's config handshake).
+ * Latest optimistic `enabled` intent (F8 / Enable anyway) whose own commit has
+ * not settled yet. While set, it overlays every adopted authority so an older
+ * in-flight reply cannot flicker MAIN back on rapid double toggles.
  */
-function postAssets(): void {
-	window.postMessage({ __padmonk: 'assets', ...assetUrls() }, '*');
+let enabledIntent: { seq: number; enabled: boolean } | null = null;
+let enabledIntentSeq = 0;
+let inFlightProfilePatches: QueuedProfilePatch[] = [];
+const pendingSliderPatches = new Map<string, QueuedProfilePatch>();
+const sliderDispatcher = new CoalescedMutationDispatcher<string, QueuedProfilePatch>(
+	(key, entry) => {
+		if (pendingSliderPatches.get(key) === entry) pendingSliderPatches.delete(key);
+		void startProfilePatch(entry);
+	},
+);
+
+function withIntent(state: ProfilesState): ProfilesState {
+	return enabledIntent && state.globals.enabled !== enabledIntent.enabled
+		? { ...state, globals: { ...state.globals, enabled: enabledIntent.enabled } }
+		: state;
 }
 
-/** Post the fully-resolved payload (config + profiles + context) to MAIN. */
-function postResolved(): void {
-	if (!pstate) return;
-	const config = projectProfileConfig(pstate, activeProfileId);
-	const profiles = pstate.profiles.map((p) => ({ id: p.id, name: p.name }));
-	const gameName = productId ? (pstate.seenGames[productId]?.name ?? null) : null;
-	const gameImageUrl = productId ? (pstate.seenGames[productId]?.imageUrl ?? '') : '';
-	const hasGameDefault = productId != null && pstate.gameDefaults[productId] != null;
-	const contextDefaultProfileId = productId
-		? (pstate.gameDefaults[productId] ?? pstate.globalDefaultProfileId)
-		: pstate.globalDefaultProfileId;
-	const contextScope: 'game' | 'global' = hasGameDefault ? 'game' : 'global';
-	lastResolvedPayload = {
-		__padmonk: 'config',
-		config,
-		...assetUrls(),
-		profiles,
+function applyOptimistic(base: ProfilesState): ProfilesState {
+	const applied = reapplyLiveProfilePatches(base, inFlightProfilePatches);
+	inFlightProfilePatches = applied.patches;
+	pruneDeletedPendingSliderPatches(base, pendingSliderPatches, sliderDispatcher);
+	const withPendingSliders = [...pendingSliderPatches.values()].reduce(
+		(state, entry) => updateProfile(state, entry.profileId, entry.patch),
+		applied.state,
+	);
+	return withIntent(withPendingSliders);
+}
+
+/** Adopt newer authority; `force` accepts an explicit storage reset or a rollback re-read. */
+function adopt(next: ProfilesState, force = false): boolean {
+	if (!force && !isAuthorityAdvance(committedState, next)) return false;
+	committedState = next;
+	pstate = applyOptimistic(next);
+	return true;
+}
+
+/** Re-read worker authority and republish so optimistic MAIN state rolls back. */
+async function rollback(): Promise<void> {
+	try {
+		adopt(await readProfilesAuthority(), true);
+		resolve(false);
+	} catch (error) {
+		if (isInvalidated(error)) teardown();
+		else console.error('padmonk: bridge authority re-read failed:', error);
+	}
+}
+
+function currentConfig(): Config {
+	return pstate ? projectProfileConfig(pstate, activeProfileId) : normalizeConfig(undefined);
+}
+
+// --- UI ------------------------------------------------------------------------
+const ui: PageUi | null = isTopFrame
+	? createPageUi({
+			onCloseOverlay: () => setOverlay(false),
+			onEnableAnyway: () => void enableAnyway(),
+			onConfigure: openOptions,
+			onSelectProfile: (id) => selectProfile(id),
+			onSaveAsDefault: () => void saveAsDefault(),
+			onAimSlider: (key, raw, terminal) => onAimSlider(key, raw, terminal),
+			onAimNumber: (key, raw) => onAimNumber(key, raw),
+			onAimToggle: (key, value) => onAimToggle(key, value),
+		})
+	: null;
+
+function render(): void {
+	if (!ui || !pstate) return;
+	const game = productId ? pstate.seenGames[productId] : undefined;
+	const gameDefault = productId ? pstate.gameDefaults[productId] : undefined;
+	ui.update({
+		config: currentConfig(),
+		status: mainStatus,
+		overlayOpen,
+		inGame: isActiveGamePath(location.pathname),
+		layoutMap,
+		profiles: pstate.profiles.map((p) => ({ id: p.id, name: p.name })),
 		activeProfileId,
-		productId,
-		slug,
-		gameName,
-		gameImageUrl,
-		contextDefaultProfileId,
-		contextScope,
-	};
-	window.postMessage(lastResolvedPayload, '*');
+		gameName: game?.name || null,
+		gameImageUrl: game?.imageUrl ?? '',
+		contextDefaultProfileId: gameDefault ?? pstate.globalDefaultProfileId,
+		contextScope: gameDefault ? 'game' : 'global',
+		toast,
+	});
 }
 
-/** Best-effort auto-load toast: posted on a NAVIGATION into a game default. */
-function postToast(profileName: string, gameName: string): void {
-	window.postMessage({ __padmonk: 'toast', kind: 'profile-loaded', profileName, gameName }, '*');
+/** Push resolved runtime config to MAIN and refresh the UI. */
+function publish(enableAnyway = false): void {
+	if (!pstate || tornDown) return;
+	const cfg = currentConfig();
+	postToMain({
+		kind: 'config',
+		config: { ...cfg, unlockCombo: effectiveUnlockCombo(cfg), profileId: activeProfileId },
+		enableAnyway,
+	});
+	render();
 }
 
-// HANDSHAKE (fixes the dynamic-import race): the MAIN-world inject coordinator
-// registers its `message` listener asynchronously (CRXJS loads it via dynamic
-// import), so a single proactive post can land before MAIN is listening.
-// Post asset URLs immediately, and reply to `hello` pings with assets plus
-// `lastResolvedPayload` once worker authority has resolved.
-postAssets();
+function setOverlay(open: boolean): void {
+	if (!isTopFrame || overlayOpen === open) return;
+	if (!open) sliderDispatcher.flushAll();
+	overlayOpen = open;
+	postToMain({ kind: 'overlay', open });
+	render();
+}
 
-/** Send one narrow durable mutation. Reply is acknowledgement only; resolve reads authority. */
-async function mutateDurable(command: ProfilesMutationCommand): Promise<boolean> {
-	const response = await mutateProfiles(command);
-	if (!response.ok) {
-		console.error('padmonk: bridge profiles mutation failed:', response.error);
+// --- Resolution ------------------------------------------------------------------
+/** Resolve this document's profile for the live route (synchronous, no IPC). */
+function resolve(isNavigation: boolean): void {
+	if (!pstate || tornDown) return;
+	const ref = gameRefFromPath(location.pathname);
+	const nextProductId = ref?.productId ?? null;
+	const enteredNewGame = isNavigation && nextProductId !== null && nextProductId !== productId;
+	productId = nextProductId;
+	slug = ref?.slug ?? null;
+	const override =
+		explicitPick && explicitPick.productId === productId ? explicitPick.profileId : null;
+	if (explicitPick && !override) explicitPick = null;
+	activeProfileId = resolveProfileId(pstate, productId, override);
+	syncMetadataCapture();
+	publish();
+
+	if (enteredNewGame && productId && pstate.gameDefaults[productId] === activeProfileId) {
+		const profileName = pstate.profiles.find((p) => p.id === activeProfileId)?.name ?? '';
+		const gameName = pstate.seenGames[productId]?.name || gameNameFromTitle('', slug ?? '');
+		toast = { id: ++toastSeq, profileName, gameName };
+		render();
+	}
+}
+
+let initRetry: ReturnType<typeof setTimeout> | null = null;
+async function initialize(): Promise<void> {
+	try {
+		adopt(await readProfilesAuthority());
+		resolve(false);
+	} catch (error) {
+		if (isInvalidated(error)) return teardown();
+		console.error('padmonk: bridge initialization failed:', error);
+		if (!tornDown) initRetry = setTimeout(() => void initialize(), 1000);
+	}
+}
+
+/** Send one narrow durable mutation and adopt the committed authority it returns. */
+async function mutate(command: ProfilesMutationCommand): Promise<boolean> {
+	try {
+		const response = await mutateProfiles(command);
+		if (!response.ok) {
+			console.error('padmonk: bridge profiles mutation failed:', response.error);
+			await rollback();
+			return false;
+		}
+		if (adopt(response.state)) resolve(false);
+		return true;
+	} catch (error) {
+		if (isInvalidated(error)) {
+			teardown();
+			return false;
+		}
+		// e.g. the worker restarted mid-request: roll optimistic state back.
+		console.error('padmonk: bridge profiles mutation failed:', error);
+		await rollback();
 		return false;
 	}
-	return true;
 }
 
-/**
- * Core per-frame/document resolution routine. Called on init, navigation, and
- * durable profiles-store changes. Resolves which profile this document should use,
- * persists the resolved TabProfile to storage.session, captures the game name
- * into the durable seen-games registry, and posts the resolved payload to MAIN.
- *
- * `isNavigation` distinguishes a nav from init/store so the auto-load toast only
- * fires when we NAVIGATE into a new game (not on initial load or a store edit).
- */
-/**
- * Abort a resolve whose immutable route stamp no longer matches the live SPA
- * location. Cancels any metadata session still bound to the stale stamp and
- * queues a fresh resolve for the new route.
- */
-function abortStaleRouteResolve(routePathname: string, routeProductId: string | null): boolean {
-	const livePath = location.pathname;
-	const liveProductId = gameRefFromPath(livePath)?.productId ?? null;
-	if (livePath === routePathname && liveProductId === routeProductId) return false;
-	// Stale stamp: never publish old product with current path.
+// --- Trusted actions -------------------------------------------------------------
+async function setDurableEnabled(enabled: boolean, enableAnyway: boolean): Promise<void> {
+	if (!pstate) return;
+	// Optimistic: MAIN reacts on this keypress/click; the worker commit follows.
+	const intent = { seq: ++enabledIntentSeq, enabled };
+	enabledIntent = intent;
+	pstate = withIntent(pstate);
+	publish(enableAnyway);
+	const committed = await mutate({ type: 'update-globals', patch: { enabled } });
+	if (enabledIntent !== intent) return; // a newer toggle owns the outcome
+	enabledIntent = null;
+	if (!committed) await rollback();
+}
+
+async function toggle(): Promise<void> {
+	if (!pstate) return;
+	const decision = decideToggle(pstate.globals.enabled, {
+		inNativeEpoch: mainStatus?.inNativeEpoch ?? false,
+		autoSuppressed: mainStatus?.nativeSuppressed ?? false,
+	});
+	if (decision.persistEnabled === null) publish(decision.enableAnyway);
+	else await setDurableEnabled(decision.persistEnabled, decision.enableAnyway);
+}
+
+async function enableAnyway(): Promise<void> {
+	if (!pstate) return;
+	if (pstate.globals.enabled) publish(true);
+	else await setDurableEnabled(true, true);
+}
+
+function selectProfile(profileId: string): void {
+	if (!pstate || !pstate.profiles.some((p) => p.id === profileId)) return;
+	explicitPick = { profileId, productId };
+	resolve(false);
+}
+
+async function saveAsDefault(): Promise<void> {
+	if (!pstate || !pstate.profiles.some((p) => p.id === activeProfileId)) return;
+	await mutate(
+		productId
+			? { type: 'set-game-default', productId, profileId: activeProfileId }
+			: { type: 'set-global-default', profileId: activeProfileId },
+	);
+}
+
+async function startProfilePatch(entry: QueuedProfilePatch): Promise<void> {
+	inFlightProfilePatches = [...inFlightProfilePatches, entry];
+	try {
+		await mutate({ type: 'update-profile', id: entry.profileId, patch: entry.patch });
+	} finally {
+		inFlightProfilePatches = inFlightProfilePatches.filter((pending) => pending !== entry);
+		if (committedState && !tornDown) {
+			pstate = applyOptimistic(committedState);
+			resolve(false);
+		}
+	}
+}
+
+function targetLiveProfileId(): string | null {
+	if (!pstate) return null;
+	if (pstate.profiles.some((p) => p.id === activeProfileId)) return activeProfileId;
+	return resolveProfileId(pstate, productId, null);
+}
+
+function onAimSlider(key: AimSettingKey, raw: string, terminal: boolean): void {
+	const profileId = targetLiveProfileId();
+	if (!profileId || !committedState) return;
+	const value = aimConfigValue(key, raw);
+	const group = sliderPatchKey(profileId, key);
+	if (currentConfig()[key] !== value) {
+		const entry: QueuedProfilePatch = { profileId, patch: { [key]: value } };
+		pendingSliderPatches.set(group, entry);
+		pstate = applyOptimistic(committedState);
+		publish();
+		sliderDispatcher.schedule(group, entry);
+	}
+	if (terminal) sliderDispatcher.flush(group);
+}
+
+function onAimNumber(key: AimSettingKey, raw: string): void {
+	const profileId = targetLiveProfileId();
+	if (!profileId || !committedState) return;
+	cancelPendingSliderPatch(pendingSliderPatches, sliderDispatcher, profileId, key);
+	const value = aimConfigValue(key, raw);
+	if (currentConfig()[key] === value) return;
+	const entry: QueuedProfilePatch = { profileId, patch: { [key]: value } };
+	pstate = applyOptimistic(updateProfile(committedState, profileId, entry.patch));
+	publish();
+	void startProfilePatch(entry);
+}
+
+function onAimToggle(key: 'invertY' | 'rawMouseInput', value: boolean): void {
+	const profileId = targetLiveProfileId();
+	if (!profileId || !committedState) return;
+	if (currentConfig()[key] === value) return;
+	const entry: QueuedProfilePatch = { profileId, patch: { [key]: value } };
+	pstate = applyOptimistic(updateProfile(committedState, profileId, entry.patch));
+	publish();
+	void startProfilePatch(entry);
+}
+
+function openOptions(): void {
+	try {
+		void chrome.runtime
+			.sendMessage({ __padmonk: 'open-options' })
+			.then((response: unknown) => {
+				if (
+					response &&
+					typeof response === 'object' &&
+					(response as { ok?: unknown }).ok === false
+				) {
+					console.error(
+						'padmonk: open-options failed:',
+						(response as { error?: unknown }).error ?? 'unknown error',
+					);
+					return;
+				}
+				setOverlay(false);
+			})
+			.catch((error: unknown) => {
+				if (isInvalidated(error)) teardown();
+			});
+	} catch (error) {
+		if (isInvalidated(error)) teardown();
+	}
+}
+
+// --- Passive metadata capture (top frame) ----------------------------------------
+const metadataCapture = new GameMetadataCapture({
+	document,
+	read: async (id) => {
+		if (!pstate) adopt(await readProfilesAuthority());
+		return pstate?.seenGames[id];
+	},
+	commit: (id, observation) => mutate({ type: 'observe-seen-game', productId: id, observation }),
+	isRouteLive: (route) =>
+		location.pathname === route.pathname &&
+		(gameRefFromPath(location.pathname)?.productId ?? null) === route.productId,
+});
+
+let cardPrimeTimers: ReturnType<typeof setTimeout>[] = [];
+let lastKeyPrimeAt = 0;
+
+function clearCardPrimeTimers(): void {
+	for (const timer of cardPrimeTimers) clearTimeout(timer);
+	cardPrimeTimers = [];
+}
+
+function primeVisibleCards(): void {
 	if (
-		metadataRouteKey != null &&
-		(routeProductId == null || metadataKey(routePathname, routeProductId) === metadataRouteKey)
+		tornDown ||
+		!isTopFrame ||
+		!detectGameSurface(location.href) ||
+		isActiveGamePath(location.pathname)
 	) {
-		cancelMetadataSession();
+		return;
 	}
-	scheduleResolve(true);
-	return true;
-}
-
-async function resolveAndPost(isNavigation: boolean, resolutionGeneration: number): Promise<void> {
-	// Immutable route stamp captured at resolve start — never re-read path for
-	// product identity mid-flight; only revalidate against live location.
-	const routePathname = location.pathname;
-	const ref = gameRefFromPath(routePathname);
-	const nextProductId = ref?.productId ?? null;
-	const nextSlug = ref?.slug ?? null;
-	const enteredNewGame = isNavigation && nextProductId != null && nextProductId !== productId;
-
-	const fresh = await readProfilesAuthority();
-	if (abortStaleRouteResolve(routePathname, nextProductId)) return;
-
-	// Explicit choice survives same-document SPA navigation only. A full reload
-	// gets a new token, ignores stale session data, then overwrites it below.
-	const tab = tabId != null && frameId != null ? await readTabProfile(tabId, frameId) : null;
-	if (abortStaleRouteResolve(routePathname, nextProductId)) return;
-	const override = explicitOverrideForDocument(tab, documentToken, nextProductId);
-	const resolvedId = resolveProfileId(fresh, nextProductId, override);
-	// Carry explicit:true forward ONLY when this tab's explicit pick was actually
-	// honored for this game (override present AND still resolvable). Otherwise the
-	// record is auto-resolved — non-sticky.
-	const explicit = override != null && resolvedId === override;
-
-	// A newer explicit selection owns this tab. Do not let stale resolution publish
-	// or write over it after storage awaits.
-	if (!selectionCoordinator.canCommitResolution(resolutionGeneration)) return;
-	if (abortStaleRouteResolve(routePathname, nextProductId)) return;
-
-	// Publish the freshly-resolved context to module scope. Everything below this
-	// point uses the LOCALS (nextProductId/nextSlug/resolvedId), not the module
-	// vars, so a concurrent set-active-profile can't tear this run's writes.
-	setProfilesState(fresh);
-	productId = nextProductId;
-	slug = nextSlug;
-	activeProfileId = resolvedId;
-
-	// Persist this frame's resolved record. Child frames use independent keys,
-	// so they cannot replace the top document's explicit selection.
-	if (
-		tabId != null &&
-		frameId != null &&
-		selectionCoordinator.canCommitResolution(resolutionGeneration)
-	) {
-		await queueTabWrite(tabId, frameId, {
-			productId: nextProductId,
-			slug: nextSlug,
-			profileId: resolvedId,
-			documentToken,
-			explicit,
-		});
-		if (abortStaleRouteResolve(routePathname, nextProductId)) return;
-		if (!selectionCoordinator.canCommitResolution(resolutionGeneration)) return;
-	}
-
-	// Identity-bound metadata: use the resolve stamp (not a re-read of location)
-	// so we never combine current path with an old product id.
-	if (abortStaleRouteResolve(routePathname, nextProductId)) return;
-	syncMetadataSession(routePathname, nextProductId);
-	postResolved();
-
-	// Auto-load toast only when navigation enters a game with a per-game default.
-	if (enteredNewGame && nextProductId && fresh.gameDefaults[nextProductId] === resolvedId) {
-		const profileName = fresh.profiles.find((p) => p.id === resolvedId)?.name ?? '';
-		const gameName = fresh.seenGames[nextProductId]?.name ?? gameNameFromTitle('', nextSlug ?? '');
-		postToast(profileName, gameName);
+	for (const card of extractCatalogCardsFromDocument(document)) {
+		metadataCapture.prime(card.productId, card);
 	}
 }
 
-// MAIN-to-isolated fallback. Page scripts can spoof this channel, so it accepts
-// only exact narrow shapes; profile references are revalidated from fresh state.
-let onWindowMessage: ((e: MessageEvent) => void) | null = (e: MessageEvent): void => {
-	if (tornDown) return;
-	if (e.source !== window) return;
-	const command = parseMainBridgeCommand(e.data);
-	if (!command) return;
+function scheduleHomeCardPrimes(): void {
+	clearCardPrimeTimers();
+	primeVisibleCards();
+	// Home/Library cards hydrate asynchronously after document_start.
+	cardPrimeTimers = [500, 2000, 5000].map((ms) => setTimeout(primeVisibleCards, ms));
+}
 
-	switch (command.type) {
-		case 'hello':
-			postAssets();
-			if (lastResolvedPayload !== null) {
-				window.postMessage(lastResolvedPayload, '*');
-			}
+function syncMetadataCapture(): void {
+	const surface = detectGameSurface(location.href);
+	if (!isTopFrame || !surface) {
+		clearCardPrimeTimers();
+		metadataCapture.cancel();
+		return;
+	}
+	if (!productId) {
+		metadataCapture.cancel();
+		scheduleHomeCardPrimes();
+		return;
+	}
+	clearCardPrimeTimers();
+	const ctx = gameContextFromUrl(location.href);
+	const pathLocale = ctx?.productId === productId ? ctx.locale : undefined;
+	metadataCapture.enter({
+		pathname: location.pathname,
+		productId,
+		surface,
+		slug: ctx?.productId === productId ? (ctx.slug ?? '') : '',
+		locale:
+			surface === 'play-preview'
+				? resolvePlayPreviewLocale(pathLocale, document.documentElement?.lang, navigator.language)
+				: pathLocale,
+	});
+}
+
+// --- MAIN channel (read-only status + diagnostics replies) ------------------------
+const pendingDiagnostics = new Map<string, (snapshot: MainDiagnosticsSnapshot | null) => void>();
+
+const onWindowMessage = (event: MessageEvent): void => {
+	if (event.source !== window || tornDown) return;
+	const message = parseFromMain(event.data);
+	if (!message) return;
+	switch (message.kind) {
+		case 'ready':
+			// The first channel wins for this document: a page script replaying or
+			// forging `ready` must never redirect the established MAIN channel.
+			if (!acceptMainChannel(mainChannel, message.channel)) return;
+			mainChannel = message.channel;
+			publish();
+			if (overlayOpen) postToMain({ kind: 'overlay', open: true });
 			return;
-		case 'set-enabled':
-			void setEnabledFromMain(command.enabled);
+		case 'status':
+			if (!acceptMainChannel(mainChannel, message.channel)) return;
+			mainChannel = message.channel;
+			mainStatus = message.status;
+			render();
 			return;
-		case 'set-active-profile':
-			void selectProfileFromMain(command.profileId);
+		case 'diagnostics': {
+			if (message.channel !== mainChannel) return;
+			// Malformed (possibly forged) replies never settle a request early;
+			// the timeout reports null if no valid snapshot arrives.
+			const snapshot = parseMainDiagnosticsSnapshot(message.snapshot);
+			if (snapshot) pendingDiagnostics.get(message.requestId)?.(snapshot);
 			return;
-		case 'save-as-default':
-			void saveDefaultFromMain();
-			return;
-		case 'open-options':
-			openOptionsFromMain();
-			return;
+		}
 	}
 };
 window.addEventListener('message', onWindowMessage);
+cleanups.push(() => window.removeEventListener('message', onWindowMessage));
 
-async function selectProfileFromMain(profileId: string): Promise<void> {
-	try {
-		// Read fresh authority before accepting page-world profile input. A removed or
-		// stale profile must not become a sticky session override.
-		const fresh = await readProfilesAuthority();
-		if (tornDown || !fresh.profiles.some((profile) => profile.id === profileId)) return;
-		const ref = gameRefFromPath(location.pathname);
-		selectionCoordinator.recordExplicitSelection();
-		setProfilesState(fresh);
-		activeProfileId = profileId;
-		productId = ref?.productId ?? null;
-		slug = ref?.slug ?? null;
-		if (tabId != null && frameId != null) {
-			await queueTabWrite(tabId, frameId, {
-				productId,
-				slug,
-				profileId,
-				documentToken,
-				explicit: true,
-			});
-		}
-		postResolved();
-		// Reconcile any concurrent route/storage update without allowing it to replace
-		// this explicit pick with a stale generation.
-		scheduleResolve(false);
-	} catch (error: unknown) {
-		if (isExtensionContextInvalidated(error)) {
-			teardownOnInvalidation();
-			return;
-		}
-		console.error('padmonk: bridge profile selection failed:', error);
-	}
-}
-
-async function saveDefaultFromMain(): Promise<void> {
-	try {
-		const fresh = await readProfilesAuthority();
-		if (tornDown || !fresh.profiles.some((profile) => profile.id === activeProfileId)) return;
-		const ref = gameRefFromPath(location.pathname);
-		const command: ProfilesMutationCommand = ref
-			? { type: 'set-game-default', productId: ref.productId, profileId: activeProfileId }
-			: { type: 'set-global-default', profileId: activeProfileId };
-		await mutateDurable(command);
-		await scheduleResolve(false);
-	} catch (error: unknown) {
-		if (isExtensionContextInvalidated(error)) {
-			teardownOnInvalidation();
-			return;
-		}
-		console.error('padmonk: bridge save-default failed:', error);
-	}
-}
-
-function openOptionsFromMain(): void {
-	try {
-		void chrome.runtime?.sendMessage?.({ __padmonk: 'open-options' });
-	} catch {
-		/* service worker unavailable */
-	}
-}
-
-async function setEnabledFromMain(enabled: boolean): Promise<void> {
-	// MAIN may have applied optimistic durable intent. Always reread and repost
-	// worker authority after settlement, including rejected persistence, to roll it back.
-	await mutateDurable({
-		type: 'update-globals',
-		patch: { enabled },
-	});
-	await scheduleResolve(false);
-}
-
-/**
- * Acquire this tab's id from the service worker (sender.tab.id is only knowable
- * there). Also learns top-frame refresh context before the first resolve so
- * background refresh never touches lastSeen. Promise form, guarded: if
- * chrome.runtime / sendMessage is unavailable or the worker doesn't answer,
- * tabId stays null and session reads/writes no-op gracefully.
- */
-async function acquireTabId(): Promise<void> {
-	// Worker may still be starting while a temporary tab reaches document_start.
-	// Retry boundedly, but never classify a hinted document as normal on failure.
-	const attempts = refreshHintedAtDocumentStart ? 3 : 1;
-	for (let attempt = 0; attempt < attempts; attempt += 1) {
-		try {
-			const res = (await chrome.runtime?.sendMessage?.({ __padmonk: 'whoami' })) as
-				| { tabId?: number | null; frameId?: number | null; refresh?: unknown }
-				| undefined;
-			tabId = typeof res?.tabId === 'number' ? res.tabId : null;
-			frameId = typeof res?.frameId === 'number' ? res.frameId : null;
-			// Refresh context is top-frame only; child frames never receive it.
-			const nextRefresh =
-				frameId === 0 && isWhoamiRefreshContext(res?.refresh) ? res.refresh : null;
-			if (nextRefresh) {
-				if (
-					!refreshContext ||
-					refreshContext.jobId !== nextRefresh.jobId ||
-					refreshContext.attemptSurface !== nextRefresh.attemptSurface
-				) {
-					refreshContext = nextRefresh;
-					resetRefreshTracking();
-				}
-				refreshClassification = refreshHintedAtDocumentStart ? 'confirmed' : 'not-hinted';
-				return;
-			}
-			if (!refreshHintedAtDocumentStart) {
-				refreshContext = null;
-				return;
-			}
-		} catch {
-			if (!refreshHintedAtDocumentStart) {
-				tabId = null;
-				frameId = null;
-				refreshContext = null;
-				return;
-			}
-		}
-		if (attempt + 1 < attempts) await new Promise<void>((resolve) => setTimeout(resolve, 250));
-	}
-	// Hinted-but-unconfirmed means no session, no metadata sampling, no mutation.
-	refreshContext = null;
-	refreshClassification = refreshHintedAtDocumentStart ? 'failed' : 'not-hinted';
-}
-
-// Initial load: learn our tabId (+ optional refresh context) first so the
-// resolved TabProfile can be keyed and refresh never touches lastSeen.
-// Either branch still resolves so MAIN gets a config.
-void acquireTabId().then(
-	() => scheduleResolve(false),
-	() => scheduleResolve(false),
-);
-
-// Navigation watch: Xbox is an SPA and the bridge loads once. React immediately
-// to pathname changes and re-learn whoami so multi-surface refresh attempts pick
-// up the new attemptSurface.
-unsubscribeNav = watchSpaNavigation(
-	() => {
-		if (tornDown) return;
-		void acquireTabId().then(
-			() => scheduleResolve(true),
-			() => scheduleResolve(true),
-		);
-	},
-	{ getKey: (t) => t.location.pathname },
-);
-
-// Store-change watch: any Options/popup edit re-resolves this tab and re-posts.
-// resolveAndPost reads fresh state itself, so we ignore the callback's argument.
-unsubscribeProfiles = onProfilesChanged(() => scheduleResolve(false));
-
-// Local-only diagnostics request from Popup ("Copy diagnostics").
 let diagnosticsSeq = 0;
 function requestMainDiagnostics(timeoutMs = 500): Promise<MainDiagnosticsSnapshot | null> {
-	return new Promise((resolve) => {
+	return new Promise((resolveSnapshot) => {
 		const requestId = `diag-${Date.now()}-${++diagnosticsSeq}`;
-		let settled = false;
-		const cleanup = (): void => {
-			window.removeEventListener('message', onMessage);
-			clearTimeout(timer);
-		};
-		const finish = (result: MainDiagnosticsSnapshot | null): void => {
-			if (settled) return;
-			settled = true;
-			cleanup();
-			resolve(result);
-		};
-		const onMessage = (event: MessageEvent): void => {
-			if (event.source !== window) return;
-			const data = event.data as Record<string, unknown> | null;
-			if (!data || data.__padmonk !== DIAGNOSTICS_SNAPSHOT || data.requestId !== requestId) {
-				return;
-			}
-			finish(parseMainDiagnosticsSnapshot(data.snapshot));
-		};
 		const timer = setTimeout(() => finish(null), timeoutMs);
-		window.addEventListener('message', onMessage);
-		window.postMessage({ __padmonk: GET_DIAGNOSTICS, requestId }, '*');
+		function finish(snapshot: MainDiagnosticsSnapshot | null): void {
+			clearTimeout(timer);
+			pendingDiagnostics.delete(requestId);
+			resolveSnapshot(snapshot);
+		}
+		pendingDiagnostics.set(requestId, finish);
+		postToMain({ kind: 'get-diagnostics', requestId });
 	});
 }
 
-function buildTabDiagnosticsReport(main: MainDiagnosticsSnapshot | null): TabDiagnosticsSnapshot {
-	const cfg =
-		pstate && activeProfileId
-			? projectProfileConfig(pstate, activeProfileId)
-			: normalizeConfig(undefined);
-	const activeProfileName =
-		pstate?.profiles.find((p) => p.id === activeProfileId)?.name ??
-		pstate?.profiles[0]?.name ??
-		'Default';
+function tabDiagnostics(main: MainDiagnosticsSnapshot | null): TabDiagnosticsSnapshot {
+	const config = currentConfig();
 	let extensionVersion = 'unknown';
 	try {
 		extensionVersion = chrome.runtime?.getManifest?.().version ?? 'unknown';
 	} catch {
-		extensionVersion = 'unknown';
+		/* keep unknown */
 	}
 	const { host, pathname } = sanitizeDiagnosticsPath({
 		host: location.host,
@@ -870,37 +539,165 @@ function buildTabDiagnosticsReport(main: MainDiagnosticsSnapshot | null): TabDia
 		host,
 		pathname,
 		productId,
-		activeProfileName,
-		durableEnabled: cfg.enabled,
-		showHud: cfg.showHud,
-		lockPointerOnClick: cfg.lockPointerOnClick,
-		locale: cfg.locale,
-		toggleCombo: comboLabel(cfg.toggleCombo, 'en'),
-		helpCombo: comboLabel(cfg.helpCombo, 'en'),
+		activeProfileName:
+			pstate?.profiles.find((p) => p.id === activeProfileId)?.name ??
+			pstate?.profiles[0]?.name ??
+			'Default',
+		durableEnabled: config.enabled,
+		showHud: config.showHud,
+		lockPointerOnClick: config.lockPointerOnClick,
+		locale: config.locale,
+		toggleCombo: comboLabel(config.toggleCombo, 'en'),
+		helpCombo: comboLabel(config.helpCombo, 'en'),
+		unlockCombo: comboLabel(resolveUnlockCombo(config.unlockCombo, supportsKeyboardLock()), 'en'),
 		main,
 	};
 }
 
-let runtimeMessageListener:
-	| ((
-			msg: unknown,
-			sender: chrome.runtime.MessageSender,
-			sendResponse: (response?: unknown) => void,
-	  ) => boolean | void)
-	| null = null;
-
-try {
-	runtimeMessageListener = (msg, sender, sendResponse) => {
-		const record = msg as { __padmonk?: unknown } | null;
-		if (!record || record.__padmonk !== GET_DIAGNOSTICS) return;
-		if (sender.id !== chrome.runtime?.id) return;
-		void requestMainDiagnostics().then(
-			(main) => sendResponse(buildTabDiagnosticsReport(main)),
-			() => sendResponse(buildTabDiagnosticsReport(null)),
-		);
+// Popup requests (chrome.tabs.sendMessage with frameId 0 reaches the top frame only).
+const onRuntimeMessage = (
+	message: unknown,
+	sender: chrome.runtime.MessageSender,
+	sendResponse: (response?: unknown) => void,
+): boolean | void => {
+	const kind = (message as { __padmonk?: unknown } | null)?.__padmonk;
+	if (tornDown || sender.id !== chrome.runtime?.id) return;
+	if (kind === TAB_STATE) {
+		const state: TabState = { productId, slug, activeProfileId: activeProfileId || null };
+		sendResponse(state);
+		return;
+	}
+	if (kind === GET_DIAGNOSTICS) {
+		void requestMainDiagnostics().then((main) => sendResponse(tabDiagnostics(main)));
 		return true;
-	};
-	chrome.runtime?.onMessage?.addListener?.(runtimeMessageListener);
+	}
+};
+try {
+	chrome.runtime.onMessage.addListener(onRuntimeMessage);
+	cleanups.push(() => chrome.runtime.onMessage.removeListener(onRuntimeMessage));
 } catch {
 	/* chrome.runtime unavailable */
 }
+
+// --- Wiring --------------------------------------------------------------------------
+let syncingAuthority = false;
+async function syncAuthority(): Promise<void> {
+	if (tornDown || syncingAuthority || !pstate) return;
+	syncingAuthority = true;
+	try {
+		const next = await readProfilesAuthority();
+		const prevRevision = pstate?.revision ?? -1;
+		if (adopt(next) && next.revision > prevRevision) resolve(false);
+	} catch (error) {
+		if (isInvalidated(error)) teardown();
+	} finally {
+		syncingAuthority = false;
+	}
+}
+const onVisibilitySync = (): void => {
+	if (document.visibilityState === 'visible') void syncAuthority();
+};
+const onFocusSync = (): void => {
+	void syncAuthority();
+};
+document.addEventListener('visibilitychange', onVisibilitySync);
+window.addEventListener('focus', onFocusSync);
+cleanups.push(() => {
+	document.removeEventListener('visibilitychange', onVisibilitySync);
+	window.removeEventListener('focus', onFocusSync);
+});
+
+cleanups.push(
+	installShortcuts({
+		combos: () => {
+			if (!pstate) return null;
+			const cfg = currentConfig();
+			return {
+				toggleCombo: cfg.toggleCombo,
+				helpCombo: cfg.helpCombo,
+				unlockCombo: effectiveUnlockCombo(cfg),
+			};
+		},
+		onToggle: () => void toggle(),
+		onHelp: () => {
+			// Child frames have no overlay: let the key through instead of eating it.
+			if (!isTopFrame) return false;
+			setOverlay(!overlayOpen);
+			return true;
+		},
+		onUnlock: () => {
+			if (!mainStatus?.pointerLocked || mainStatus.yieldingToSite) return false;
+			postToMain({ kind: 'release-pointer-lock' });
+			return true;
+		},
+		onEscape: () =>
+			handleOverlayEscape(
+				overlayOpen,
+				() => ui?.dismissNested() ?? false,
+				() => setOverlay(false),
+			),
+	}),
+);
+cleanups.push(watchSpaNavigation(() => resolve(true), { getKey: (t) => t.location.pathname }));
+cleanups.push(
+	onProfilesChanged((next, info) => {
+		// A storage wipe/reseed restarts revisions: adopt it unconditionally.
+		if (adopt(next, info.reset)) resolve(false);
+	}),
+);
+if (isTopFrame) {
+	const onCardInteraction = (event: Event): void => {
+		if (!event.isTrusted || !detectGameSurface(location.href)) return;
+		const card = extractClickedCardMetadata(event.target);
+		if (card) metadataCapture.prime(card.productId, card);
+	};
+	const onBrowseKey = (event: KeyboardEvent): void => {
+		if (!event.isTrusted || productId || !detectGameSurface(location.href)) return;
+		const now = Date.now();
+		if (now - lastKeyPrimeAt < 500) return;
+		lastKeyPrimeAt = now;
+		primeVisibleCards();
+	};
+	document.addEventListener('click', onCardInteraction, { capture: true, passive: true });
+	document.addEventListener('focusin', onCardInteraction, { capture: true, passive: true });
+	document.addEventListener('keydown', onBrowseKey, { capture: true, passive: true });
+	cleanups.push(() => {
+		document.removeEventListener('click', onCardInteraction, { capture: true });
+		document.removeEventListener('focusin', onCardInteraction, { capture: true });
+		document.removeEventListener('keydown', onBrowseKey, { capture: true });
+	});
+	cleanups.push(
+		subscribeKeyboardLayout((map) => {
+			layoutMap = map;
+			render();
+		}),
+	);
+}
+
+// Extension reload/uninstall invalidates this world; no event announces it, so
+// probe cheaply and tear everything down (including MAIN) once it happens.
+const invalidationProbe = setInterval(() => {
+	if (isInvalidated()) teardown();
+}, 2000);
+
+function teardown(): void {
+	if (tornDown) return;
+	sliderDispatcher.flushAll();
+	postToMain({ kind: 'teardown' });
+	tornDown = true;
+	clearInterval(invalidationProbe);
+	if (initRetry !== null) clearTimeout(initRetry);
+	clearCardPrimeTimers();
+	metadataCapture.cancel();
+	for (const settle of [...pendingDiagnostics.values()]) settle(null);
+	for (const cleanup of cleanups.splice(0)) {
+		try {
+			cleanup();
+		} catch {
+			/* context may already be gone */
+		}
+	}
+	ui?.destroy();
+}
+
+void initialize();

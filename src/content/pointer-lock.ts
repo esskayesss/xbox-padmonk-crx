@@ -7,8 +7,11 @@
 export interface PointerLockEnv {
 	getPointerLockElement(): Element | null;
 	getLockTarget?(): Element | null;
-	requestPointerLock(options?: { unadjustedMovement?: boolean }): Promise<void> | void;
+	requestPointerLock(unadjusted?: boolean): Promise<void> | void;
 	exitPointerLock(): void;
+	isFullscreen?(): boolean;
+	lockEscapeKey?(): Promise<void> | void;
+	unlockKeyboard?(): void;
 	now(): number;
 	setTimeout(fn: () => void, ms: number): ReturnType<typeof setTimeout>;
 	clearTimeout(id: ReturnType<typeof setTimeout>): void;
@@ -17,6 +20,10 @@ export interface PointerLockEnv {
 export interface PointerLockCoordinatorOptions {
 	/** Live eligibility check (enabled && lockPointerOnClick && !overlayOpen && !blockingDialog). */
 	canRequestLock(): boolean;
+	/** Whether Escape is locked in fullscreen (defaults to true). */
+	shouldLockEscape?(): boolean;
+	/** Whether to request raw unaccelerated movement (`unadjustedMovement: true`) when locking pointer. */
+	useRawMouseInput?(): boolean;
 	/** Delay before requesting lock after user click, allowing page handlers to settle (default: 150ms). */
 	deferMs?: number;
 	/** Cooldown duration after pointerlockerror or rejection (default: 2000ms). */
@@ -24,14 +31,9 @@ export interface PointerLockCoordinatorOptions {
 	env?: PointerLockEnv;
 }
 
-export interface PointerLockDiagnostics {
-	locked: boolean;
-	ownsLock: boolean;
-	lockTargetTag: string | null;
-	lockRequestCount: number;
-	lockErrorCount: number;
-	lastLockError: string | null;
-}
+import type { PointerLockDiagnostics } from '../shared/diagnostics';
+
+export type { PointerLockDiagnostics };
 
 export interface PointerLockCoordinator {
 	/** Schedule a deferred lock attempt (runs after page pointerup/click + settle window). */
@@ -40,6 +42,8 @@ export interface PointerLockCoordinator {
 	cancelPending(): void;
 	/** Sync ownership state on document pointerlockchange; returns whether any pointer lock is active. */
 	handlePointerLockChange(): boolean;
+	/** Re-sync Escape keyboard lock when fullscreen state changes. */
+	handleFullscreenChange(): void;
 	/** Record pointerlockerror and engage backoff window. */
 	handlePointerLockError(): void;
 	/** Exit pointer lock ONLY if Padmonk owns the current lock. */
@@ -48,20 +52,71 @@ export interface PointerLockCoordinator {
 	ownsLock(): boolean;
 	/** True when any element holds pointer lock (site-owned or Padmonk-owned). */
 	isLocked(): boolean;
+	/** True when the document is currently in JS-initiated fullscreen. */
+	isFullscreen(): boolean;
 	/** Local-only diagnostic counters and target state for bug reports. */
 	getDiagnostics(): PointerLockDiagnostics;
+}
+
+function isTopFrameWindow(): boolean {
+	try {
+		return window.top === window;
+	} catch {
+		return false;
+	}
 }
 
 function defaultEnv(): PointerLockEnv {
 	return {
 		getPointerLockElement: () => document.pointerLockElement,
 		getLockTarget: () => document.documentElement,
-		requestPointerLock: (options) =>
-			options
-				? (document.documentElement.requestPointerLock?.(options) as Promise<void> | void)
-				: (document.documentElement.requestPointerLock?.() as Promise<void> | void),
+		requestPointerLock: (unadjusted = false) => {
+			const target = document.documentElement;
+			if (!unadjusted) return target.requestPointerLock?.() as Promise<void> | void;
+			try {
+				const maybePromise = target.requestPointerLock?.({
+					unadjustedMovement: true,
+				} as PointerLockOptions) as Promise<void> | undefined;
+				if (isPromiseLike(maybePromise)) {
+					return maybePromise.catch((error: unknown) => {
+						const name = errorNameOf(error);
+						if (name === 'NotSupportedError' || name === 'TypeError') {
+							return target.requestPointerLock?.() as Promise<void> | void;
+						}
+						throw error;
+					});
+				}
+				return maybePromise;
+			} catch (error: unknown) {
+				const name = errorNameOf(error);
+				if (name === 'NotSupportedError' || name === 'TypeError') {
+					return target.requestPointerLock?.() as Promise<void> | void;
+				}
+				throw error;
+			}
+		},
 		exitPointerLock: () => {
 			document.exitPointerLock?.();
+		},
+		isFullscreen: () =>
+			(document.fullscreenElement ??
+				(document as Document & { webkitFullscreenElement?: Element | null })
+					.webkitFullscreenElement ??
+				null) !== null,
+		lockEscapeKey: () => {
+			if (!isTopFrameWindow()) return;
+			const nav = navigator as Navigator & {
+				keyboard?: { lock?: (keys: string[]) => Promise<void> | void };
+			};
+			if (!nav.keyboard?.lock) return Promise.reject(new Error('Unsupported'));
+			return nav.keyboard.lock(['Escape']);
+		},
+		unlockKeyboard: () => {
+			if (!isTopFrameWindow()) return;
+			const nav = navigator as Navigator & {
+				keyboard?: { unlock?: () => void };
+			};
+			nav.keyboard?.unlock?.();
 		},
 		now: () => performance.now(),
 		setTimeout: (fn, ms) => globalThis.setTimeout(fn, ms),
@@ -77,18 +132,12 @@ function isPromiseLike(value: unknown): value is Promise<void> {
 	);
 }
 
-function isNotSupportedError(error: unknown): boolean {
-	return (
-		typeof error === 'object' &&
-		error !== null &&
-		(error as { name?: unknown }).name === 'NotSupportedError'
-	);
-}
-
 function errorNameOf(error: unknown, fallback = 'Error'): string {
 	if (typeof error === 'object' && error !== null) {
 		const name = (error as { name?: unknown }).name;
-		if (typeof name === 'string' && name.trim().length > 0) return name.trim().slice(0, 80);
+		if (typeof name === 'string' && name.trim().length > 0 && name.trim() !== 'Error') {
+			return name.trim().slice(0, 80);
+		}
 	}
 	if (error instanceof Error && error.message.trim().length > 0) {
 		return error.message.trim().slice(0, 80);
@@ -107,9 +156,13 @@ export function createPointerLockCoordinator(
 	let pendingTimer: ReturnType<typeof setTimeout> | undefined;
 	let requestToken = 0;
 	let requestInFlight = false;
-	let awaitingOptionsFallback = false;
 	let exitRequestedWhileInFlight = false;
 	let ownLock = false;
+	let ownKeyboardLock = false;
+	let keyboardLockTimer: ReturnType<typeof setTimeout> | undefined;
+	let keyboardLockRetryTimer: ReturnType<typeof setTimeout> | undefined;
+	let keyboardLockToken = 0;
+	let lastKeyboardLockError: string | null = null;
 	let blockedUntil = -Infinity;
 	let lockRequestCount = 0;
 	let lockErrorCount = 0;
@@ -123,9 +176,90 @@ export function createPointerLockCoordinator(
 		}
 	}
 
+	function cancelKeyboardLockTimer(): void {
+		if (keyboardLockTimer !== undefined) {
+			env.clearTimeout(keyboardLockTimer);
+			keyboardLockTimer = undefined;
+		}
+		if (keyboardLockRetryTimer !== undefined) {
+			env.clearTimeout(keyboardLockRetryTimer);
+			keyboardLockRetryTimer = undefined;
+		}
+	}
+
+	function unlockOwnKeyboardLock(): void {
+		cancelKeyboardLockTimer();
+		keyboardLockToken += 1;
+		if (!ownKeyboardLock) return;
+		ownKeyboardLock = false;
+		try {
+			env.unlockKeyboard?.();
+		} catch {
+			/* ignore */
+		}
+	}
+
+	function requestEscapeKeyboardLock(token: number): void {
+		if (
+			token !== keyboardLockToken ||
+			!ownLock ||
+			!env.isFullscreen?.() ||
+			!(options.shouldLockEscape?.() ?? true)
+		) {
+			return;
+		}
+		ownKeyboardLock = true;
+		let locked: Promise<void> | void;
+		try {
+			locked = env.lockEscapeKey?.();
+		} catch (error: unknown) {
+			if (token === keyboardLockToken) {
+				ownKeyboardLock = false;
+				lastKeyboardLockError = errorNameOf(error);
+			}
+			return;
+		}
+		if (isPromiseLike(locked)) {
+			void locked.then(
+				() => {
+					if (token === keyboardLockToken) lastKeyboardLockError = null;
+				},
+				(error: unknown) => {
+					if (token === keyboardLockToken) {
+						ownKeyboardLock = false;
+						lastKeyboardLockError = errorNameOf(error);
+					}
+				},
+			);
+		} else {
+			lastKeyboardLockError = null;
+		}
+	}
+
+	function syncKeyboardLock(): void {
+		cancelKeyboardLockTimer();
+		if (!ownLock || !env.isFullscreen?.() || !(options.shouldLockEscape?.() ?? true)) {
+			unlockOwnKeyboardLock();
+			return;
+		}
+		if (!env.lockEscapeKey) return;
+		const token = ++keyboardLockToken;
+		// Defer one macrotask so this runs after page pointerlockchange handlers
+		// (e.g. play.xbox.com calling navigator.keyboard.unlock() on foreign locks),
+		// and re-assert once at 100ms in case React effects unlock asynchronously.
+		keyboardLockTimer = env.setTimeout(() => {
+			keyboardLockTimer = undefined;
+			requestEscapeKeyboardLock(token);
+		}, 0);
+		keyboardLockRetryTimer = env.setTimeout(() => {
+			keyboardLockRetryTimer = undefined;
+			requestEscapeKeyboardLock(token);
+		}, 100);
+	}
+
 	function engageBackoff(reason?: string): void {
+		unlockOwnKeyboardLock();
 		requestInFlight = false;
-		awaitingOptionsFallback = false;
 		exitRequestedWhileInFlight = false;
 		ownLock = false;
 		blockedUntil = env.now() + backoffMs;
@@ -147,32 +281,22 @@ export function createPointerLockCoordinator(
 		);
 	}
 
-	function runRequest(token: number, useOptions: boolean): void {
+	function runRequest(token: number): void {
 		let result: Promise<void> | void;
-		awaitingOptionsFallback = useOptions;
 		try {
-			result = useOptions
-				? env.requestPointerLock({ unadjustedMovement: true })
-				: env.requestPointerLock();
+			result = env.requestPointerLock(Boolean(options.useRawMouseInput?.()));
 		} catch (error: unknown) {
-			awaitingOptionsFallback = false;
 			if (token !== requestToken) return;
-			if (useOptions && isNotSupportedError(error)) {
-				runRequest(token, false);
-				return;
-			}
 			engageBackoff(errorNameOf(error));
 			return;
 		}
 
 		if (!isPromiseLike(result)) {
-			awaitingOptionsFallback = false;
 			return;
 		}
 
 		void result.then(
 			() => {
-				awaitingOptionsFallback = false;
 				if (exitRequestedWhileInFlight) {
 					exitRequestedWhileInFlight = false;
 					requestInFlight = false;
@@ -189,14 +313,10 @@ export function createPointerLockCoordinator(
 				if (token !== requestToken) return;
 				requestInFlight = false;
 				ownLock = isOwnElementLocked();
+				if (ownLock) syncKeyboardLock();
 			},
 			(error: unknown) => {
-				awaitingOptionsFallback = false;
 				if (token !== requestToken) return;
-				if (useOptions && isNotSupportedError(error)) {
-					runRequest(token, false);
-					return;
-				}
 				engageBackoff(errorNameOf(error));
 			},
 		);
@@ -206,12 +326,11 @@ export function createPointerLockCoordinator(
 		pendingTimer = undefined;
 		if (!canAttemptNow()) return;
 		requestInFlight = true;
-		awaitingOptionsFallback = false;
 		exitRequestedWhileInFlight = false;
 		attemptErrored = false;
 		lockRequestCount += 1;
 		const token = ++requestToken;
-		runRequest(token, true);
+		runRequest(token);
 	}
 
 	function scheduleDeferredLock(): void {
@@ -222,10 +341,10 @@ export function createPointerLockCoordinator(
 
 	function handlePointerLockChange(): boolean {
 		const locked = env.getPointerLockElement() !== null;
-		awaitingOptionsFallback = false;
 		if (locked) {
 			cancelPending();
 			if (exitRequestedWhileInFlight && isOwnElementLocked()) {
+				unlockOwnKeyboardLock();
 				exitRequestedWhileInFlight = false;
 				requestInFlight = false;
 				ownLock = false;
@@ -239,8 +358,10 @@ export function createPointerLockCoordinator(
 			if (requestInFlight && isOwnElementLocked()) {
 				ownLock = true;
 				requestInFlight = false;
+				syncKeyboardLock();
 			}
 		} else {
+			unlockOwnKeyboardLock();
 			requestToken += 1;
 			ownLock = false;
 			requestInFlight = false;
@@ -249,8 +370,11 @@ export function createPointerLockCoordinator(
 		return locked;
 	}
 
+	function handleFullscreenChange(): void {
+		syncKeyboardLock();
+	}
+
 	function handlePointerLockError(): void {
-		if (awaitingOptionsFallback) return;
 		cancelPending();
 		requestToken += 1;
 		const preserveSpecificReason = attemptErrored && lastLockError !== null;
@@ -259,6 +383,7 @@ export function createPointerLockCoordinator(
 
 	function exitOwnLock(): void {
 		cancelPending();
+		unlockOwnKeyboardLock();
 		if (requestInFlight) {
 			exitRequestedWhileInFlight = true;
 			requestToken += 1;
@@ -284,6 +409,8 @@ export function createPointerLockCoordinator(
 			lockRequestCount,
 			lockErrorCount,
 			lastLockError,
+			keyboardLocked: ownKeyboardLock,
+			lastKeyboardLockError,
 		};
 	}
 
@@ -291,10 +418,12 @@ export function createPointerLockCoordinator(
 		scheduleDeferredLock,
 		cancelPending,
 		handlePointerLockChange,
+		handleFullscreenChange,
 		handlePointerLockError,
 		exitOwnLock,
 		ownsLock: () => ownLock,
 		isLocked: () => env.getPointerLockElement() !== null,
+		isFullscreen: () => Boolean(env.isFullscreen?.()),
 		getDiagnostics,
 	};
 }

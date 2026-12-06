@@ -3,6 +3,7 @@ import { DEFAULT_CONFIG, normalizeConfig } from '../src/core/config';
 import { clearInputs, clearMouseAim, createGamepadState } from '../src/core/gamepad-state';
 import { step } from '../src/core/mapper';
 import {
+	BundleImportError,
 	configToProfile,
 	profileToConfig,
 	profilesToBundle,
@@ -144,11 +145,22 @@ describe('mouse→LStick import/export', () => {
 		expect(importedDraftValues(cfg).profile.mouseLStickInput).toBeNull();
 	});
 
-	it('bundle import clears activation colliding with a controller binding', () => {
+	it('current bundle import rejects activation colliding with a controller binding', () => {
 		const raw = profilesToBundle(normalizeProfilesState(undefined));
 		raw.profiles[0].bindings = { KeyV: { t: 'b', i: 0 } };
 		raw.profiles[0].mouseLStickInput = 'KeyV';
 		raw.profiles[0].mouseLStickMode = 'toggle';
+		expect(() => bundleFromImport(raw)).toThrow(BundleImportError);
+	});
+
+	it('v1 bundle import clears activation colliding with a controller binding', () => {
+		const raw = profilesToBundle(normalizeProfilesState(undefined)) as unknown as Record<
+			string,
+			unknown
+		> & { profiles: Record<string, unknown>[] };
+		raw.version = 1;
+		raw.profiles[0].bindings = { KeyV: { t: 'b', i: 0 } };
+		raw.profiles[0].mouseLStickInput = 'KeyV';
 		const after = bundleFromImport(raw);
 		expect(after.profiles[0].bindings.KeyV).toEqual({ t: 'b', i: 0 });
 		expect(after.profiles[0].mouseLStickInput).toBeNull();

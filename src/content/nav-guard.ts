@@ -66,13 +66,16 @@ export function shouldArmNavGuard(input: {
 	return input.enabled && input.navButtonBound && input.pointerLocked;
 }
 
+/** Which way a history traversal popped our sentinel, when the browser can tell. */
+export type NavDirection = 'back' | 'forward' | 'unknown';
+
 export interface NavGuardOptions {
 	/**
 	 * Pulse the bound nav input(s) when our sentinel is popped. The raw
 	 * mousedown for buttons 3/4 is not reliably delivered (see file header), so
 	 * the popstate pop is our authoritative "nav button pressed" signal.
 	 */
-	onNavInput: () => void;
+	onNavInput: (direction: NavDirection) => void;
 }
 
 /** Minimal history/event surface — injected so the guard is testable headless. */
@@ -81,6 +84,8 @@ export interface NavGuardEnv {
 	pushSentinel(state: unknown): void;
 	addPopstateListener(fn: () => void): void;
 	removePopstateListener(fn: () => void): void;
+	/** Current session-history index (Navigation API), or null when unavailable. */
+	getIndex?(): number | null;
 }
 
 function realEnv(): NavGuardEnv {
@@ -89,7 +94,27 @@ function realEnv(): NavGuardEnv {
 		pushSentinel: (s) => history.pushState(s, '', location.href),
 		addPopstateListener: (fn) => window.addEventListener('popstate', fn, true),
 		removePopstateListener: (fn) => window.removeEventListener('popstate', fn, true),
+		getIndex: () => {
+			const nav = (globalThis as { navigation?: { currentEntry?: { index?: number } } }).navigation;
+			const index = nav?.currentEntry?.index;
+			return typeof index === 'number' && index >= 0 ? index : null;
+		},
 	};
+}
+
+/**
+ * Map a traversal direction onto the nav mouse button to pulse. Back is
+ * Mouse3, forward is Mouse4; an unknown direction prefers Mouse3 (the only
+ * button that can pop a top-of-stack sentinel) unless only Mouse4 is active.
+ */
+export function navButtonForDirection(
+	direction: NavDirection,
+	isActive: (id: NavButtonId) => boolean,
+): NavButtonId | null {
+	if (direction === 'back') return isActive('Mouse3') ? 'Mouse3' : null;
+	if (direction === 'forward') return isActive('Mouse4') ? 'Mouse4' : null;
+	if (isActive('Mouse3')) return 'Mouse3';
+	return isActive('Mouse4') ? 'Mouse4' : null;
 }
 
 export interface NavGuard {
@@ -104,6 +129,7 @@ export interface NavGuard {
  */
 export function installNavGuard(opts: NavGuardOptions, env: NavGuardEnv = realEnv()): NavGuard {
 	let armed = false;
+	let sentinelIndex: number | null = null;
 
 	const sentinel = (): Record<string, unknown> => ({ [NAV_SENTINEL_KEY]: true, ts: Date.now() });
 
@@ -112,14 +138,24 @@ export function installNavGuard(opts: NavGuardOptions, env: NavGuardEnv = realEn
 		// Still sitting on our own sentinel (a forward press returned to it, or a
 		// foreign entry stacked above it was popped) — stay trapped, do nothing.
 		if (isNavSentinel(env.getState())) return;
-		// Our sentinel was popped by a back/forward press: re-trap so the page
-		// never actually leaves, then signal the gameplay input.
+		// Our sentinel was popped by a back/forward press: note the direction,
+		// re-trap so the page never actually leaves, then signal the input.
+		const index = env.getIndex?.() ?? null;
+		const direction: NavDirection =
+			index === null || sentinelIndex === null
+				? 'unknown'
+				: index < sentinelIndex
+					? 'back'
+					: index > sentinelIndex
+						? 'forward'
+						: 'unknown';
 		try {
 			env.pushSentinel(sentinel());
 		} catch {
 			/* history refused (sandboxed frame) */
 		}
-		opts.onNavInput();
+		sentinelIndex = env.getIndex?.() ?? null;
+		opts.onNavInput(direction);
 	}
 
 	function arm(): void {
@@ -134,6 +170,7 @@ export function installNavGuard(opts: NavGuardOptions, env: NavGuardEnv = realEn
 				/* history refused */
 			}
 		}
+		sentinelIndex = env.getIndex?.() ?? null;
 		env.addPopstateListener(onPop);
 	}
 

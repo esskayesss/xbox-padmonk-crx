@@ -40,7 +40,7 @@ describe('ProfilesMutationOwner', () => {
 		// not write an obsolete initialization snapshot over durable preference.
 		await vi.waitFor(() => expect(releaseRead).toBeTypeOf('function'));
 		releaseRead?.();
-		await expect(mutation).resolves.toEqual({ ok: true });
+		await expect(mutation).resolves.toMatchObject({ ok: true });
 		expect(state.globals.enabled).toBe(false);
 		expect(state.profiles[0].id).toBeTruthy();
 	});
@@ -58,8 +58,8 @@ describe('ProfilesMutationOwner', () => {
 			}),
 		]);
 
-		expect(enabled).toEqual({ ok: true });
-		expect(game).toEqual({ ok: true });
+		expect(enabled).toMatchObject({ ok: true });
+		expect(game).toMatchObject({ ok: true });
 		expect(storage.state().globals.enabled).toBe(false);
 		expect(storage.state().seenGames.GAME1).toMatchObject({ name: 'Halo', slug: 'halo' });
 		expect(storage.state().revision).toBe(2);
@@ -80,7 +80,7 @@ describe('ProfilesMutationOwner', () => {
 					touchLastSeen: true,
 				},
 			}),
-		).resolves.toEqual({ ok: true });
+		).resolves.toMatchObject({ ok: true });
 		expect(storage.state().seenGames.GAME1).toMatchObject({ name: 'Halo', slug: 'halo' });
 		expect(storage.state().seenGames.GAME1).not.toHaveProperty('imageUrl');
 	});
@@ -95,38 +95,8 @@ describe('ProfilesMutationOwner', () => {
 				productId: 'GAME1',
 				observation: { touchLastSeen: true },
 			}),
-		).resolves.toEqual({ ok: true });
+		).resolves.toMatchObject({ ok: true });
 		expect(storage.state().seenGames.GAME1.lastSeen).toEqual(expect.any(Number));
-	});
-
-	it('refresh observation keeps lastSeen stable and cannot recreate removed entry', async () => {
-		const initial = normalizeProfilesState({
-			seenGames: { GAME1: { name: 'Halo', slug: 'halo', lastSeen: 7 } },
-		});
-		const storage = memoryStorage(initial);
-		const owner = new ProfilesMutationOwner(storage);
-		await expect(
-			owner.mutate({
-				type: 'observe-seen-game',
-				productId: 'GAME1',
-				observation: {
-					name: 'Halo Infinite',
-					touchLastSeen: false,
-					requireExisting: true,
-				},
-			}),
-		).resolves.toEqual({ ok: true });
-		expect(storage.state().seenGames.GAME1.lastSeen).toBe(7);
-
-		delete storage.state().seenGames.GAME1;
-		await expect(
-			owner.mutate({
-				type: 'observe-seen-game',
-				productId: 'GAME1',
-				observation: { name: 'Halo Infinite', touchLastSeen: false, requireExisting: true },
-			}),
-		).resolves.toEqual({ ok: true });
-		expect(storage.state().seenGames.GAME1).toBeUndefined();
 	});
 
 	it('merges concurrent seen-game observations without erasing rich fields', async () => {
@@ -181,7 +151,11 @@ describe('ProfilesMutationOwner', () => {
 			}),
 		]);
 
-		expect([left, right, remove]).toEqual([{ ok: true }, { ok: true }, { ok: true }]);
+		expect([left, right, remove]).toMatchObject([
+			{ ok: true, changed: true },
+			{ ok: true, changed: true },
+			{ ok: true, changed: true },
+		]);
 		expect(storage.state().profiles[0].bindings).toMatchObject({
 			KeyQ: { t: 'b', i: 0 },
 			KeyE: { t: 'b', i: 1 },
@@ -206,7 +180,7 @@ describe('ProfilesMutationOwner', () => {
 				patch: { sensitivity: 0.02, invertY: true },
 				delta: { [removedInput]: null, KeyQ: { t: 'b', i: 0 } },
 			}),
-		).resolves.toEqual({ ok: true });
+		).resolves.toMatchObject({ ok: true });
 
 		expect(read).toHaveBeenCalledTimes(1);
 		expect(write).toHaveBeenCalledTimes(1);
@@ -243,7 +217,11 @@ describe('ProfilesMutationOwner', () => {
 			}),
 		]);
 
-		expect([before, saved, after]).toEqual([{ ok: true }, { ok: true }, { ok: true }]);
+		expect([before, saved, after]).toMatchObject([
+			{ ok: true, changed: true },
+			{ ok: true, changed: true },
+			{ ok: true, changed: true },
+		]);
 		expect(writes).toHaveLength(3);
 		expect(writes.map((state) => state.revision)).toEqual([1, 2, 3]);
 		expect(writes[0].globals.enabled).toBe(false);
@@ -310,8 +288,9 @@ describe('ProfilesMutationOwner', () => {
 		const storage = memoryStorage(stateWithAssignment);
 		const owner = new ProfilesMutationOwner(storage);
 
-		await expect(owner.mutate({ type: 'remove-seen-game', productId })).resolves.toEqual({
+		await expect(owner.mutate({ type: 'remove-seen-game', productId })).resolves.toMatchObject({
 			ok: true,
+			changed: true,
 		});
 		expect(storage.state().seenGames[productId]).toBeUndefined();
 		expect(storage.state().gameDefaults[productId]).toBeUndefined();
@@ -323,7 +302,7 @@ describe('ProfilesMutationOwner', () => {
 				productId,
 				observation: { name: 'Call of Duty', touchLastSeen: true },
 			}),
-		).resolves.toEqual({ ok: true });
+		).resolves.toMatchObject({ ok: true });
 		expect(storage.state().seenGames[productId]).toMatchObject({ name: 'Call of Duty' });
 		expect(storage.state().gameDefaults[productId]).toBeUndefined();
 	});
@@ -341,8 +320,9 @@ describe('ProfilesMutationOwner', () => {
 		const storage = memoryStorage(stateWithAssignment);
 		const owner = new ProfilesMutationOwner(storage);
 
-		await expect(owner.mutate({ type: 'remove-seen-game', productId })).resolves.toEqual({
+		await expect(owner.mutate({ type: 'remove-seen-game', productId })).resolves.toMatchObject({
 			ok: true,
+			changed: true,
 		});
 		expect(storage.state().seenGames[productId]).toBeUndefined();
 		expect(storage.state().gameDefaults[productId]).toBeUndefined();
@@ -358,6 +338,8 @@ describe('ProfilesMutationOwner', () => {
 			owner.mutate({ type: 'remove-seen-game', productId: 'C17GQF31D617' }),
 		).resolves.toEqual({
 			ok: true,
+			state,
+			changed: false,
 		});
 		await expect(
 			owner.mutate({ type: 'remove-seen-game', productId: 'c17gqf31d617' }),
@@ -381,13 +363,17 @@ describe('ProfilesMutationOwner', () => {
 		});
 		const owner = new ProfilesMutationOwner({ read: async () => state, write });
 
-		await expect(owner.mutate({ type: 'clear-all-game-defaults' })).resolves.toEqual({ ok: true });
+		await expect(owner.mutate({ type: 'clear-all-game-defaults' })).resolves.toMatchObject({
+			ok: true,
+		});
 		expect(state.gameDefaults).toEqual({});
 		expect(state.seenGames.GAME1.lastSeen).toBe(4);
 		expect(state.revision).toBe(9);
 		expect(write).toHaveBeenCalledTimes(1);
 
-		await expect(owner.mutate({ type: 'clear-all-game-defaults' })).resolves.toEqual({ ok: true });
+		await expect(owner.mutate({ type: 'clear-all-game-defaults' })).resolves.toMatchObject({
+			ok: true,
+		});
 		await expect(owner.mutate({ type: 'clear-all-game-defaults', extra: true })).resolves.toEqual({
 			ok: false,
 			error: 'Invalid profiles mutation command',
@@ -426,7 +412,7 @@ describe('ProfilesMutationOwner', () => {
 		const storage = memoryStorage(current);
 		const owner = new ProfilesMutationOwner(storage);
 
-		await expect(owner.importValidated(replacement)).resolves.toEqual({ ok: true });
+		await expect(owner.importValidated(replacement)).resolves.toMatchObject({ ok: true });
 		expect(storage.state()).toMatchObject({ revision: 5, globals: { enabled: false } });
 	});
 
@@ -494,7 +480,7 @@ describe('ProfilesMutationOwner', () => {
 			},
 		});
 
-		await expect(owner.importValidated(replacement)).resolves.toEqual({ ok: true });
+		await expect(owner.importValidated(replacement)).resolves.toMatchObject({ ok: true });
 		expect(written).toMatchObject({ revision: 1, globals: { enabled: false } });
 	});
 });

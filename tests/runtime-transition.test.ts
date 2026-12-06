@@ -4,7 +4,7 @@ import { findFreeGamepadIndex, createGetGamepadsOverride } from '../src/core/gam
 import { createGamepadState, snapshot } from '../src/core/gamepad-state';
 import { step } from '../src/core/mapper';
 import { createRuntimeTransitionController } from '../src/content/runtime-transition';
-import { createGamepadEventCoordinator } from '../src/content/gamepad-event-coordinator';
+import { createNativePadController } from '../src/content/native-pad';
 import type { Config } from '../src/core/types';
 
 function config(overrides: Partial<Config> = {}): Config {
@@ -46,6 +46,15 @@ function makeRuntime(initial = config(), indexes = [1, 2]) {
 		exitPointerLock,
 		reconcileNavGuard,
 	};
+}
+
+/** Native-pad controller wired only for collision callbacks (transitions ignored). */
+function nativeCollisionOnly(onCollision: (index: number) => void) {
+	return createNativePadController({
+		initialDurableConfig: { ...DEFAULT_CONFIG, enabled: false },
+		transition: () => undefined,
+		onNativeConnected: (gamepad) => onCollision(gamepad.index),
+	});
 }
 
 describe('runtime transition controller', () => {
@@ -212,14 +221,12 @@ describe('runtime transition controller', () => {
 			runtime.monitorNativeGamepads();
 			vi.advanceTimersByTime(149);
 			expect(events).toEqual(['connect:1']);
-			const eventsCoordinator = createGamepadEventCoordinator({
-				onNativeConnected: (gamepad) => runtime.handleNativeGamepadConnected(gamepad.index),
-				onNativeDisconnected: vi.fn(),
-				onNativeReconciled: vi.fn(),
-			});
+			const eventsCoordinator = nativeCollisionOnly((index) =>
+				runtime.handleNativeGamepadConnected(index),
+			);
 
 			expect(
-				eventsCoordinator.handleNativeConnected({
+				eventsCoordinator.handleConnected({
 					isTrusted: true,
 					gamepad: { id: 'native-1', index: 1 },
 				}),
@@ -240,14 +247,12 @@ describe('runtime transition controller', () => {
 	it('untrusted native gamepad event cannot change reservation or emit lifecycle', () => {
 		const t = makeRuntime(config({ bindings: { Space: { t: 'b', i: 0 } } }));
 		t.runtime.applyInput('Space', true);
-		const coordinator = createGamepadEventCoordinator({
-			onNativeConnected: (gamepad) => t.runtime.handleNativeGamepadConnected(gamepad.index),
-			onNativeDisconnected: vi.fn(),
-			onNativeReconciled: vi.fn(),
-		});
+		const coordinator = nativeCollisionOnly((index) =>
+			t.runtime.handleNativeGamepadConnected(index),
+		);
 
 		expect(
-			coordinator.handleNativeConnected({
+			coordinator.handleConnected({
 				isTrusted: false,
 				gamepad: { id: 'synthetic-native', index: t.state.virtualIndex! },
 			}),
