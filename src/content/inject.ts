@@ -13,6 +13,7 @@
 
 import { normalizeConfig } from '../core/config';
 import { isBareEscapeCombo, resolveUnlockCombo } from '../core/fields';
+import { isActiveGamePath } from '../core/game-route';
 import { supportsKeyboardLock } from '../shared/keyboard-layout';
 import {
 	createGetGamepadsOverride,
@@ -50,6 +51,7 @@ import {
 import { createPointerLockCoordinator } from './pointer-lock';
 import { createRuntimeTransitionController } from './runtime-transition';
 import {
+	findStreamReadyButton,
 	hasBlockingPageDialog,
 	isEditableEventTarget,
 	isInteractiveClickTarget,
@@ -244,6 +246,28 @@ function main(): void {
 	nativePad = pad;
 
 	// --- Frame loop (runs only while the pad is live) ---------------------------
+	const clickedReadyDialogs = new WeakSet<Element>();
+	let lastDialogCheckAt = 0;
+	function reconcileStreamDialogs(frameNow: number): void {
+		if (frameNow - lastDialogCheckAt < 250) return;
+		lastDialogCheckAt = frameNow;
+		if (isActiveGamePath(location.pathname)) {
+			const ready = findStreamReadyButton(document);
+			if (ready && !clickedReadyDialogs.has(ready.dialog)) {
+				clickedReadyDialogs.add(ready.dialog);
+				try {
+					ready.button.click();
+				} catch {
+					/* ignore synthetic click failure */
+				}
+			}
+		}
+		// Never leave the user trapped behind pointer lock when a page modal appears.
+		if (pointerLock.ownsLock() && hasBlockingPageDialog(document)) {
+			pointerLock.exitOwnLock();
+		}
+	}
+
 	function loop(frameNow: number): void {
 		rafHandle = null;
 		if (tornDown) return;
@@ -252,6 +276,7 @@ function main(): void {
 		if (!config.enabled && !state.connected) return; // paused while off
 		step(config, state, frameNow);
 		runtime.monitorNativeGamepads();
+		if (config.enabled) reconcileStreamDialogs(frameNow);
 		rafHandle = requestAnimationFrame(loop);
 	}
 	function ensureLoop(): void {

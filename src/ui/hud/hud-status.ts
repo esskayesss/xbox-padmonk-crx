@@ -2,7 +2,7 @@
 
 export type HudStatusKey = 'hud_paused_native' | 'hud_on' | 'hud_off';
 
-export type HudHintMode = 'paused' | 'release' | 'click-lock';
+export type HudHintMode = 'paused' | 'release' | 'click-lock' | 'none';
 
 /** A native-pad pause outranks ON/OFF so both HUD shapes surface it. */
 export function hudStatusKey(enabled: boolean, nativeSuppressed: boolean): HudStatusKey {
@@ -11,7 +11,14 @@ export function hudStatusKey(enabled: boolean, nativeSuppressed: boolean): HudSt
 }
 
 /** Determine which secondary hint line to show below the toggle/binds combos. */
-export function hudHintMode(enabled: boolean, nativeSuppressed: boolean): HudHintMode {
+export function hudHintMode(
+	enabled: boolean,
+	nativeSuppressed: boolean,
+	pointerLocked = false,
+	lockPointerOnClick = true,
+): HudHintMode {
 	if (nativeSuppressed) return 'paused';
-	return enabled ? 'release' : 'click-lock';
+	if (!enabled) return 'none';
+	if (pointerLocked) return 'release';
+	return lockPointerOnClick ? 'click-lock' : 'none';
 }

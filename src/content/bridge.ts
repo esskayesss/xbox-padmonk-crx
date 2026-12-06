@@ -12,6 +12,7 @@
 // MAIN (inject.ts) only receives resolved runtime config and reports read-only
 // status; nothing it posts can mutate durable state.
 
+import { aimConfigValue, type AimSettingKey } from '../core/aim-settings';
 import { comboLabel } from '../core/combos';
 import { normalizeConfig } from '../core/config';
 import { resolveUnlockCombo } from '../core/fields';
@@ -26,10 +27,19 @@ import {
 import {
 	projectProfileConfig,
 	resolveProfileId,
+	updateProfile,
 	type ProfilesMutationCommand,
 	type ProfilesState,
 } from '../core/profiles';
 import type { Config } from '../core/types';
+import { CoalescedMutationDispatcher } from '../popup/coalesced-mutation-dispatch';
+import {
+	cancelPendingSliderPatch,
+	pruneDeletedPendingSliderPatches,
+	reapplyLiveProfilePatches,
+	sliderPatchKey,
+	type QueuedProfilePatch,
+} from '../popup/pending-patches';
 import {
 	GET_DIAGNOSTICS,
 	parseMainDiagnosticsSnapshot,
@@ -48,6 +58,7 @@ import {
 	type MainStatus,
 	type ToMainMessage,
 } from './bridge-protocol';
+import { extractCatalogCardsFromDocument, extractClickedCardMetadata } from './game-metadata';
 import { GameMetadataCapture } from './game-metadata-capture';
 import { decideToggle } from './native-pad';
 import { createPageUi, type PageUi } from './page-ui';
@@ -66,6 +77,7 @@ const canLockEscape = supportsKeyboardLock();
 const effectiveUnlockCombo = (cfg: Config) => resolveUnlockCombo(cfg.unlockCombo, canLockEscape);
 
 // --- Document state ------------------------------------------------------------
+let committedState: ProfilesState | null = null;
 let pstate: ProfilesState | null = null;
 let productId: string | null = null;
 let slug: string | null = null;
@@ -101,6 +113,14 @@ function postToMain(message: ToMainMessage): void {
  */
 let enabledIntent: { seq: number; enabled: boolean } | null = null;
 let enabledIntentSeq = 0;
+let inFlightProfilePatches: QueuedProfilePatch[] = [];
+const pendingSliderPatches = new Map<string, QueuedProfilePatch>();
+const sliderDispatcher = new CoalescedMutationDispatcher<string, QueuedProfilePatch>(
+	(key, entry) => {
+		if (pendingSliderPatches.get(key) === entry) pendingSliderPatches.delete(key);
+		void startProfilePatch(entry);
+	},
+);
 
 function withIntent(state: ProfilesState): ProfilesState {
 	return enabledIntent && state.globals.enabled !== enabledIntent.enabled
@@ -108,10 +128,22 @@ function withIntent(state: ProfilesState): ProfilesState {
 		: state;
 }
 
+function applyOptimistic(base: ProfilesState): ProfilesState {
+	const applied = reapplyLiveProfilePatches(base, inFlightProfilePatches);
+	inFlightProfilePatches = applied.patches;
+	pruneDeletedPendingSliderPatches(base, pendingSliderPatches, sliderDispatcher);
+	const withPendingSliders = [...pendingSliderPatches.values()].reduce(
+		(state, entry) => updateProfile(state, entry.profileId, entry.patch),
+		applied.state,
+	);
+	return withIntent(withPendingSliders);
+}
+
 /** Adopt newer authority; `force` accepts an explicit storage reset or a rollback re-read. */
 function adopt(next: ProfilesState, force = false): boolean {
-	if (!force && !isAuthorityAdvance(pstate, next)) return false;
-	pstate = withIntent(next);
+	if (!force && !isAuthorityAdvance(committedState, next)) return false;
+	committedState = next;
+	pstate = applyOptimistic(next);
 	return true;
 }
 
@@ -138,6 +170,9 @@ const ui: PageUi | null = isTopFrame
 			onConfigure: openOptions,
 			onSelectProfile: (id) => selectProfile(id),
 			onSaveAsDefault: () => void saveAsDefault(),
+			onAimSlider: (key, raw, terminal) => onAimSlider(key, raw, terminal),
+			onAimNumber: (key, raw) => onAimNumber(key, raw),
+			onAimToggle: (key, value) => onAimToggle(key, value),
 		})
 	: null;
 
@@ -175,6 +210,7 @@ function publish(enableAnyway = false): void {
 
 function setOverlay(open: boolean): void {
 	if (!isTopFrame || overlayOpen === open) return;
+	if (!open) sliderDispatcher.flushAll();
 	overlayOpen = open;
 	postToMain({ kind: 'overlay', open });
 	render();
@@ -284,6 +320,62 @@ async function saveAsDefault(): Promise<void> {
 	);
 }
 
+async function startProfilePatch(entry: QueuedProfilePatch): Promise<void> {
+	inFlightProfilePatches = [...inFlightProfilePatches, entry];
+	try {
+		await mutate({ type: 'update-profile', id: entry.profileId, patch: entry.patch });
+	} finally {
+		inFlightProfilePatches = inFlightProfilePatches.filter((pending) => pending !== entry);
+		if (committedState && !tornDown) {
+			pstate = applyOptimistic(committedState);
+			resolve(false);
+		}
+	}
+}
+
+function targetLiveProfileId(): string | null {
+	if (!pstate) return null;
+	if (pstate.profiles.some((p) => p.id === activeProfileId)) return activeProfileId;
+	return resolveProfileId(pstate, productId, null);
+}
+
+function onAimSlider(key: AimSettingKey, raw: string, terminal: boolean): void {
+	const profileId = targetLiveProfileId();
+	if (!profileId || !committedState) return;
+	const value = aimConfigValue(key, raw);
+	const group = sliderPatchKey(profileId, key);
+	if (currentConfig()[key] !== value) {
+		const entry: QueuedProfilePatch = { profileId, patch: { [key]: value } };
+		pendingSliderPatches.set(group, entry);
+		pstate = applyOptimistic(committedState);
+		publish();
+		sliderDispatcher.schedule(group, entry);
+	}
+	if (terminal) sliderDispatcher.flush(group);
+}
+
+function onAimNumber(key: AimSettingKey, raw: string): void {
+	const profileId = targetLiveProfileId();
+	if (!profileId || !committedState) return;
+	cancelPendingSliderPatch(pendingSliderPatches, sliderDispatcher, profileId, key);
+	const value = aimConfigValue(key, raw);
+	if (currentConfig()[key] === value) return;
+	const entry: QueuedProfilePatch = { profileId, patch: { [key]: value } };
+	pstate = applyOptimistic(updateProfile(committedState, profileId, entry.patch));
+	publish();
+	void startProfilePatch(entry);
+}
+
+function onAimToggle(key: 'invertY' | 'rawMouseInput', value: boolean): void {
+	const profileId = targetLiveProfileId();
+	if (!profileId || !committedState) return;
+	if (currentConfig()[key] === value) return;
+	const entry: QueuedProfilePatch = { profileId, patch: { [key]: value } };
+	pstate = applyOptimistic(updateProfile(committedState, profileId, entry.patch));
+	publish();
+	void startProfilePatch(entry);
+}
+
 function openOptions(): void {
 	try {
 		void chrome.runtime
@@ -323,12 +415,48 @@ const metadataCapture = new GameMetadataCapture({
 		(gameRefFromPath(location.pathname)?.productId ?? null) === route.productId,
 });
 
+let cardPrimeTimers: ReturnType<typeof setTimeout>[] = [];
+let lastKeyPrimeAt = 0;
+
+function clearCardPrimeTimers(): void {
+	for (const timer of cardPrimeTimers) clearTimeout(timer);
+	cardPrimeTimers = [];
+}
+
+function primeVisibleCards(): void {
+	if (
+		tornDown ||
+		!isTopFrame ||
+		!detectGameSurface(location.href) ||
+		isActiveGamePath(location.pathname)
+	) {
+		return;
+	}
+	for (const card of extractCatalogCardsFromDocument(document)) {
+		metadataCapture.prime(card.productId, card);
+	}
+}
+
+function scheduleHomeCardPrimes(): void {
+	clearCardPrimeTimers();
+	primeVisibleCards();
+	// Home/Library cards hydrate asynchronously after document_start.
+	cardPrimeTimers = [500, 2000, 5000].map((ms) => setTimeout(primeVisibleCards, ms));
+}
+
 function syncMetadataCapture(): void {
 	const surface = detectGameSurface(location.href);
-	if (!isTopFrame || !productId || !surface) {
+	if (!isTopFrame || !surface) {
+		clearCardPrimeTimers();
 		metadataCapture.cancel();
 		return;
 	}
+	if (!productId) {
+		metadataCapture.cancel();
+		scheduleHomeCardPrimes();
+		return;
+	}
+	clearCardPrimeTimers();
 	const ctx = gameContextFromUrl(location.href);
 	const pathLocale = ctx?.productId === productId ? ctx.locale : undefined;
 	metadataCapture.enter({
@@ -518,6 +646,26 @@ cleanups.push(
 	}),
 );
 if (isTopFrame) {
+	const onCardInteraction = (event: Event): void => {
+		if (!event.isTrusted || !detectGameSurface(location.href)) return;
+		const card = extractClickedCardMetadata(event.target);
+		if (card) metadataCapture.prime(card.productId, card);
+	};
+	const onBrowseKey = (event: KeyboardEvent): void => {
+		if (!event.isTrusted || productId || !detectGameSurface(location.href)) return;
+		const now = Date.now();
+		if (now - lastKeyPrimeAt < 500) return;
+		lastKeyPrimeAt = now;
+		primeVisibleCards();
+	};
+	document.addEventListener('click', onCardInteraction, { capture: true, passive: true });
+	document.addEventListener('focusin', onCardInteraction, { capture: true, passive: true });
+	document.addEventListener('keydown', onBrowseKey, { capture: true, passive: true });
+	cleanups.push(() => {
+		document.removeEventListener('click', onCardInteraction, { capture: true });
+		document.removeEventListener('focusin', onCardInteraction, { capture: true });
+		document.removeEventListener('keydown', onBrowseKey, { capture: true });
+	});
 	cleanups.push(
 		subscribeKeyboardLayout((map) => {
 			layoutMap = map;
@@ -534,10 +682,12 @@ const invalidationProbe = setInterval(() => {
 
 function teardown(): void {
 	if (tornDown) return;
+	sliderDispatcher.flushAll();
 	postToMain({ kind: 'teardown' });
 	tornDown = true;
 	clearInterval(invalidationProbe);
 	if (initRetry !== null) clearTimeout(initRetry);
+	clearCardPrimeTimers();
 	metadataCapture.cancel();
 	for (const settle of [...pendingDiagnostics.values()]) settle(null);
 	for (const cleanup of cleanups.splice(0)) {

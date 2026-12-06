@@ -2,6 +2,7 @@
 // the ISOLATED bridge in the top frame only. Asset URLs come straight from
 // chrome.runtime.getURL; nothing here is reachable from page script.
 
+import type { AimSettingKey } from '../core/aim-settings';
 import { allBindsConfigured } from '../core/controller-actions';
 import { resolveUnlockCombo } from '../core/fields';
 import type { Locale } from '../core/i18n';
@@ -39,6 +40,9 @@ export interface PageUiActions {
 	onConfigure(): void;
 	onSelectProfile(profileId: string): void;
 	onSaveAsDefault(): void;
+	onAimSlider(key: AimSettingKey, raw: string, terminal: boolean): void;
+	onAimNumber(key: AimSettingKey, raw: string): void;
+	onAimToggle(key: 'invertY' | 'rawMouseInput', value: boolean): void;
 }
 
 export interface PageUi {
@@ -114,6 +118,8 @@ export function createPageUi(actions: PageUiActions): PageUi {
 			mouseLStickActive: view.status?.mouseLStickActive ?? false,
 			mouseLStickIconUrl: bindIconBase ? `${bindIconBase}left-stick.svg` : '',
 			unlockCombo: resolveUnlockCombo(view.config.unlockCombo, canLockEscape),
+			pointerLocked: Boolean(view.status?.pointerLocked && !view.status?.yieldingToSite),
+			lockPointerOnClick: view.config.lockPointerOnClick,
 		};
 	}
 
@@ -141,6 +147,18 @@ export function createPageUi(actions: PageUiActions): PageUi {
 			onSelectProfile: actions.onSelectProfile,
 			onSaveAsDefault: actions.onSaveAsDefault,
 			onRegisterDismiss,
+			aim: {
+				sensitivity: view.config.sensitivity,
+				verticalScale: view.config.verticalScale,
+				smoothing: view.config.smoothing,
+				aimMin: view.config.aimMin,
+				aimCurve: view.config.aimCurve,
+			},
+			invertY: view.config.invertY,
+			rawMouseInput: view.config.rawMouseInput,
+			onAimSlider: actions.onAimSlider,
+			onAimNumber: actions.onAimNumber,
+			onAimToggle: actions.onAimToggle,
 		};
 	}
 

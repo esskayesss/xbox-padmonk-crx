@@ -583,6 +583,33 @@ try {
 	const overlayHost = tester.locator('[data-padmonk="overlay"]');
 	await overlayHost.getByRole('combobox').click();
 	await overlayHost.getByRole('option', { name: 'Smoke Alt' }).click();
+	for (const selector of [
+		'#overlay-sensitivity-range',
+		'#overlay-verticalScale-range',
+		'#overlay-smoothing-range',
+		'#overlay-aimMin-range',
+		'#overlay-aimCurve-range',
+		'#overlay-invertY',
+		'#overlay-rawMouseInput',
+	]) {
+		await overlayHost.locator(selector).waitFor({ state: 'visible', timeout });
+	}
+	await overlayHost.locator('#overlay-invertY').click();
+	await waitFor(async () => {
+		const stored = await worker.evaluate(async () => {
+			const result = await chrome.storage.local.get('profiles');
+			return result.profiles?.profiles?.find((p) => p.name === 'Smoke Alt')?.invertY;
+		});
+		return stored === true;
+	}, 'F9 overlay invertY toggle did not persist');
+	await overlayHost.locator('#overlay-invertY').click();
+	await waitFor(async () => {
+		const stored = await worker.evaluate(async () => {
+			const result = await chrome.storage.local.get('profiles');
+			return result.profiles?.profiles?.find((p) => p.name === 'Smoke Alt')?.invertY;
+		});
+		return stored === false;
+	}, 'F9 overlay invertY restore toggle did not persist');
 	await tester.keyboard.press('Escape');
 	await waitFor(
 		() =>

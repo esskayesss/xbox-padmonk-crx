@@ -22,12 +22,19 @@
 	// Focus: opening moves focus to the dialog panel; closing returns it to the
 	// element focused before opening (when still connected and nothing outside
 	// the overlay grabbed focus meanwhile). See ./focus-return.ts.
+	import {
+		AIM_CONTROLS,
+		aimDisplayFill,
+		aimDisplayValue,
+		type AimSettingControl,
+		type AimSettingKey,
+	} from '../../core/aim-settings';
 	import { formatLeftStickLabel, prettyInput } from '../../core/labels';
 	import { deepActiveElement, returnFocus } from './focus-return';
 	import { actionEq, allBindsConfigured } from '../../core/controller-actions';
 	import { m, t } from '../../core/i18n';
 	import ProfileSelect from './ProfileSelect.svelte';
-	import type { Action, Bindings } from '../../core/types';
+	import type { Action, Bindings, Config } from '../../core/types';
 	import type { Locale, MessageKey } from '../../core/i18n';
 
 	interface Props {
@@ -56,6 +63,12 @@
 		onSaveAsDefault: () => void;
 		/** Registers a nested-popup dismiss hook for the trusted Escape handler. */
 		onRegisterDismiss?: (dismiss: (() => boolean) | null) => void;
+		aim: Pick<Config, AimSettingKey>;
+		invertY: boolean;
+		rawMouseInput: boolean;
+		onAimSlider: (key: AimSettingKey, raw: string, terminal: boolean) => void;
+		onAimNumber: (key: AimSettingKey, raw: string) => void;
+		onAimToggle: (key: 'invertY' | 'rawMouseInput', value: boolean) => void;
 	}
 	let {
 		open,
@@ -80,6 +93,12 @@
 		onSelectProfile,
 		onSaveAsDefault,
 		onRegisterDismiss,
+		aim,
+		invertY,
+		rawMouseInput,
+		onAimSlider,
+		onAimNumber,
+		onAimToggle,
 	}: Props = $props();
 
 	/** A rail/system row: a bound action, dynamic Left Stick summary, or static INFO value. */
@@ -156,6 +175,12 @@
 
 	// Second line of defense (see shadow.ts CLICK-SAFETY): swallow on the panel.
 	const stop = (e: Event) => e.stopPropagation();
+
+	function commitNumber(control: AimSettingControl, input: HTMLInputElement, event: Event): void {
+		if (!event.isTrusted) return;
+		onAimNumber(control.key, input.value);
+		input.value = aimDisplayValue(aim, control.key).toFixed(control.dp);
+	}
 
 	let panel = $state<HTMLElement | null>(null);
 
@@ -546,6 +571,112 @@
 					{/each}
 				</div>
 			</div>
+
+			<!-- Aim Tuning: 5 sliders + Invert Y / Raw mouse input toggles -->
+			<section class="pad-card-bg border-pad-hairline mt-4 rounded-md border p-3.5">
+				<h3 class="text-pad-accent mb-2.5 text-xs font-semibold tracking-widest uppercase">
+					{m.popup_aim_tuning({}, { locale })}
+				</h3>
+				<div class="grid grid-cols-3 gap-2.5 max-binds:grid-cols-2">
+					{#each AIM_CONTROLS as s (s.key)}
+						<div class="pad-surface grid gap-1.5 rounded-sm border px-2.5 py-2">
+							<div class="flex items-center justify-between gap-2">
+								<label
+									id={`overlay-${s.key}-label`}
+									for={`overlay-${s.key}-range`}
+									class="text-pad-text min-w-0 truncate text-xs font-semibold"
+									title={t(s.hint, locale)}
+								>
+									{t(s.label, locale)}
+								</label>
+								<input
+									type="number"
+									class="pad-number w-16 shrink-0 rounded-sm px-1.5 py-0.5 text-right font-mono text-xs"
+									aria-label={m.aim_value_aria({ label: t(s.label, locale) }, { locale })}
+									min={s.min}
+									max={s.max}
+									step={s.step}
+									value={aimDisplayValue(aim, s.key).toFixed(s.dp)}
+									onpointerdown={stop}
+									onmousedown={stop}
+									onkeydown={(e) => {
+										if (e.key !== 'Escape') e.stopPropagation();
+									}}
+									onchange={(e) => commitNumber(s, e.currentTarget, e)}
+								/>
+							</div>
+							<input
+								id={`overlay-${s.key}-range`}
+								type="range"
+								class="pad-range w-full"
+								aria-labelledby={`overlay-${s.key}-label`}
+								style={`--pad-fill: ${aimDisplayFill(aim, s.key)}%`}
+								min={s.min}
+								max={s.max}
+								step={s.step}
+								value={aimDisplayValue(aim, s.key)}
+								onpointerdown={stop}
+								onmousedown={stop}
+								onkeydown={(e) => {
+									if (e.key !== 'Escape') e.stopPropagation();
+								}}
+								oninput={(e) => {
+									if (e.isTrusted) onAimSlider(s.key, e.currentTarget.value, false);
+								}}
+								onchange={(e) => {
+									if (e.isTrusted) onAimSlider(s.key, e.currentTarget.value, true);
+								}}
+								onpointerup={(e) => {
+									if (e.isTrusted) onAimSlider(s.key, e.currentTarget.value, true);
+								}}
+							/>
+						</div>
+					{/each}
+
+					<div class="grid content-center gap-2">
+						<label
+							for="overlay-invertY"
+							title={m.popup_toggle_invert_hint({}, { locale })}
+							class="pad-surface flex cursor-pointer items-center justify-between gap-2 rounded-sm border px-2.5 py-1.5"
+						>
+							<span class="text-pad-text text-xs font-semibold">
+								{m.popup_toggle_invert_label({}, { locale })}
+							</span>
+							<input
+								id="overlay-invertY"
+								type="checkbox"
+								class="accent-pad-accent"
+								checked={invertY}
+								onpointerdown={stop}
+								onmousedown={stop}
+								onchange={(e) => {
+									if (e.isTrusted) onAimToggle('invertY', e.currentTarget.checked);
+								}}
+							/>
+						</label>
+						<label
+							for="overlay-rawMouseInput"
+							title={m.opt_behavior_raw_mouse_desc({}, { locale })}
+							class="pad-surface flex cursor-pointer items-center justify-between gap-2 rounded-sm border px-2.5 py-1.5"
+						>
+							<span class="text-pad-text text-xs font-semibold">
+								{m.opt_raw_mouse_label({}, { locale })}
+							</span>
+							<input
+								id="overlay-rawMouseInput"
+								type="checkbox"
+								class="accent-pad-accent"
+								checked={rawMouseInput}
+								onpointerdown={stop}
+								onmousedown={stop}
+								onchange={(e) => {
+									if (e.isTrusted) onAimToggle('rawMouseInput', e.currentTarget.checked);
+								}}
+							/>
+						</label>
+					</div>
+				</div>
+			</section>
 		</div>
 	</div>
 {/if}

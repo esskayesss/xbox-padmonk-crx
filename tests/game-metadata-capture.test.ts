@@ -153,7 +153,7 @@ describe('GameMetadataCapture', () => {
 		expect(h.commits).toHaveLength(1);
 	});
 
-	it('skips DOM extraction and observation when the entry is already complete', async () => {
+	it('does one passive pass without observing and upserts changed posters on revisit', async () => {
 		const h = harness();
 		h.store[HALO] = {
 			name: 'Halo Infinite',
@@ -162,22 +162,17 @@ describe('GameMetadataCapture', () => {
 			imageUrl: art('poster'),
 			imageKind: 'poster',
 		};
+		h.setPage(dom('Halo Infinite', [poster('Halo Infinite', 'poster-v2')]));
 		h.enter(route());
 		await h.capture.whenIdle();
 
-		expect(h.options.buildDom).not.toHaveBeenCalled();
+		expect(h.options.buildDom).toHaveBeenCalledTimes(1);
 		expect(h.observers).toBe(0);
-		expect(h.commits).toEqual([
-			{
-				productId: HALO,
-				observation: {
-					slug: 'halo-infinite',
-					surface: 'xbox-play',
-					locale: 'en-US',
-					touchLastSeen: true,
-				},
-			},
-		]);
+		expect(h.store[HALO]).toMatchObject({
+			name: 'Halo Infinite',
+			imageUrl: art('poster-v2'),
+			imageKind: 'poster',
+		});
 	});
 
 	it('watches the DOM until late poster art renders, then disconnects', async () => {
@@ -260,7 +255,7 @@ describe('GameMetadataCapture', () => {
 		h.setPage(dom('Halo Infinite', [poster('Halo Infinite')]));
 		h.enter(route());
 		await h.capture.whenIdle();
-		expect(h.options.buildDom).not.toHaveBeenCalled();
+		expect(h.observers).toBe(0);
 
 		// SPA nav to Forza while Halo's header and poster are still painted.
 		h.enter(route(FORZA, `/play/games/forza/${FORZA}`));
@@ -361,5 +356,45 @@ describe('capture helpers', () => {
 		expect(observationChangesMetadata(existing, { name: 'Halo Infinite' })).toBe(true);
 		expect(observationChangesMetadata(undefined, {})).toBe(false);
 		expect(observationChangesMetadata(undefined, { surface: 'play-preview' })).toBe(true);
+	});
+
+	it('uses primed clicked-card name and poster on launch pages lacking DOM art', async () => {
+		const h = harness({
+			loadImage: async (url) => (url === art('card-poster') ? { width: 200, height: 300 } : null),
+		});
+		h.capture.prime(HALO, {
+			name: 'Halo Infinite',
+			imageUrl: art('card-poster'),
+			imageKind: 'poster',
+		});
+		h.setPage(dom(''));
+		h.enter(route(HALO, `/en-US/play/launch/halo-infinite/${HALO}`));
+		await h.capture.whenIdle();
+
+		expect(h.store[HALO]).toMatchObject({
+			name: 'Halo Infinite',
+			imageUrl: art('card-poster'),
+			imageKind: 'poster',
+		});
+	});
+
+	it('classifies primed square catalog tiles from their actual loaded ratio', async () => {
+		const h = harness({
+			loadImage: async (url) => (url === art('card-square') ? { width: 1080, height: 1080 } : null),
+		});
+		h.capture.prime(FORZA, {
+			name: 'Forza Horizon 5',
+			imageUrl: art('card-square'),
+			imageKind: 'poster',
+		});
+		h.setPage(dom(''));
+		h.enter(route(FORZA, `/stream/${FORZA}/forza-horizon-5`));
+		await h.capture.whenIdle();
+
+		expect(h.store[FORZA]).toMatchObject({
+			name: 'Forza Horizon 5',
+			imageUrl: art('card-square'),
+			imageKind: 'tile',
+		});
 	});
 });

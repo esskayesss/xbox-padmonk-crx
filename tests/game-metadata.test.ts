@@ -833,4 +833,49 @@ describe('observeSeenGame compatibility', () => {
 		expect(state.seenGames[FIFA_ID]).not.toHaveProperty('imageUrl');
 		expect(state.seenGames[FIFA_ID]).not.toHaveProperty('imageKind');
 	});
+
+	it('falls back to document.title when h1 is absent and matches art-suffixed alt text', () => {
+		expect(titlesAlign('Fortnite Box Art', 'Fortnite')).toBe(true);
+		expect(
+			titlesAlign('Call of Duty: Modern Warfare II Poster', 'Call of Duty®: Modern Warfare® II'),
+		).toBe(true);
+		expect(normalizeStoreImageUrl('https://images-eds-ssl.xboxlive.com/image?url=abc')).toBe(
+			'https://images-eds-ssl.xboxlive.com/image?url=abc',
+		);
+
+		const meta = extractGameMetadataFromDom(
+			{
+				title: 'Play Call of Duty®: Modern Warfare® II | Xbox Cloud Gaming (Beta)',
+				h1Text: '',
+				ogImage: '',
+				images: [
+					{
+						src: HTTPS('cod-poster'),
+						alt: 'Call of Duty: Modern Warfare II Box Art',
+						posterHint: true,
+						naturalWidth: 200,
+						naturalHeight: 300,
+						complete: true,
+					},
+				],
+			},
+			{ productId: COD_ID },
+			'xbox-play',
+		);
+		expect(meta.name).toBe('Call of Duty®: Modern Warfare® II');
+		expect(meta.image).toEqual({ url: HTTPS('cod-poster'), kind: 'poster' });
+
+		const streamMeta = extractGameMetadataFromDom(
+			{
+				title: 'Game stream | Play XBOX',
+				h1Text: '',
+				applicationLabel: 'Game Stream for Fortnite',
+				ogImage: '',
+				images: [],
+			},
+			{ productId: 'BT5P2X999VH2' },
+			'play-preview',
+		);
+		expect(streamMeta.name).toBe('Fortnite');
+	});
 });

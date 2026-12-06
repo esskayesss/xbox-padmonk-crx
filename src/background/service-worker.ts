@@ -2,7 +2,9 @@ import disabledIcon16 from '../../icons/icon-disabled-16.png?url';
 import disabledIcon32 from '../../icons/icon-disabled-32.png?url';
 import disabledIcon48 from '../../icons/icon-disabled-48.png?url';
 import disabledIcon128 from '../../icons/icon-disabled-128.png?url';
-import type { ProfilesState } from '../core/profiles';
+import type { ProfilesState, SeenGame, SeenGameObservation } from '../core/profiles';
+import { imageKindRank } from '../core/game-art';
+import { fetchDisplayCatalogMetadata } from '../shared/display-catalog';
 import { isAuthorityAdvance, onProfilesChanged } from '../shared/profiles-storage';
 import { ProfilesMutationOwner } from './profiles-mutations';
 import { detectGameSurface, gameRefFromPath } from '../core/game-route';
@@ -237,6 +239,27 @@ function isRemoveSeenGameCommand(
 	);
 }
 
+const CONTENT_AIM_NUMERIC_KEYS = new Set([
+	'sensitivity',
+	'verticalScale',
+	'smoothing',
+	'aimMin',
+	'aimCurve',
+]);
+const CONTENT_AIM_BOOLEAN_KEYS = new Set(['invertY', 'rawMouseInput']);
+
+function isAllowedContentAimPatch(patch: unknown): boolean {
+	if (typeof patch !== 'object' || patch === null || Array.isArray(patch)) return false;
+	const entries = Object.entries(patch as Record<string, unknown>);
+	if (entries.length === 0) return false;
+	return entries.every(([key, value]) => {
+		if (CONTENT_AIM_NUMERIC_KEYS.has(key))
+			return typeof value === 'number' && Number.isFinite(value);
+		if (CONTENT_AIM_BOOLEAN_KEYS.has(key)) return typeof value === 'boolean';
+		return false;
+	});
+}
+
 function isAllowedContentMutation(command: unknown, context: ContentBridgeContext): boolean {
 	if (typeof command !== 'object' || command === null) return false;
 	const raw = command as Record<string, unknown>;
@@ -251,6 +274,8 @@ function isAllowedContentMutation(command: unknown, context: ContentBridgeContex
 				typeof (patch as Record<string, unknown>).enabled === 'boolean'
 			);
 		}
+		case 'update-profile':
+			return typeof raw.id === 'string' && raw.id.length > 0 && isAllowedContentAimPatch(raw.patch);
 		case 'observe-seen-game':
 			return context.productId !== null && raw.productId === context.productId;
 		case 'set-game-default':
@@ -259,6 +284,59 @@ function isAllowedContentMutation(command: unknown, context: ContentBridgeContex
 			return context.productId === null;
 		default:
 			return false;
+	}
+}
+
+const CATALOG_REFRESH_TTL_MS = 24 * 60 * 60 * 1000;
+const catalogCheckedAt = new Map<string, number>();
+
+function isLiveExtensionRuntime(): boolean {
+	return typeof chrome !== 'undefined' && /^[a-p]{32}$/.test(chrome.runtime?.id ?? '');
+}
+
+async function maybeEnrichSeenGame(
+	productId: string,
+	existing: SeenGame | undefined,
+	locale?: string,
+): Promise<void> {
+	if (!isLiveExtensionRuntime()) return;
+	const now = Date.now();
+	const lastChecked = catalogCheckedAt.get(productId) ?? 0;
+	const hasPosterAndName = Boolean(existing?.name.trim()) && existing?.imageKind === 'poster';
+	if (hasPosterAndName && now - lastChecked < CATALOG_REFRESH_TTL_MS) return;
+	if (!hasPosterAndName && now - lastChecked < 60_000) return;
+
+	catalogCheckedAt.set(productId, now);
+	const entries = await fetchDisplayCatalogMetadata([productId], {
+		locale: locale ?? existing?.locale,
+	});
+	const entry = entries.get(productId);
+	if (!entry) return;
+
+	const observation: SeenGameObservation = { touchLastSeen: false };
+	let changed = false;
+	if (entry.name && entry.name !== existing?.name) {
+		observation.name = entry.name;
+		changed = true;
+	}
+	if (
+		entry.imageUrl &&
+		entry.imageUrl !== existing?.imageUrl &&
+		imageKindRank(entry.imageKind) >= imageKindRank(existing?.imageKind)
+	) {
+		observation.imageUrl = entry.imageUrl;
+		observation.imageKind = entry.imageKind;
+		changed = true;
+	}
+	if (!changed) return;
+	try {
+		await profilesMutationOwner.mutate({
+			type: 'observe-seen-game',
+			productId,
+			observation,
+		});
+	} catch {
+		/* best-effort background enrichment */
 	}
 }
 
@@ -326,7 +404,27 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 				sendResponse({ ok: false, error: 'Unauthorized profiles mutation' });
 				return true;
 			}
-			void profilesMutationOwner.mutate(request.command).then(sendResponse);
+			void profilesMutationOwner.mutate(request.command).then((result) => {
+				sendResponse(result);
+				if (
+					result.ok &&
+					typeof request.command === 'object' &&
+					request.command !== null &&
+					(request.command as Record<string, unknown>).type === 'observe-seen-game'
+				) {
+					const cmd = request.command as {
+						productId?: unknown;
+						observation?: { locale?: unknown };
+					};
+					if (typeof cmd.productId === 'string') {
+						void maybeEnrichSeenGame(
+							cmd.productId,
+							result.state.seenGames[cmd.productId],
+							typeof cmd.observation?.locale === 'string' ? cmd.observation.locale : undefined,
+						);
+					}
+				}
+			});
 			return true;
 		}
 		case PROFILES_IMPORT:

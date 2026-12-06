@@ -50,7 +50,8 @@ import { createPropsBox } from './reactive-props.svelte';
 import Hud from './hud/Hud.svelte';
 import BindsOverlay from './binds-overlay/BindsOverlay.svelte';
 import Toast from './binds-overlay/Toast.svelte';
-import type { Bindings, Combo } from '../core/types';
+import type { AimSettingKey } from '../core/aim-settings';
+import type { Bindings, Combo, Config } from '../core/types';
 import type { Locale } from '../core/i18n';
 // Compiled Tailwind + theme tokens as a string (CSP-safe shadow injection).
 import compiledCss from './styles/theme.css?inline';
@@ -115,6 +116,10 @@ export type HudProps = {
 	mouseLStickIconUrl: string;
 	/** Resolved cursor-release shortcut (explicit or browser-aware default). */
 	unlockCombo: Combo;
+	/** True while padmonk owns pointer lock (not yielded to site native M&K). */
+	pointerLocked?: boolean;
+	/** True when clicking the game canvas requests pointer lock. */
+	lockPointerOnClick?: boolean;
 };
 
 export type OverlayProps = {
@@ -160,6 +165,13 @@ export type OverlayProps = {
 	onSaveAsDefault: () => void;
 	/** Registers the nested-popup dismiss hook used by the trusted Escape handler. */
 	onRegisterDismiss?: (dismiss: (() => boolean) | null) => void;
+	// Live aim tuning controls synced through the isolated bridge.
+	aim: Pick<Config, AimSettingKey>;
+	invertY: boolean;
+	rawMouseInput: boolean;
+	onAimSlider: (key: AimSettingKey, raw: string, terminal: boolean) => void;
+	onAimNumber: (key: AimSettingKey, raw: string) => void;
+	onAimToggle: (key: 'invertY' | 'rawMouseInput', value: boolean) => void;
 };
 
 /** Props for the transient auto-load toast surface. */

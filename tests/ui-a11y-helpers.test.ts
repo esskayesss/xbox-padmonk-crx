@@ -88,11 +88,13 @@ describe('hudStatusKey & hudHintMode', () => {
 		expect(hudStatusKey(false, false)).toBe('hud_off');
 	});
 
-	it('selects release vs click-lock vs paused cleanly', () => {
-		expect(hudHintMode(true, true)).toBe('paused');
-		expect(hudHintMode(false, true)).toBe('paused');
-		expect(hudHintMode(true, false)).toBe('release');
-		expect(hudHintMode(false, false)).toBe('click-lock');
+	it('selects release vs click-lock vs paused vs none cleanly', () => {
+		expect(hudHintMode(true, true, true, true)).toBe('paused');
+		expect(hudHintMode(false, true, false, true)).toBe('paused');
+		expect(hudHintMode(true, false, true, true)).toBe('release');
+		expect(hudHintMode(true, false, false, true)).toBe('click-lock');
+		expect(hudHintMode(true, false, false, false)).toBe('none');
+		expect(hudHintMode(false, false, false, true)).toBe('none');
 	});
 });
 

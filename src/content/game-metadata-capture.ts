@@ -142,6 +142,11 @@ export class GameMetadataCapture {
 	private run: Run | null = null;
 	/** Last accepted identity, used to ignore the previous game's header during SPA transitions. */
 	private lastAccepted: { productId: string; nameNorm: string; imageUrl: string } | null = null;
+	/** Recently clicked catalog card hints (in-memory only, rescues direct /launch/ visits). */
+	private primed = new Map<
+		string,
+		{ name?: string; imageUrl?: string; imageKind?: GameImageKind }
+	>();
 	private readonly opts: Required<
 		Omit<MetadataCaptureOptions, 'document' | 'read' | 'commit' | 'isRouteLive'>
 	> &
@@ -167,6 +172,29 @@ export class GameMetadataCapture {
 	/** Product currently being captured, or null. */
 	activeProductId(): string | null {
 		return this.run?.route.productId ?? null;
+	}
+
+	/** Cache passive metadata from a clicked Xbox game card for the upcoming route. */
+	prime(
+		productId: string,
+		hint: { name?: string; imageUrl?: string; imageKind?: GameImageKind },
+	): void {
+		if (!productId || (!hint.name && !hint.imageUrl)) return;
+		const prev = this.primed.get(productId);
+		this.primed.delete(productId);
+		this.primed.set(productId, {
+			...(prev?.name || hint.name ? { name: hint.name || prev?.name } : {}),
+			...(prev?.imageUrl || hint.imageUrl
+				? {
+						imageUrl: hint.imageUrl || prev?.imageUrl,
+						imageKind: hint.imageUrl ? hint.imageKind : prev?.imageKind,
+					}
+				: {}),
+		});
+		if (this.primed.size > 64) {
+			const oldest = this.primed.keys().next().value;
+			if (oldest !== undefined) this.primed.delete(oldest);
+		}
 	}
 
 	/** Start capture for a route. Re-entering the identical route is a no-op. */
@@ -249,30 +277,39 @@ export class GameMetadataCapture {
 			...(route.locale ? { locale: route.locale } : {}),
 		};
 		let observation = base;
-		if (seenGameMetadataComplete(existing)) {
-			// No DOM work for a complete entry, but its identity must still guard the
-			// NEXT route: the old header stays painted briefly after SPA navigation.
+		const alreadyComplete = seenGameMetadataComplete(existing);
+		if (alreadyComplete) {
+			// Guard the NEXT route against stale header paint even when this entry is complete.
 			this.rememberIdentity(
 				route.productId,
 				normalizeGameTitle(existing!.name),
 				existing!.imageUrl ?? '',
 			);
-		} else {
-			const extracted = extractGameMetadataFromDom(
-				this.opts.buildDom(this.opts.document),
-				{ productId: route.productId, slug: route.slug || undefined, locale: route.locale },
-				route.surface,
-			);
-			const image = await this.verifiedImage(run, extracted.candidates ?? []);
-			if (!this.live(run)) return;
-			const name = extracted.name.trim();
-			if (!this.isStaleHeader(run, normalizeGameTitle(name), image?.url ?? '')) {
-				observation = {
-					...base,
-					...(name ? { name } : {}),
-					...(image ? { imageUrl: image.url, imageKind: image.kind } : {}),
-				};
-			}
+		}
+		// Always run one passive extraction pass so renamed games or seasonal posters upsert.
+		const extracted = extractGameMetadataFromDom(
+			this.opts.buildDom(this.opts.document),
+			{ productId: route.productId, slug: route.slug || undefined, locale: route.locale },
+			route.surface,
+		);
+		const hint = this.primed.get(route.productId);
+		const candidates = [...(extracted.candidates ?? [])];
+		if (hint?.imageUrl) {
+			candidates.push({
+				url: hint.imageUrl,
+				kind: hint.imageKind ?? 'poster',
+				source: 'catalog',
+			});
+		}
+		const image = await this.verifiedImage(run, candidates);
+		if (!this.live(run)) return;
+		const name = extracted.name.trim() || hint?.name?.trim() || '';
+		if (!this.isStaleHeader(run, normalizeGameTitle(name), image?.url ?? '')) {
+			observation = {
+				...base,
+				...(name ? { name } : {}),
+				...(image ? { imageUrl: image.url, imageKind: image.kind } : {}),
+			};
 		}
 
 		let after = existing;
@@ -311,7 +348,17 @@ export class GameMetadataCapture {
 					? { width: candidate.width, height: candidate.height }
 					: await this.loadWithTimeout(run, candidate.url);
 			if (!this.live(run)) return null;
-			if (size && imageDimensionsValid(candidate.kind, size.width, size.height)) {
+			if (!size) continue;
+			if (candidate.source === 'catalog') {
+				const actualKind: GameImageKind =
+					size.height / size.width >= 1.2
+						? 'poster'
+						: size.width / size.height >= 1.35
+							? 'hero'
+							: 'tile';
+				return { url: candidate.url, kind: actualKind };
+			}
+			if (imageDimensionsValid(candidate.kind, size.width, size.height)) {
 				return { url: candidate.url, kind: candidate.kind };
 			}
 		}

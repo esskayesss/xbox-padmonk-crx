@@ -13,17 +13,19 @@
 		'https://redirects.esskayesss.dev/sponsor-github?utm_source=padmonk-ext&utm_medium=whatsnew&utm_campaign=support';
 	const COFFEE_URL =
 		'https://redirects.esskayesss.dev/sponsor-coffee?utm_source=padmonk-ext&utm_medium=whatsnew&utm_campaign=support';
+	const ISSUES_URL =
+		'https://redirects.esskayesss.dev/padmonk-issues?utm_source=padmonk-ext&utm_medium=whatsnew&utm_campaign=bug-report';
 
 	// Release-specific changelog. Authored INLINE in English on purpose: this
 	// content describes THIS release and is not part of the translated message
 	// catalogue (only the surrounding chrome is localised).
 	const CHANGES = [
-		'Pages can no longer toggle padmonk or change your profiles: only real key presses can',
-		'Games with their own mouse & keyboard support take over cleanly, no double aiming',
-		'Game names and covers are captured as you browse; no more hidden refresh tabs',
-		'Reloading the extension cleanly removes the old in-page controller and UI',
-		'Smoother aim on macOS/Linux and after tab switches',
-		'Delete-profile confirmation and keyboard-friendly dialogs in settings',
+		'Aim feels sharper, and more like a native mouse and keyboard game.',
+		'Full support for the new play.xbox.com, alongside xbox.com/play.',
+		'Dial in look speed, vertical speed, smoothing, and Invert Y live inside the F9 menu without leaving your game.',
+		'Stay in fullscreen when you free your mouse with your own release hotkey.',
+		'Games with built-in mouse and keyboard support take over automatically with zero double aiming.',
+		'Collapse or hide the corner HUD anytime so your minimap stays completely clear.',
 	];
 
 	let locale = $state<Locale>(baseLocale);
@@ -68,7 +70,7 @@
 
 <main class="bg-pad-bg text-pad-text flex min-h-screen items-center justify-center p-6 font-sans">
 	<section
-		class="pad-panel-bg border-pad-accent/40 w-full max-w-md rounded-lg border p-6 shadow-pad-panel"
+		class="pad-panel-bg border-pad-accent/40 w-full max-w-lg rounded-lg border p-6 shadow-pad-panel"
 	>
 		<header class="flex items-baseline justify-between gap-3">
 			<div class="text-2xl font-semibold tracking-wide uppercase">padmonk</div>
@@ -79,6 +81,19 @@
 		<h1 class="text-pad-accent mt-1 text-lg font-semibold">
 			{m.whatsnew_title({}, { locale })}
 		</h1>
+
+		<p class="text-pad-muted mt-3 text-sm leading-relaxed">
+			A recent Xbox update broke parts of padmonk, and a lot of you jumped in to let us know. Thanks
+			for reporting those bugs and sticking around while we fixed them. If anything ever feels even
+			slightly off,
+			<a
+				href={ISSUES_URL}
+				target="_blank"
+				rel="noreferrer"
+				class="text-pad-accent hover:text-pad-key underline underline-offset-2"
+				>send us a quick report</a
+			>. Even tiny issues help us fix things faster.
+		</p>
 
 		<section class="mt-5">
 			<h2 class="text-pad-muted text-2xs font-semibold tracking-widest uppercase">
@@ -92,6 +107,15 @@
 					</li>
 				{/each}
 			</ul>
+		</section>
+
+		<section class="mt-4">
+			<h2 class="text-pad-muted text-2xs font-semibold tracking-widest uppercase">Coming up</h2>
+			<p class="text-pad-muted mt-1.5 text-sm leading-relaxed">
+				We know padmonk has a lot of knobs right now. We're working on making it feel great right
+				out of the box while keeping full customization when you want it, so expect updates on that
+				soon.
+			</p>
 		</section>
 
 		<section class="pad-surface mt-5 grid gap-3 rounded-md border p-4">

@@ -18,6 +18,7 @@
 		'https://redirects.esskayesss.dev/padmonk-issues?utm_source=padmonk-ext&utm_medium=options&utm_campaign=bug-report';
 	const WEBSITE_URL =
 		'https://redirects.esskayesss.dev/padmonk-web?utm_source=padmonk-ext&utm_medium=options&utm_campaign=docs';
+	const WHATS_NEW_PATH = 'src/whatsnew/index.html';
 
 	type Page = 'settings' | 'mapping';
 
@@ -33,6 +34,17 @@
 	function go(next: Page): void {
 		if (store.pending) return;
 		location.hash = `#/${next}`;
+	}
+
+	function openWhatsNew(): void {
+		const url = chrome?.runtime?.getURL
+			? chrome.runtime.getURL(WHATS_NEW_PATH)
+			: `/${WHATS_NEW_PATH}`;
+		if (chrome?.tabs?.create) {
+			void chrome.tabs.create({ url });
+			return;
+		}
+		window.open(url, '_blank', 'noreferrer');
 	}
 
 	onMount(() => {
@@ -114,6 +126,13 @@
 			onclick={() => go('mapping')}
 		>
 			{m.opt_tab_mapping({}, { locale })}
+		</button>
+		<button
+			type="button"
+			class="text-pad-muted border-pad-border hover:border-pad-accent hover:text-pad-accent ml-auto cursor-pointer rounded-md border px-3 py-2 text-xs font-semibold"
+			onclick={openWhatsNew}
+		>
+			{m.whatsnew_changes_heading({}, { locale })} ↗
 		</button>
 	</nav>
 

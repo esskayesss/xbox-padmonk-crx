@@ -1,6 +1,7 @@
 import type { GameImageKind } from './game-surfaces';
 
 export const STORE_IMAGE_HOST = 'store-images.s-microsoft.com';
+const ALLOWED_STORE_IMAGE_HOSTS = new Set([STORE_IMAGE_HOST, 'images-eds-ssl.xboxlive.com']);
 
 /** Canonical https Microsoft Store catalog image URL, or null when rejected. */
 export function normalizeStoreImageUrl(raw: string): string | null {
@@ -19,7 +20,7 @@ export function normalizeStoreImageUrl(raw: string): string | null {
 		if (parsed.protocol !== 'https:') return null;
 		if (parsed.username || parsed.password) return null;
 		if (parsed.port) return null;
-		if (parsed.hostname.toLowerCase() !== STORE_IMAGE_HOST) return null;
+		if (!ALLOWED_STORE_IMAGE_HOSTS.has(parsed.hostname.toLowerCase())) return null;
 		return parsed.href;
 	} catch {
 		return null;

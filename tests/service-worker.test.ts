@@ -422,6 +422,57 @@ describe('service-worker profiles mutation relay', () => {
 		);
 	});
 
+	it('allows narrow aim patches from content bridge and rejects bindings/name patches', async () => {
+		await import('../src/background/service-worker');
+		const profileId = (localStore.profiles as ProfilesState).profiles[0].id;
+
+		for (const badPatch of [
+			{ name: 'Hijacked' },
+			{ bindings: {} },
+			{ lockPointerOnClick: false },
+			{ mouseLStickInput: 'KeyV' },
+		]) {
+			const rejected = vi.fn();
+			messageListener?.(
+				{
+					__padmonk: 'profiles-mutation',
+					command: { type: 'update-profile', id: profileId, patch: badPatch },
+				},
+				contentSender,
+				rejected,
+			);
+			expect(rejected).toHaveBeenCalledWith({
+				ok: false,
+				error: 'Unauthorized profiles mutation',
+			});
+		}
+
+		const accepted = vi.fn();
+		messageListener?.(
+			{
+				__padmonk: 'profiles-mutation',
+				command: {
+					type: 'update-profile',
+					id: profileId,
+					patch: { sensitivity: 0.02, verticalScale: 1.5, invertY: true, rawMouseInput: true },
+				},
+			},
+			contentSender,
+			accepted,
+		);
+		await flushMicrotasks();
+		expect(finishLocalSet).toBeTypeOf('function');
+		finishLocalSet?.();
+		await flushMicrotasks();
+		expect(accepted).toHaveBeenCalledWith(expect.objectContaining({ ok: true }));
+		expect((localStore.profiles as ProfilesState).profiles[0]).toMatchObject({
+			sensitivity: 0.02,
+			verticalScale: 1.5,
+			invertY: true,
+			rawMouseInput: true,
+		});
+	});
+
 	it('accepts Fortnite metadata mutation when sender URL is the exact launch route', async () => {
 		await import('../src/background/service-worker');
 		const sendResponse = vi.fn();

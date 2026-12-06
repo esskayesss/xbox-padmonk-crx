@@ -1,8 +1,11 @@
 <script lang="ts">
 	// Page 2 — Game → Profile mapping over the shared OptionsStore authority.
+	import { imageKindRank } from '../core/game-art';
+	import { PRODUCT_ID_RE } from '../core/game-route';
 	import { m } from '../core/i18n';
 	import { prettifySlug } from '../core/labels';
 	import { normalizeProfilesState, type ProfilesMutationCommand } from '../core/profiles';
+	import { fetchDisplayCatalogMetadata } from '../shared/display-catalog';
 	import { gameDetailsUrl, gameLaunchUrl } from './mapping-page-helpers';
 	import type { OptionsStore } from './options-store.svelte';
 	import ConfirmDialog from './ConfirmDialog.svelte';
@@ -21,6 +24,8 @@
 	let resetAllOpen = $state(false);
 	let dialogError = $state<string | null>(null);
 	let mappingHeading = $state<HTMLHeadingElement | null>(null);
+	const catalogAttempted = new Set<string>();
+	let catalogBackfilling = false;
 
 	const pstate = $derived(store.state ?? seed);
 	const locale = $derived(store.locale);
@@ -140,6 +145,60 @@
 	$effect(() => {
 		// Leaving the page dismisses its modals.
 		if (!active) closeDialogs();
+	});
+
+	$effect(() => {
+		// Backfill older games missing official names or posters via one batched catalog lookup.
+		if (!active || !store.ready || catalogBackfilling) return;
+		const missing = Object.entries(pstate.seenGames)
+			.filter(
+				([productId, game]) =>
+					PRODUCT_ID_RE.test(productId) &&
+					!catalogAttempted.has(productId) &&
+					(!game.name.trim() || game.imageKind !== 'poster'),
+			)
+			.map(([productId]) => productId);
+		if (missing.length === 0) return;
+		for (const id of missing) catalogAttempted.add(id);
+		catalogBackfilling = true;
+		void (async () => {
+			try {
+				const entries = await fetchDisplayCatalogMetadata(missing, {
+					locale: typeof navigator !== 'undefined' ? navigator.language : undefined,
+				});
+				for (const [productId, entry] of entries) {
+					const current = pstate.seenGames[productId];
+					if (!current) continue;
+					const observation: {
+						name?: string;
+						imageUrl?: string;
+						imageKind?: 'poster' | 'tile' | 'hero';
+						touchLastSeen: false;
+					} = { touchLastSeen: false };
+					let changed = false;
+					if (entry.name && entry.name !== current.name) {
+						observation.name = entry.name;
+						changed = true;
+					}
+					if (
+						entry.imageUrl &&
+						entry.imageUrl !== current.imageUrl &&
+						imageKindRank(entry.imageKind) >= imageKindRank(current.imageKind)
+					) {
+						observation.imageUrl = entry.imageUrl;
+						observation.imageKind = entry.imageKind;
+						changed = true;
+					}
+					if (!changed) continue;
+					await store.mutate(
+						{ type: 'observe-seen-game', productId, observation },
+						{ reportError: false },
+					);
+				}
+			} finally {
+				catalogBackfilling = false;
+			}
+		})();
 	});
 </script>
 

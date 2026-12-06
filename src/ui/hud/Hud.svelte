@@ -30,6 +30,8 @@
 		mouseLStickActive: boolean;
 		mouseLStickIconUrl: string;
 		unlockCombo: Combo;
+		pointerLocked?: boolean;
+		lockPointerOnClick?: boolean;
 	}
 	let {
 		iconUrl,
@@ -46,13 +48,17 @@
 		mouseLStickActive,
 		mouseLStickIconUrl,
 		unlockCombo,
+		pointerLocked = false,
+		lockPointerOnClick = true,
 	}: Props = $props();
 
 	let collapsed = $state(false);
 
 	const STATUS_ID = 'padmonk-hud-status';
 	const statusText = $derived(t(hudStatusKey(enabled, nativeSuppressed), locale));
-	const hintMode = $derived(hudHintMode(enabled, nativeSuppressed));
+	const hintMode = $derived(
+		hudHintMode(enabled, nativeSuppressed, pointerLocked, lockPointerOnClick),
+	);
 
 	// Second line of defense (see shadow.ts CLICK-SAFETY): swallow on the dock in bubble phase
 	// so internal buttons (collapse/expand) still receive events.
