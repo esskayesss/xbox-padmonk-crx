@@ -50,6 +50,23 @@ async function waitFor(check, message) {
 	throw new Error(message);
 }
 
+async function waitForHudImages(page) {
+	await page.evaluate(() =>
+		Promise.all(
+			Array.from(
+				document.querySelector('[data-padmonk="hud"]')?.shadowRoot?.querySelectorAll('img') ?? [],
+			).map((img) =>
+				img.complete
+					? Promise.resolve()
+					: new Promise((resolve) => {
+							img.addEventListener('load', resolve, { once: true });
+							img.addEventListener('error', resolve, { once: true });
+						}),
+			),
+		),
+	);
+}
+
 function fixture(frame = false) {
 	return `<!doctype html><html><head><title>padmonk smoke</title></head><body>
 		<main id="fixture">${frame ? 'same-origin frame' : '<iframe id="same-origin-frame" src="/padmonk-frame"></iframe>'}</main>
@@ -382,20 +399,7 @@ try {
 		'virtual gamepad did not connect on play.xbox.com under strict CSP',
 	);
 	await playXbox.keyboard.up('Space');
-	await playXbox.evaluate(() =>
-		Promise.all(
-			Array.from(
-				document.querySelector('[data-padmonk="hud"]')?.shadowRoot?.querySelectorAll('img') ?? [],
-			).map((img) =>
-				img.complete
-					? Promise.resolve()
-					: new Promise((resolve) => {
-							img.addEventListener('load', resolve, { once: true });
-							img.addEventListener('error', resolve, { once: true });
-						}),
-			),
-		),
-	);
+	await waitForHudImages(playXbox);
 	await playXbox.close();
 
 	await tester.keyboard.down('Space');
@@ -490,6 +494,18 @@ try {
 		await chrome.storage.local.set({ profiles });
 		return altId;
 	});
+	// Wait for the newly mounted mouse-LStick pill icon (left-stick.svg) to finish
+	// loading before reloading, so reload never aborts it with net::ERR_ABORTED.
+	await waitFor(
+		() =>
+			tester.evaluate(() => {
+				const host = document.querySelector('[data-padmonk="hud"]');
+				const pill = host?.shadowRoot?.querySelector('[data-padmonk-mouse-lstick]');
+				return pill !== null;
+			}),
+		'mouse LStick pill did not mount after storage update',
+	);
+	await waitForHudImages(tester);
 	await tester.reload({ waitUntil: 'domcontentloaded' });
 	await tester.locator('[data-padmonk="hud"]').waitFor({ state: 'attached', timeout });
 	await waitFor(
@@ -959,20 +975,7 @@ try {
 		'normal stable game page did not passively re-register name + poster without game default',
 	);
 	await mappingLink.waitFor({ state: 'visible', timeout });
-	await normalGamePage.evaluate(() =>
-		Promise.all(
-			Array.from(
-				document.querySelector('[data-padmonk="hud"]')?.shadowRoot?.querySelectorAll('img') ?? [],
-			).map((img) =>
-				img.complete
-					? Promise.resolve()
-					: new Promise((resolve) => {
-							img.addEventListener('load', resolve, { once: true });
-							img.addEventListener('error', resolve, { once: true });
-						}),
-			),
-		),
-	);
+	await waitForHudImages(normalGamePage);
 	await normalGamePage.close();
 	await mapping.close();
 } catch (error) {
