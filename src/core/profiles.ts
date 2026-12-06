@@ -41,6 +41,7 @@ import {
 	isFiniteNumber,
 	isNonEmptyString,
 	isNonEmptyStringMap,
+	isSafeRecordKey,
 	isSeenGames,
 	isSupportedLocale,
 } from './import-validation';
@@ -226,7 +227,7 @@ export function isCanonicalProfilesState(raw: unknown): raw is ProfilesState {
 				(profile.mouseLStickInput === null ||
 					(typeof profile.mouseLStickInput === 'string' &&
 						isValidMouseLStickInput(profile.mouseLStickInput) &&
-						!profile.bindings[profile.mouseLStickInput])) &&
+						!Object.hasOwn(profile.bindings, profile.mouseLStickInput))) &&
 				(profile.mouseLStickMode === 'hold' || profile.mouseLStickMode === 'toggle') &&
 				isFiniteNumber(profile.createdAt) &&
 				isFiniteNumber(profile.updatedAt),
@@ -332,7 +333,7 @@ function sanitizeName(raw: unknown, fallback = 'Profile'): string {
 	if (typeof raw !== 'string') return fallback;
 	const single = raw.replace(/\s+/g, ' ').trim();
 	if (single.length === 0) return fallback;
-	return single.slice(0, MAX_NAME_LEN);
+	return single.slice(0, MAX_NAME_LEN).trimEnd();
 }
 
 /**
@@ -344,11 +345,12 @@ function dedupeName(name: string, taken: Set<string>): string {
 	let i = 2;
 	for (;;) {
 		const suffix = ` ${i}`;
-		const base =
+		const rawBase =
 			name.length + suffix.length <= MAX_NAME_LEN
 				? name
 				: name.slice(0, MAX_NAME_LEN - suffix.length);
-		const candidate = `${base}${suffix}`;
+		const base = rawBase.trimEnd();
+		const candidate = base.length > 0 ? `${base}${suffix}` : suffix.trim();
 		if (!taken.has(candidate)) return candidate;
 		i++;
 	}
@@ -396,7 +398,9 @@ function normalizeProfileFields(
 		// One physical input cannot both activate the mode and drive a controller
 		// action. Preserve the controller binding when normalizing untrusted data.
 		mouseLStickInput:
-			cfg.mouseLStickInput && cfg.bindings[cfg.mouseLStickInput] ? null : cfg.mouseLStickInput,
+			cfg.mouseLStickInput && Object.hasOwn(cfg.bindings, cfg.mouseLStickInput)
+				? null
+				: cfg.mouseLStickInput,
 		mouseLStickMode: cfg.mouseLStickMode,
 	};
 }
@@ -502,19 +506,19 @@ export function normalizeProfilesState(raw: unknown): ProfilesState {
 			? src.globalDefaultProfileId
 			: profiles[0].id;
 
-	// gameDefaults: keep keys as-is; prune entries whose value is not a live id.
+	// gameDefaults: keep keys as-is (excluding prototype keys); prune entries whose value is not a live id.
 	const gameDefaults: Record<string, string> = {};
 	if (isRecord(src.gameDefaults)) {
 		for (const [k, v] of Object.entries(src.gameDefaults)) {
-			if (typeof v === 'string' && ids.has(v)) gameDefaults[k] = v;
+			if (isSafeRecordKey(k) && typeof v === 'string' && ids.has(v)) gameDefaults[k] = v;
 		}
 	}
 
-	// seenGames: coerce each entry's fields; keys kept as-is.
+	// seenGames: coerce each entry's fields; keys kept as-is (excluding prototype keys).
 	const seenGames: Record<string, SeenGame> = {};
 	if (isRecord(src.seenGames)) {
 		for (const [k, v] of Object.entries(src.seenGames)) {
-			if (!isRecord(v)) continue;
+			if (!isSafeRecordKey(k) || !isRecord(v)) continue;
 			const surface =
 				v.surface === 'xbox-play' || v.surface === 'play-preview' ? v.surface : undefined;
 			const image = coerceSeenGameImageFields(v.imageUrl, v.imageKind);
@@ -583,7 +587,9 @@ export function resolveProfileId(
 	const ids = new Set(state.profiles.map((p) => p.id));
 	if (sessionOverride != null && ids.has(sessionOverride)) return sessionOverride;
 	if (productId != null) {
-		const mapped = state.gameDefaults[productId];
+		const mapped = Object.hasOwn(state.gameDefaults, productId)
+			? state.gameDefaults[productId]
+			: undefined;
 		if (mapped != null && ids.has(mapped)) return mapped;
 	}
 	if (ids.has(state.globalDefaultProfileId)) return state.globalDefaultProfileId;
@@ -667,6 +673,7 @@ export function saveProfile(
 	if (!profile) return state;
 	const bindings = { ...(patch.bindings ?? profile.bindings) };
 	for (const [inputId, action] of Object.entries(delta)) {
+		if (!isSafeRecordKey(inputId)) continue;
 		if (action) bindings[inputId] = action;
 		else delete bindings[inputId];
 	}
@@ -734,6 +741,7 @@ export function setGameDefault(
 	productId: string,
 	profileId: string,
 ): ProfilesState {
+	if (!isSafeRecordKey(productId)) return normalizeProfilesState(state);
 	return normalizeProfilesState({
 		...state,
 		gameDefaults: { ...state.gameDefaults, [productId]: profileId },
@@ -742,6 +750,7 @@ export function setGameDefault(
 
 /** Remove a per-game default (reverts that game to the global default). */
 export function clearGameDefault(state: ProfilesState, productId: string): ProfilesState {
+	if (!isSafeRecordKey(productId)) return normalizeProfilesState(state);
 	const gameDefaults = { ...state.gameDefaults };
 	delete gameDefaults[productId];
 	return normalizeProfilesState({ ...state, gameDefaults });
@@ -755,7 +764,11 @@ export function clearAllGameDefaults(state: ProfilesState): ProfilesState {
 
 /** Remove a Mapping row and its per-game assignment in one pure state transition. */
 export function removeSeenGame(state: ProfilesState, productId: string): ProfilesState {
-	if (!(productId in state.seenGames) && !(productId in state.gameDefaults)) return state;
+	if (
+		!isSafeRecordKey(productId) ||
+		(!Object.hasOwn(state.seenGames, productId) && !Object.hasOwn(state.gameDefaults, productId))
+	)
+		return state;
 	const seenGames = { ...state.seenGames };
 	const gameDefaults = { ...state.gameDefaults };
 	delete seenGames[productId];
@@ -850,7 +863,10 @@ export function observeSeenGame(
 	productId: string,
 	observation: SeenGameObservation,
 ): ProfilesState {
-	const existing = state.seenGames[productId];
+	if (!isSafeRecordKey(productId)) return state;
+	const existing = Object.hasOwn(state.seenGames, productId)
+		? state.seenGames[productId]
+		: undefined;
 	const game = mergeSeenGameObservation(existing, observation, Date.now());
 	return normalizeProfilesState({
 		...state,
@@ -1102,6 +1118,7 @@ export function inProfileConflict(
 	inputId: string,
 	newActionKey: string,
 ): { currentActionKey: string } | null {
+	if (!Object.hasOwn(bindings, inputId)) return null;
 	const current = bindings[inputId];
 	if (current == null) return null;
 	const currentActionKey = actionKey(current);

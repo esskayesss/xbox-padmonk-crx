@@ -125,6 +125,17 @@ describe('DisplayCatalog recovery parser', () => {
 				market: 'GB',
 			});
 			expect(new URL(fallbackUrl).searchParams.get('market')).toBe('US');
+
+			const scriptLocale = new URL(displayCatalogRequestUrl(ID, 'zh-hans-cn')!);
+			expect(Object.fromEntries(scriptLocale.searchParams)).toMatchObject({
+				languages: 'zh-hans-cn',
+				market: 'CN',
+			});
+			const numericLocale = new URL(displayCatalogRequestUrl(ID, 'es-419')!);
+			expect(Object.fromEntries(numericLocale.searchParams)).toMatchObject({
+				languages: 'es-419',
+				market: 'US',
+			});
 		} catch (error) {
 			throw new Error(`catalog request URL invalid: ${String(error)}`);
 		}

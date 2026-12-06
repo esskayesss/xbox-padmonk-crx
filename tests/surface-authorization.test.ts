@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { detectGameSurface } from '../src/content/game-metadata';
 import {
 	CONTENT_SCRIPT_MATCHES,
 	isDeclaredContentSurface,
@@ -56,6 +57,28 @@ describe('content surface authorization', () => {
 		expect(declared('https://evil.xbox.com/play')).toBe(false);
 		expect(declared('http://www.xbox.com/play')).toBe(false);
 		expect(declared('https://www.xbox.com/en-US/play?from=smoke#hud')).toBe(true);
+		expect(declared('https://xbox.com/en-US/play')).toBe(false);
+	});
+
+	it('aligns detectGameSurface strictly with declared Xbox content surfaces', () => {
+		for (const url of [
+			'https://www.xbox.com/play',
+			'https://www.xbox.com/en-US/play/launch/9N872NBW5XG5/cod',
+			'https://play.xbox.com/stream/9N872NBW5XG5/cod',
+			'https://play.xbox.com/en-US/game-hub/9N872NBW5XG5/cod',
+		]) {
+			expect(declared(url), url).toBe(true);
+			expect(detectGameSurface(url), url).not.toBeNull();
+		}
+		for (const url of [
+			'https://xbox.com/en-US/play',
+			'http://www.xbox.com/en-US/play',
+			'http://play.xbox.com/stream/9N872NBW5XG5/cod',
+			'https://evil.xbox.com/play',
+		]) {
+			expect(declared(url), url).toBe(false);
+			expect(detectGameSurface(url), url).toBeNull();
+		}
 	});
 
 	it('has Chrome path wildcard semantics across path separators', () => {

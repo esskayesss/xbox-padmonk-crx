@@ -1,15 +1,21 @@
-/** Locale segment on www.xbox.com paths (e.g. en-US). */
-export const PLAY_LOCALE_SEGMENT_RE = /^[a-z]{2}(?:-[A-Z]{2})?$/;
+/** Locale segment on Xbox paths (e.g. en-US, es-419, zh-Hans-CN, sr-Latn-RS). */
+export const PLAY_LOCALE_SEGMENT_RE = /^[a-z]{2}(?:-[A-Z][a-z]{3})?(?:-(?:[A-Z]{2}|\d{3}))?$/;
 
-/** Case-insensitive parse + canonicalize (en-us → en-US). */
+const PLAY_LOCALE_PARSE_RE = /^([a-z]{2})(?:-([a-z]{4}))?(?:-([a-z]{2}|\d{3}))?$/i;
+
+/** Case-insensitive parse + canonicalize (en-us → en-US, zh-hans-cn → zh-Hans-CN, es-419 → es-419). */
 export function normalizePlayLocale(raw: string): string | undefined {
 	const trimmed = raw.trim();
 	if (!trimmed) return undefined;
-	const match = /^([a-z]{2})(?:-([a-z]{2}))?$/i.exec(trimmed);
+	const match = PLAY_LOCALE_PARSE_RE.exec(trimmed);
 	if (!match) return undefined;
 	const lang = match[1].toLowerCase();
-	const region = match[2]?.toUpperCase();
-	const normalized = region ? `${lang}-${region}` : lang;
+	const rawScript = match[2];
+	const script = rawScript
+		? `${rawScript[0].toUpperCase()}${rawScript.slice(1).toLowerCase()}`
+		: undefined;
+	const region = match[3]?.toUpperCase();
+	const normalized = [lang, ...(script ? [script] : []), ...(region ? [region] : [])].join('-');
 	return PLAY_LOCALE_SEGMENT_RE.test(normalized) ? normalized : undefined;
 }
 

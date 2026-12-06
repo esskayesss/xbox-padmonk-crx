@@ -35,6 +35,7 @@ import {
 	type WhoamiRefreshContext,
 } from '../shared/game-metadata-refresh-protocol';
 import { SelectionCoordinator } from './selection-coordinator';
+import { watchSpaNavigation } from './spa-nav';
 import { explicitOverrideForDocument } from './tab-profile-resolution';
 import { parseMainBridgeCommand } from './bridge-command';
 import { comboLabel } from '../core/combos';
@@ -391,14 +392,14 @@ function syncMetadataSession(pathname: string, productId: string | null): void {
 	});
 }
 
-// Serialize resolveAndPost: init, the 1s nav poll, and onProfilesChanged can all
+// Serialize resolveAndPost: init, SPA navigation, and onProfilesChanged can all
 // fire concurrently. Each run reads/writes module-scoped resolution state and
 // awaits storage — left unguarded, two runs interleave and tear the TabProfile /
 // seen-games writes. Chain them so only one runs at a time (errors swallowed so a
 // single failure can't wedge the chain).
 let resolveChain: Promise<void> = Promise.resolve();
 let retryTimer: ReturnType<typeof setTimeout> | null = null;
-let navPollInterval: ReturnType<typeof setInterval> | null = null;
+let unsubscribeNav: (() => void) | null = null;
 let unsubscribeProfiles: (() => void) | null = null;
 let tornDown = false;
 const selectionCoordinator = new SelectionCoordinator();
@@ -416,10 +417,8 @@ function isExtensionContextInvalidated(error: unknown): boolean {
 function teardownOnInvalidation(): void {
 	if (tornDown) return;
 	tornDown = true;
-	if (navPollInterval !== null) {
-		clearInterval(navPollInterval);
-		navPollInterval = null;
-	}
+	unsubscribeNav?.();
+	unsubscribeNav = null;
 	if (retryTimer !== null) {
 		clearTimeout(retryTimer);
 		retryTimer = null;
@@ -615,48 +614,19 @@ async function resolveAndPost(isNavigation: boolean, resolutionGeneration: numbe
 			explicit,
 		});
 		if (abortStaleRouteResolve(routePathname, nextProductId)) return;
+		if (!selectionCoordinator.canCommitResolution(resolutionGeneration)) return;
 	}
 
 	// Identity-bound metadata: use the resolve stamp (not a re-read of location)
 	// so we never combine current path with an old product id.
 	if (abortStaleRouteResolve(routePathname, nextProductId)) return;
 	syncMetadataSession(routePathname, nextProductId);
-
-	// Mutation replies are acknowledgements only. Reread both authorities right
-	// before final publication: explicit selection can arrive while this resolve
-	// waits on metadata persistence.
-	const finalState = await readProfilesAuthority();
-	if (abortStaleRouteResolve(routePathname, nextProductId)) return;
-	const finalTab = tabId != null && frameId != null ? await readTabProfile(tabId, frameId) : null;
-	if (abortStaleRouteResolve(routePathname, nextProductId)) return;
-	if (!selectionCoordinator.canCommitResolution(resolutionGeneration)) return;
-	const finalOverride = explicitOverrideForDocument(finalTab, documentToken, nextProductId);
-	const finalId = resolveProfileId(finalState, nextProductId, finalOverride);
-	setProfilesState(finalState);
-	activeProfileId = finalId;
-	productId = nextProductId;
-	slug = nextSlug;
-	if (
-		tabId != null &&
-		frameId != null &&
-		selectionCoordinator.canCommitResolution(resolutionGeneration)
-	) {
-		await queueTabWrite(tabId, frameId, {
-			productId: nextProductId,
-			slug: nextSlug,
-			profileId: finalId,
-			documentToken,
-			explicit: finalOverride != null && finalId === finalOverride,
-		});
-		if (abortStaleRouteResolve(routePathname, nextProductId)) return;
-	}
 	postResolved();
 
 	// Auto-load toast only when navigation enters a game with a per-game default.
-	if (enteredNewGame && nextProductId && finalState.gameDefaults[nextProductId] === finalId) {
-		const profileName = finalState.profiles.find((p) => p.id === finalId)?.name ?? '';
-		const gameName =
-			finalState.seenGames[nextProductId]?.name ?? gameNameFromTitle('', nextSlug ?? '');
+	if (enteredNewGame && nextProductId && fresh.gameDefaults[nextProductId] === resolvedId) {
+		const profileName = fresh.profiles.find((p) => p.id === resolvedId)?.name ?? '';
+		const gameName = fresh.seenGames[nextProductId]?.name ?? gameNameFromTitle('', nextSlug ?? '');
 		postToast(profileName, gameName);
 	}
 }
@@ -805,19 +775,19 @@ void acquireTabId().then(
 	() => scheduleResolve(false),
 );
 
-// Navigation watch: Xbox is an SPA and the bridge loads once. Poll the pathname
-// (mirrors inject.ts's 1s URL poll) and re-resolve on a change. Re-learn whoami
-// so multi-surface refresh attempts pick up the new attemptSurface.
-let lastPath = location.pathname;
-navPollInterval = setInterval(() => {
-	if (tornDown) return;
-	if (location.pathname === lastPath) return;
-	lastPath = location.pathname;
-	void acquireTabId().then(
-		() => scheduleResolve(true),
-		() => scheduleResolve(true),
-	);
-}, 1000);
+// Navigation watch: Xbox is an SPA and the bridge loads once. React immediately
+// to pathname changes and re-learn whoami so multi-surface refresh attempts pick
+// up the new attemptSurface.
+unsubscribeNav = watchSpaNavigation(
+	() => {
+		if (tornDown) return;
+		void acquireTabId().then(
+			() => scheduleResolve(true),
+			() => scheduleResolve(true),
+		);
+	},
+	{ getKey: (t) => t.location.pathname },
+);
 
 // Store-change watch: any Options/popup edit re-resolves this tab and re-posts.
 // resolveAndPost reads fresh state itself, so we ignore the callback's argument.

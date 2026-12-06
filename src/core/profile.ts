@@ -12,6 +12,7 @@ import {
 	isNonEmptyString,
 	isNonEmptyStringMap,
 	isRecord,
+	isSafeRecordKey,
 	isSeenGames,
 	isSupportedLocale,
 } from './import-validation';
@@ -325,6 +326,7 @@ function isV1SeenGames(value: unknown): boolean {
 		Object.entries(value).every(([productId, entry]) => {
 			return (
 				isNonEmptyString(productId) &&
+				isSafeRecordKey(productId) &&
 				isRecord(entry) &&
 				hasOnlyKeys(entry, V1_SEEN_GAME_KEYS) &&
 				typeof entry.name === 'string' &&

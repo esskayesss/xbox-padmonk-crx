@@ -45,3 +45,45 @@ export function reapplyLiveProfilePatches(
 	}
 	return { state: next, patches: kept, dropped };
 }
+
+export interface SliderPatchCanceller {
+	cancel(key: string): void;
+	cancelWhere(predicate: (key: string, value: QueuedProfilePatch) => boolean): void;
+}
+
+/** Drop and cancel all pending slider patches targeting `profileId` (e.g. before reset). */
+export function cancelPendingSliderPatchesForProfile(
+	pendingSliderPatches: Map<string, QueuedProfilePatch>,
+	dispatcher: SliderPatchCanceller,
+	profileId: string,
+): QueuedProfilePatch[] {
+	const cancelled: QueuedProfilePatch[] = [];
+	for (const [key, entry] of [...pendingSliderPatches.entries()]) {
+		if (entry.profileId === profileId) {
+			pendingSliderPatches.delete(key);
+			dispatcher.cancel(key);
+			cancelled.push(entry);
+		}
+	}
+	dispatcher.cancelWhere((_key, entry) => entry.profileId === profileId);
+	return cancelled;
+}
+
+/** Prune pending slider patches and cancel their timers when their target profile was deleted. */
+export function pruneDeletedPendingSliderPatches(
+	state: ProfilesState,
+	pendingSliderPatches: Map<string, QueuedProfilePatch>,
+	dispatcher: SliderPatchCanceller,
+): QueuedProfilePatch[] {
+	const liveIds = new Set(state.profiles.map((profile) => profile.id));
+	const dropped: QueuedProfilePatch[] = [];
+	for (const [key, entry] of [...pendingSliderPatches.entries()]) {
+		if (!liveIds.has(entry.profileId)) {
+			pendingSliderPatches.delete(key);
+			dispatcher.cancel(key);
+			dropped.push(entry);
+		}
+	}
+	dispatcher.cancelWhere((_key, entry) => !liveIds.has(entry.profileId));
+	return dropped;
+}

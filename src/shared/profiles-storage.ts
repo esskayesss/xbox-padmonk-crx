@@ -312,13 +312,16 @@ function readChunkedSyncBackup(
 
 /**
  * Reads a complete chunked snapshot, or old shipped monolithic `profiles` data.
- * Broken chunk artifacts never become a synthesized default: caller can still
- * recover legacy monolith, otherwise initialization rejects visibly.
+ * Committed broken backups (present `SYNC_INDEX_KEY` with invalid metadata or
+ * missing/corrupt chunks, or malformed monolithic `profiles`) fail closed so
+ * initialization rejects visibly without touching Sync. Uncommitted orphan
+ * chunks (`profiles:sync:...` with no `SYNC_INDEX_KEY` and no monolithic
+ * `profiles`) are treated as no committed Sync backup (`foundArtifacts: false`)
+ * without deleting potentially in-progress chunks from another device.
  */
 async function readSyncBackup(): Promise<SyncBackupRead> {
 	const items = await rawGetAll(chrome.storage.sync);
 	const hasIndex = Object.hasOwn(items, SYNC_INDEX_KEY);
-	const hasChunks = Object.keys(items).some((key) => key.startsWith(SYNC_CHUNK_PREFIX));
 	const index = items[SYNC_INDEX_KEY];
 	if (isSyncIndex(index)) {
 		const state = readChunkedSyncBackup(index, items);
@@ -332,7 +335,7 @@ async function readSyncBackup(): Promise<SyncBackupRead> {
 		const state = readLegacySyncMonolith(items[KEY]);
 		return state ? { state, foundArtifacts: true } : { state: null, foundArtifacts: true };
 	}
-	return { state: null, foundArtifacts: hasIndex || hasChunks };
+	return { state: null, foundArtifacts: hasIndex };
 }
 
 /**
@@ -550,6 +553,28 @@ function parseTabFrameKey(key: string): { tabId: number; frameId: number } | nul
 	const tabId = Number(match[1]);
 	const frameId = Number(match[2]);
 	return Number.isFinite(tabId) && Number.isFinite(frameId) ? { tabId, frameId } : null;
+}
+
+function parseTabIdFromSessionKey(key: string): number | null {
+	const frame = parseTabFrameKey(key);
+	if (frame) return frame.tabId;
+	const legacy = /^tab:(\d+)$/.exec(key);
+	if (!legacy) return null;
+	const tabId = Number(legacy[1]);
+	return Number.isFinite(tabId) ? tabId : null;
+}
+
+/** List all tab IDs that currently have ephemeral profile records in session storage. */
+export async function listTrackedTabIds(): Promise<Set<number>> {
+	const area = sessionArea();
+	const ids = new Set<number>();
+	if (area == null) return ids;
+	const all = await rawGetAll(area);
+	for (const key of Object.keys(all)) {
+		const tabId = parseTabIdFromSessionKey(key);
+		if (tabId !== null) ids.add(tabId);
+	}
+	return ids;
 }
 
 function rawGetAll(area: chrome.storage.StorageArea): Promise<Record<string, unknown>> {

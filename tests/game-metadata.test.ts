@@ -157,8 +157,11 @@ describe('detectGameSurface', () => {
 		expect(detectGameSurface('https://play.xbox.com/stream/9N872NBW5XG5/cod')).toBe('play-preview');
 	});
 
-	it('rejects unrelated hosts and malformed URLs', () => {
+	it('rejects unrelated hosts, non-https schemes, and malformed URLs', () => {
 		expect(detectGameSurface('https://evil.xbox.com/play')).toBe(null);
+		expect(detectGameSurface('https://xbox.com/en-US/play')).toBe(null);
+		expect(detectGameSurface('http://www.xbox.com/en-US/play')).toBe(null);
+		expect(detectGameSurface('http://play.xbox.com/stream/9N872NBW5XG5/cod')).toBe(null);
 		expect(detectGameSurface('not-a-url')).toBe(null);
 	});
 });
@@ -581,6 +584,14 @@ describe('gameContextFromUrl', () => {
 		expect(gameContextFromUrl(`https://play.xbox.com/products/${COD_ID}`)).toMatchObject({
 			surface: 'play-preview',
 			productId: COD_ID,
+		});
+		expect(
+			gameContextFromUrl(`https://play.xbox.com/zh-hans-cn/game-hub/${COD_ID}/call-of-duty`),
+		).toMatchObject({
+			surface: 'play-preview',
+			productId: COD_ID,
+			slug: 'call-of-duty',
+			locale: 'zh-Hans-CN',
 		});
 	});
 });

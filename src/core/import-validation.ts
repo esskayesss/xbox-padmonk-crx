@@ -7,6 +7,13 @@ import { seenGameLocaleImportValid } from './game-locale';
 import { locales } from './i18n';
 import type { Action, Bindings, Combo } from './types';
 
+const UNSAFE_RECORD_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+/** Reject property keys that can mutate or read Object.prototype on plain records. */
+export function isSafeRecordKey(key: string): boolean {
+	return !UNSAFE_RECORD_KEYS.has(key);
+}
+
 export function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -50,7 +57,8 @@ export function isBindings(value: unknown): value is Bindings {
 	return (
 		isRecord(value) &&
 		Object.entries(value).every(
-			([inputId, action]) => isNonEmptyString(inputId) && isAction(action),
+			([inputId, action]) =>
+				isNonEmptyString(inputId) && isSafeRecordKey(inputId) && isAction(action),
 		)
 	);
 }
@@ -70,7 +78,9 @@ export function isCombo(value: unknown): value is Combo {
 export function isNonEmptyStringMap(value: unknown): value is Record<string, string> {
 	return (
 		isRecord(value) &&
-		Object.entries(value).every(([key, entry]) => isNonEmptyString(key) && isNonEmptyString(entry))
+		Object.entries(value).every(
+			([key, entry]) => isNonEmptyString(key) && isSafeRecordKey(key) && isNonEmptyString(entry),
+		)
 	);
 }
 
@@ -80,6 +90,7 @@ export function isSeenGames(value: unknown): boolean {
 		Object.entries(value).every(
 			([productId, entry]) =>
 				isNonEmptyString(productId) &&
+				isSafeRecordKey(productId) &&
 				isRecord(entry) &&
 				hasOnlyKeys(entry, [
 					'name',

@@ -41,9 +41,26 @@ export class CoalescedMutationDispatcher<Key, Value> {
 	flush(key: Key): void {
 		const entry = this.pending.get(key);
 		if (!entry) return;
-		if (entry.timer) this.clock.clear(entry.timer);
+		if (entry.timer !== null) this.clock.clear(entry.timer);
 		this.pending.delete(key);
 		this.send(key, entry.value);
+	}
+
+	cancel(key: Key): void {
+		const entry = this.pending.get(key);
+		if (!entry) return;
+		if (entry.timer !== null) this.clock.clear(entry.timer);
+		this.pending.delete(key);
+	}
+
+	cancelWhere(predicate: (key: Key, value: Value) => boolean): void {
+		for (const [key, entry] of [...this.pending.entries()]) {
+			if (predicate(key, entry.value)) this.cancel(key);
+		}
+	}
+
+	cancelAll(): void {
+		for (const key of [...this.pending.keys()]) this.cancel(key);
 	}
 
 	flushAll(): void {

@@ -128,6 +128,16 @@ describe('normalizeConfig', () => {
 		});
 	});
 
+	it('skips prototype keys when normalizing bindings', () => {
+		const raw = JSON.parse(
+			'{"bindings":{"__proto__":{"t":"b","i":0},"constructor":{"t":"b","i":1},"prototype":{"t":"b","i":2},"KeyW":{"t":"b","i":0}}}',
+		);
+		const c = normalizeConfig(raw);
+		expect(Object.keys(c.bindings)).toEqual(['KeyW']);
+		expect(Object.hasOwn(c.bindings, 'constructor')).toBe(false);
+		expect(Object.hasOwn(c.bindings, 'prototype')).toBe(false);
+	});
+
 	it('derives toggleCombo from a legacy toggleKey-only profile', () => {
 		const c = normalizeConfig({ toggleKey: 'F10' });
 		expect(c.toggleCombo).toEqual({
@@ -189,5 +199,8 @@ describe('isValidMouseLStickInput', () => {
 		expect(isValidMouseLStickInput('WheelDown')).toBe(false);
 		expect(isValidMouseLStickInput('Mouse5')).toBe(false);
 		expect(isValidMouseLStickInput('')).toBe(false);
+		expect(isValidMouseLStickInput('__proto__')).toBe(false);
+		expect(isValidMouseLStickInput('constructor')).toBe(false);
+		expect(isValidMouseLStickInput('prototype')).toBe(false);
 	});
 });

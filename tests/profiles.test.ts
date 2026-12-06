@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { DEFAULT_CONFIG } from '../src/core/config';
+import { isBindings, isNonEmptyStringMap, isSeenGames } from '../src/core/import-validation';
 import {
 	SCHEMA_VERSION,
 	addProfile,
@@ -9,6 +10,7 @@ import {
 	createProfile,
 	deleteProfile,
 	duplicateProfile,
+	inProfileConflict,
 	isCanonicalProfilesState,
 	normalizeProfilesState,
 	projectProfileConfig,
@@ -95,6 +97,63 @@ describe('normalizeProfilesState', () => {
 		expect(new Set(names).size).toBe(names.length);
 		expect(names).toContain('Same');
 		expect(names).toContain('Same 2');
+	});
+
+	it('is strictly idempotent for 38-40-char duplicate names with trailing slice spaces', () => {
+		// 39-char name with space at index 37 -> slicing to 38 leaves trailing space before " 2".
+		const name39 = `${'a'.repeat(37)} b`;
+		expect(name39.length).toBe(39);
+		// 41-char name with space at index 39 -> sanitizeName slice to 40 also leaves trailing space.
+		const name41 = `${'c'.repeat(39)} d`;
+
+		const normalized = normalizeProfilesState({
+			profiles: [
+				{ id: '1', name: name39 },
+				{ id: '2', name: name39 },
+				{ id: '3', name: name41 },
+				{ id: '4', name: name41 },
+			],
+		});
+		expect(normalized.profiles[1].name).toBe(`${'a'.repeat(37)} 2`);
+		expect(normalized.profiles[2].name).toBe('c'.repeat(39));
+		expect(normalized.profiles[3].name).toBe(`${'c'.repeat(38)} 2`);
+		expect(isCanonicalProfilesState(normalized)).toBe(true);
+		expect(normalizeProfilesState(normalized)).toEqual(normalized);
+	});
+
+	it('guards gameDefaults, seenGames, bindings, and helpers against prototype keys', () => {
+		const raw = JSON.parse(`{
+			"profiles": [{ "id": "a", "name": "Alpha", "mouseLStickInput": "constructor" }],
+			"globalDefaultProfileId": "a",
+			"gameDefaults": { "__proto__": "a", "constructor": "a", "prototype": "a", "GAME1": "a" },
+			"seenGames": {
+				"__proto__": { "name": "Bad", "slug": "bad", "lastSeen": 1 },
+				"constructor": { "name": "Bad", "slug": "bad", "lastSeen": 1 },
+				"prototype": { "name": "Bad", "slug": "bad", "lastSeen": 1 },
+				"GAME1": { "name": "Halo", "slug": "halo", "lastSeen": 1 }
+			}
+		}`);
+		const normalized = normalizeProfilesState(raw);
+		expect(Object.keys(normalized.gameDefaults)).toEqual(['GAME1']);
+		expect(Object.keys(normalized.seenGames)).toEqual(['GAME1']);
+		expect(normalized.profiles[0].mouseLStickInput).toBeNull();
+		expect(isCanonicalProfilesState(normalized)).toBe(true);
+
+		expect(resolveProfileId(normalized, 'toString', null)).toBe('a');
+		expect(resolveProfileId(normalized, '__proto__', null)).toBe('a');
+		expect(removeSeenGame(normalized, 'toString')).toBe(normalized);
+		expect(observeSeenGame(normalized, '__proto__', { name: 'Bad', touchLastSeen: true })).toBe(
+			normalized,
+		);
+		expect(inProfileConflict(normalized.profiles[0].bindings, 'toString', 'b:0')).toBeNull();
+
+		expect(isBindings(JSON.parse('{"__proto__":{"t":"b","i":0},"KeyW":{"t":"b","i":0}}'))).toBe(
+			false,
+		);
+		expect(isNonEmptyStringMap(JSON.parse('{"constructor":"a"}'))).toBe(false);
+		expect(isSeenGames(JSON.parse('{"prototype":{"name":"x","slug":"x","lastSeen":1}}'))).toBe(
+			false,
+		);
 	});
 
 	it('clamps per-profile numerics through normalizeConfig', () => {

@@ -179,11 +179,7 @@
 			{disabled}
 			onclick={onToggleActivationCapture}
 		>
-			{capturingActivation
-				? m.opt_capture_input({}, { locale })
-				: profile.mouseLStickInput
-					? m.opt_add({}, { locale })
-					: m.opt_add({}, { locale })}
+			{capturingActivation ? m.opt_capture_input({}, { locale }) : m.opt_add({}, { locale })}
 		</button>
 	</div>
 

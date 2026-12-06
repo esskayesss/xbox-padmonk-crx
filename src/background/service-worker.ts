@@ -1,7 +1,9 @@
 import type { ProfilesState } from '../core/profiles';
 import {
 	clearTabProfiles,
+	listTrackedTabIds,
 	onProfilesChanged,
+	onTabProfileChanged,
 	setSessionAccessLevel,
 } from '../shared/profiles-storage';
 import { ProfilesMutationOwner } from './profiles-mutations';
@@ -95,9 +97,34 @@ async function updateActionIcon(enabled: boolean): Promise<void> {
 	}
 }
 
+const knownTabIds = new Set<number>();
+let knownTabsSeeded = false;
+let knownTabsSeedPromise: Promise<void> | null = null;
+
+function ensureKnownTabsSeeded(): Promise<void> {
+	if (knownTabsSeeded) return Promise.resolve();
+	if (knownTabsSeedPromise) return knownTabsSeedPromise;
+	knownTabsSeedPromise = listTrackedTabIds()
+		.then((ids) => {
+			for (const id of ids) knownTabIds.add(id);
+			knownTabsSeeded = true;
+		})
+		.catch((error: unknown) => {
+			knownTabsSeedPromise = null;
+			throw error;
+		});
+	return knownTabsSeedPromise;
+}
+
 async function clearTabProfileSafely(tabId: number): Promise<void> {
 	try {
+		if (!knownTabIds.has(tabId)) {
+			if (knownTabsSeeded) return;
+			await ensureKnownTabsSeeded();
+			if (!knownTabIds.has(tabId)) return;
+		}
 		await clearTabProfiles(tabId);
+		knownTabIds.delete(tabId);
 	} catch (error) {
 		// Tab removal also fires while Chrome tears down storage during browser shutdown.
 		if (error instanceof Error && error.message.includes('The browser is shutting down.')) return;
@@ -194,6 +221,10 @@ onProfilesChanged((state) => {
 	if (observedActionAuthority && state.revision < observedActionAuthority.revision) return;
 	observedActionAuthority = state;
 	void updateActionIcon(state.globals.enabled);
+});
+
+onTabProfileChanged((tabId, _frameId, tab) => {
+	if (tab !== null) knownTabIds.add(tabId);
 });
 
 function isExtensionDocumentSender(
@@ -322,6 +353,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 	if (msg?.__padmonk === 'whoami') {
 		const tabId = contentContext ? (sender.tab?.id ?? null) : null;
 		const frameId = contentContext ? (sender.frameId ?? 0) : null;
+		if (tabId !== null) knownTabIds.add(tabId);
 		// Top frame of an active refresh job gets narrow context; child frames get none.
 		void (async (): Promise<void> => {
 			await sessionAccessReady;

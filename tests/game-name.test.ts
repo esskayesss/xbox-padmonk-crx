@@ -21,6 +21,8 @@ describe('gameNameFromTitle', () => {
 			'Forza Horizon 5',
 		);
 		expect(gameNameFromTitle('Xbox', 'halo-infinite')).toBe('Halo Infinite');
+		expect(gameNameFromTitle('Game stream | Play XBOX', 'halo-infinite')).toBe('Halo Infinite');
+		expect(gameNameFromTitle('Play Game stream | Play XBOX', '')).toBe('');
 	});
 
 	it('strips a bare leading "Play " even without a separator', () => {

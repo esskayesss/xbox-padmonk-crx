@@ -4,6 +4,7 @@ import {
 	applyBindingDelta,
 	bindingDelta,
 	globalsPatch,
+	hasPatch,
 	profilePatch,
 	rebaseGlobalsDraft,
 	rebaseProfileDraft,
@@ -168,5 +169,13 @@ describe('settings draft patches', () => {
 		expect(rebased.dirty).toBe(true);
 		expect(rebased.draft.enabled).toBe(false);
 		expect(rebased.draft.showHud).toBe(false);
+	});
+
+	it('clears globals dirty patch when edits are reverted to committed base', () => {
+		const base = normalizeProfilesState(undefined);
+		const editedGlobals: Globals = { ...base.globals, enabled: !base.globals.enabled };
+		expect(hasPatch(globalsPatch(base.globals, editedGlobals))).toBe(true);
+		const revertedGlobals: Globals = { ...editedGlobals, enabled: base.globals.enabled };
+		expect(hasPatch(globalsPatch(base.globals, revertedGlobals))).toBe(false);
 	});
 });

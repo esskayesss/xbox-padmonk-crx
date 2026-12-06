@@ -310,6 +310,15 @@
 		);
 	}
 
+	function syncGlobalsDirty(): void {
+		globalsDirty = hasPatch(
+			globalsPatch(
+				$state.snapshot(committedGlobals) as Globals,
+				$state.snapshot(draftGlobals) as Globals,
+			),
+		);
+	}
+
 	/** Run `proceed` after an optional discard confirmation when profile-dirty. */
 	function guardDiscard(proceed: () => void): void {
 		if (
@@ -494,7 +503,7 @@
 		else draftGlobals.helpCombo = combo;
 		capturing = null;
 		globalsGeneration++;
-		globalsDirty = true;
+		syncGlobalsDirty();
 	}
 
 	function unbind(id: string): void {
@@ -523,19 +532,19 @@
 		if (editLocked) return;
 		draftGlobals.enabled = value;
 		globalsGeneration++;
-		globalsDirty = true;
+		syncGlobalsDirty();
 	}
 	function setShowHud(value: boolean): void {
 		if (editLocked) return;
 		draftGlobals.showHud = value ? undefined : false;
 		globalsGeneration++;
-		globalsDirty = true;
+		syncGlobalsDirty();
 	}
 	function setLocale(value: Locale): void {
 		if (editLocked) return;
 		draftGlobals.locale = value;
 		globalsGeneration++;
-		globalsDirty = true;
+		syncGlobalsDirty();
 	}
 
 	/** Save Global: block on a cross-profile global-shortcut collision. */
@@ -734,7 +743,7 @@
 		profileGeneration++;
 		globalsGeneration++;
 		syncProfileDirty();
-		globalsDirty = true;
+		syncGlobalsDirty();
 	}
 	function profileExport(): unknown {
 		return exportProfileDraft($state.snapshot(draftGlobals), $state.snapshot(draftProfile));
@@ -916,6 +925,7 @@
 		return () => {
 			onImportPendingChange(false);
 			onSavePendingChange(false);
+			onStructuralPendingChange(false);
 			unsubLayout();
 			unsub();
 			if (savedTimer) clearTimeout(savedTimer);

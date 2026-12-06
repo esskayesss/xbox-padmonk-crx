@@ -14,7 +14,12 @@ let messageListener: MessageListener | undefined;
 let finishLocalSet: (() => void) | undefined;
 let sessionSetAccessLevel: ReturnType<typeof vi.fn>;
 let installedListener: ((details: chrome.runtime.InstalledDetails) => void) | undefined;
+let tabRemovedListener: ((tabId: number) => void) | undefined;
+let sessionStore: Store;
 let sessionGet: ReturnType<typeof vi.fn>;
+let storageChangeListeners: Array<
+	(changes: { [key: string]: chrome.storage.StorageChange }, area: chrome.storage.AreaName) => void
+>;
 
 const contentSender = {
 	id: 'test',
@@ -37,8 +42,9 @@ function makeImmediateArea(store: () => Store) {
 			Object.assign(store(), items);
 			cb?.();
 		},
-		remove(key: string, cb?: () => void) {
-			delete store()[key];
+		remove(key: string | string[], cb?: () => void) {
+			const s = store();
+			for (const k of Array.isArray(key) ? key : [key]) delete s[k];
 			cb?.();
 		},
 	};
@@ -48,9 +54,13 @@ function installChrome(state: ProfilesState): void {
 	localStore = { profiles: state };
 	sessionSetAccessLevel = vi.fn(() => Promise.resolve());
 	const syncStore: Store = {};
-	const sessionStore: Store = {};
-	sessionGet = vi.fn((key: string, cb: (items: Store) => void) => {
-		cb(key in sessionStore ? { [key]: sessionStore[key] } : {});
+	sessionStore = {};
+	storageChangeListeners = [];
+	tabRemovedListener = undefined;
+	sessionGet = vi.fn((key: string | null, cb: (items: Store) => void) => {
+		cb(
+			key === null ? { ...sessionStore } : key in sessionStore ? { [key]: sessionStore[key] } : {},
+		);
 	});
 	const local = makeImmediateArea(() => localStore);
 	local.set = (items, cb) => {
@@ -87,11 +97,25 @@ function installChrome(state: ProfilesState): void {
 				get: sessionGet,
 				setAccessLevel: sessionSetAccessLevel,
 			},
-			onChanged: { addListener: vi.fn(), removeListener: vi.fn() },
+			onChanged: {
+				addListener: (
+					listener: (
+						changes: { [key: string]: chrome.storage.StorageChange },
+						area: chrome.storage.AreaName,
+					) => void,
+				) => {
+					storageChangeListeners.push(listener);
+				},
+				removeListener: vi.fn(),
+			},
 		},
 		action: { setIcon: vi.fn(() => Promise.resolve()), setTitle: vi.fn(() => Promise.resolve()) },
 		tabs: {
-			onRemoved: { addListener: vi.fn() },
+			onRemoved: {
+				addListener: (listener: (tabId: number) => void) => {
+					tabRemovedListener = listener;
+				},
+			},
 			create: vi.fn((_options, callback: (tab: { id: number }) => void) => callback({ id: 41 })),
 			update: vi.fn((_tabId, _options, callback: () => void) => callback()),
 			remove: vi.fn((_tabId, callback: () => void) => callback()),
@@ -863,5 +887,71 @@ describe('service-worker profiles mutation relay', () => {
 		await flushMicrotasks();
 		expect(rejectedReply).toHaveBeenCalledWith({ tabId: 7, frameId: 0 });
 		warn.mockRestore();
+	});
+
+	it('skips session cleanup on unrelated closed tabs while cleaning known and pre-restart tabs', async () => {
+		sessionStore['tab:99:frame:0'] = {
+			productId: null,
+			slug: null,
+			profileId: 'p1',
+			documentToken: 'tok-99',
+			explicit: false,
+		};
+		await import('../src/background/service-worker');
+		await flushMicrotasks();
+
+		// Register tab 7 via whoami and tab 12 via onTabProfileChanged.
+		const whoamiReply = vi.fn();
+		messageListener?.({ __padmonk: 'whoami' }, contentSender, whoamiReply);
+		await flushMicrotasks();
+		expect(whoamiReply).toHaveBeenCalledWith({ tabId: 7, frameId: 0 });
+
+		sessionStore['tab:7:frame:0'] = {
+			productId: null,
+			slug: null,
+			profileId: 'p1',
+			documentToken: 'tok-7',
+			explicit: false,
+		};
+		sessionStore['tab:12:frame:0'] = {
+			productId: null,
+			slug: null,
+			profileId: 'p1',
+			documentToken: 'tok-12',
+			explicit: false,
+		};
+		for (const listener of storageChangeListeners) {
+			listener({ 'tab:12:frame:0': { newValue: sessionStore['tab:12:frame:0'] } }, 'session');
+		}
+
+		sessionGet.mockClear();
+
+		// Closing known tabs 7 and 12 clears their keys directly via clearTabProfiles (1 get each).
+		tabRemovedListener?.(7);
+		await flushMicrotasks();
+		expect(sessionStore['tab:7:frame:0']).toBeUndefined();
+		expect(sessionGet).toHaveBeenCalledTimes(1);
+
+		tabRemovedListener?.(12);
+		await flushMicrotasks();
+		expect(sessionStore['tab:12:frame:0']).toBeUndefined();
+		expect(sessionGet).toHaveBeenCalledTimes(2);
+
+		// First unknown tab triggers one-time lazy seed and cleans up pre-restart tab 99.
+		tabRemovedListener?.(500);
+		await flushMicrotasks();
+		expect(sessionGet).toHaveBeenCalledTimes(3);
+
+		// Subsequent unrelated tab closures perform zero session reads.
+		tabRemovedListener?.(501);
+		tabRemovedListener?.(502);
+		await flushMicrotasks();
+		expect(sessionGet).toHaveBeenCalledTimes(3);
+
+		// Pre-restart tab 99 was seeded and gets cleaned up on removal.
+		tabRemovedListener?.(99);
+		await flushMicrotasks();
+		expect(sessionStore['tab:99:frame:0']).toBeUndefined();
+		expect(sessionGet).toHaveBeenCalledTimes(4);
 	});
 });

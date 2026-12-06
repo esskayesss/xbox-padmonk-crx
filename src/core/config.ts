@@ -4,6 +4,7 @@ import { AIM_LIMITS } from './aim-settings';
 import { buildDefaultBindings } from './controller-actions';
 import { BUTTON_COUNT } from './constants';
 import { baseLocale, coerceLocale } from './i18n';
+import { isSafeRecordKey } from './import-validation';
 import { clamp } from './math';
 import type { Action, Bindings, Combo, Config } from './types';
 
@@ -33,6 +34,7 @@ export const DEFAULT_CONFIG: Config = {
  * Rejects wheel directions and malformed ids.
  */
 export function isValidMouseLStickInput(id: string): boolean {
+	if (!isSafeRecordKey(id)) return false;
 	if (/^Mouse[0-4]$/.test(id)) return true;
 	if (id.startsWith('Wheel') || id.startsWith('Mouse')) return false;
 	// KeyboardEvent.code: non-empty, no whitespace, capped length.
@@ -86,6 +88,7 @@ function normalizeBindings(raw: unknown): Bindings | null {
 	if (!isRecord(raw)) return null;
 	const out: Bindings = {};
 	for (const [id, value] of Object.entries(raw)) {
+		if (!isSafeRecordKey(id)) continue;
 		const action = normalizeAction(value);
 		if (action) out[id] = action;
 	}

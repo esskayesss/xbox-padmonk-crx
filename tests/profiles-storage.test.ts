@@ -368,6 +368,15 @@ describe('readProfilesState', () => {
 		expect(state.profiles).toHaveLength(1);
 		expect(state.globals.locale).toBe(DEFAULT_CONFIG.locale);
 	});
+
+	it('treats uncommitted orphan Sync chunks without index or monolith as absent without deleting them', async () => {
+		syncStore[`${SYNC_CHUNK_PREFIX}orphan-gen:0`] = 'orphan-chunk-data';
+		const { initializeProfilesState } = await loadStorage();
+		const state = await initializeProfilesState();
+		expect(state.profiles).toHaveLength(1);
+		expect(localStore.profiles).toEqual(state);
+		expect(syncStore[`${SYNC_CHUNK_PREFIX}orphan-gen:0`]).toBe('orphan-chunk-data');
+	});
 });
 
 describe('writeProfilesState', () => {

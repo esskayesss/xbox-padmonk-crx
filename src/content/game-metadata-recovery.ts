@@ -139,13 +139,16 @@ export function recoveryCandidatesFromSsrRecords(
 export function displayCatalogRequestUrl(productId: string, locale?: string): string | null {
 	if (!PRODUCT_ID_RE.test(productId)) return null;
 	const normalized = normalizePlayLocale(locale ?? '') ?? 'en-US';
-	const [language, market = 'US'] = normalized.split('-');
+	const parts = normalized.split('-');
+	const last = parts.at(-1) ?? '';
+	const market = /^[A-Z]{2}$/.test(last) ? last : 'US';
+	const languages = (parts.length === 1 ? `${parts[0]}-${market}` : normalized).toLowerCase();
 	try {
 		const url = new URL('https://displaycatalog.mp.microsoft.com/v7.0/products');
 		url.searchParams.set('actionFilter', 'Browse');
 		url.searchParams.set('bigIds', productId);
 		url.searchParams.set('fieldsTemplate', 'details');
-		url.searchParams.set('languages', `${language}-${market}`.toLowerCase());
+		url.searchParams.set('languages', languages);
 		url.searchParams.set('market', market);
 		return url.href;
 	} catch {

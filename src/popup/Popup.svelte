@@ -33,6 +33,8 @@
 		readTabProfile,
 	} from '../shared/profiles-storage';
 	import {
+		cancelPendingSliderPatchesForProfile,
+		pruneDeletedPendingSliderPatches,
 		reapplyLiveProfilePatches,
 		resolveLiveProfileId,
 		type QueuedProfilePatch,
@@ -64,6 +66,7 @@
 	let layoutMap = $state<ReadonlyMap<string, string> | undefined>(undefined);
 	let diagnosticsState = $state<'idle' | 'copied' | 'failed'>('idle');
 	let diagnosticsTimer: ReturnType<typeof setTimeout> | null = null;
+	let resetConfirmOpen = $state(false);
 	type PersistenceQueue = 'profile' | 'globals';
 	let persistenceErrors = $state({
 		profile: null as string | null,
@@ -136,7 +139,15 @@
 			if (tabId !== activeTabId || frameId !== 0) return;
 			applyTopFrameProfile(tab);
 		});
+		const onKeyDown = (event: KeyboardEvent): void => {
+			if (event.key === 'Escape' && resetConfirmOpen) {
+				event.preventDefault();
+				resetConfirmOpen = false;
+			}
+		};
+		window.addEventListener('keydown', onKeyDown);
 		return () => {
+			window.removeEventListener('keydown', onKeyDown);
 			removeLifecycleFlush();
 			unsubLayout();
 			unsub();
@@ -153,13 +164,21 @@
 	}
 
 	function applyPendingPatches(state: ProfilesState): ProfilesState {
+		const prevProfileId = activeProfileId;
 		activeProfileId = resolveLiveProfileId(state, activeProfileId);
+		if (prevProfileId !== activeProfileId) resetConfirmOpen = false;
 		const profiles = reapplyLiveProfilePatches(state, inFlightProfilePatches);
 		inFlightProfilePatches = profiles.patches;
-		if (profiles.dropped.length > 0) {
+		const droppedSliders = pruneDeletedPendingSliderPatches(
+			state,
+			pendingSliderPatches,
+			sliderDispatcher,
+		);
+		const firstDropped = profiles.dropped[0] ?? droppedSliders[0];
+		if (firstDropped) {
 			recordPersistenceError(
 				'profile',
-				`Profile ${profiles.dropped[0].profileId} was deleted; its pending change was dropped.`,
+				`Profile ${firstDropped.profileId} was deleted; its pending change was dropped.`,
 			);
 		}
 		const withGlobals = inFlightGlobalsPatches.reduce(updateGlobals, profiles.state);
@@ -170,7 +189,9 @@
 	}
 
 	function applyTopFrameProfile(tab: TabProfile | null): void {
-		activeProfileId = resolveProfileId(pstate, null, tab?.profileId ?? null);
+		const nextProfileId = resolveProfileId(pstate, null, tab?.profileId ?? null);
+		if (nextProfileId !== activeProfileId) resetConfirmOpen = false;
+		activeProfileId = nextProfileId;
 		// Reapply handed-off patches against live profiles; deleted targets drop.
 		pstate = applyPendingPatches(pstate);
 	}
@@ -240,6 +261,7 @@
 	}
 
 	function setNumber(key: (typeof AIM_CONTROLS)[number]['key'], raw: string): void {
+		resetConfirmOpen = false;
 		queueProfilePatch({ [key]: aimConfigValue(key, raw) });
 	}
 
@@ -250,6 +272,7 @@
 		terminal = false,
 	): void {
 		if (!ready) return;
+		resetConfirmOpen = false;
 		const value = aimConfigValue(key, raw);
 		activeProfileId = resolveLiveProfileId(pstate, activeProfileId);
 		const group = `${activeProfileId}:${key}`;
@@ -346,8 +369,20 @@
 		setDiagnosticsFeedback(ok ? 'copied' : 'failed');
 	}
 
-	function resetSliders(): void {
-		if (!window.confirm(m.popup_reset_confirm({}, { locale: config.locale }))) return;
+	function requestResetSliders(): void {
+		if (!ready) return;
+		resetConfirmOpen = true;
+	}
+
+	function cancelResetSliders(): void {
+		resetConfirmOpen = false;
+	}
+
+	function confirmResetSliders(): void {
+		if (!ready) return;
+		resetConfirmOpen = false;
+		activeProfileId = resolveLiveProfileId(pstate, activeProfileId);
+		cancelPendingSliderPatchesForProfile(pendingSliderPatches, sliderDispatcher, activeProfileId);
 		queueProfilePatch({
 			sensitivity: DEFAULT_CONFIG.sensitivity,
 			smoothing: DEFAULT_CONFIG.smoothing,
@@ -440,19 +475,49 @@
 
 	<section class="grid gap-2 pt-2">
 		<section class="pad-surface grid gap-3 rounded-md border p-3">
-			<div class="flex items-center justify-between">
+			<div class="flex items-center justify-between gap-2">
 				<h2 class="text-pad-accent text-xs font-semibold tracking-widest uppercase">
 					{m.popup_aim_tuning({}, { locale: config.locale })}
 				</h2>
-				<button
-					type="button"
-					class="text-pad-muted hover:text-pad-accent cursor-pointer text-2xs uppercase tracking-widest"
-					disabled={!ready}
-					onclick={resetSliders}
-				>
-					{m.popup_reset({}, { locale: config.locale })}
-				</button>
+				{#if !resetConfirmOpen}
+					<button
+						type="button"
+						class="text-pad-muted hover:text-pad-accent cursor-pointer text-2xs uppercase tracking-widest"
+						disabled={!ready}
+						onclick={requestResetSliders}
+					>
+						{m.popup_reset({}, { locale: config.locale })}
+					</button>
+				{/if}
 			</div>
+			{#if resetConfirmOpen}
+				<div
+					role="alertdialog"
+					aria-label={m.popup_reset({}, { locale: config.locale })}
+					class="border-pad-border bg-pad-bg/60 flex items-center justify-between gap-2 rounded-sm border px-2 py-1.5"
+				>
+					<span class="text-pad-text text-2xs leading-snug">
+						{m.popup_reset_confirm({}, { locale: config.locale })}
+					</span>
+					<div class="flex shrink-0 items-center gap-1.5">
+						<button
+							type="button"
+							class="border-pad-border text-pad-muted hover:text-pad-text cursor-pointer rounded-sm border px-1.5 py-0.5 text-2xs font-semibold"
+							onclick={cancelResetSliders}
+						>
+							{m.opt_conflict_cancel({}, { locale: config.locale })}
+						</button>
+						<button
+							type="button"
+							class="border-pad-danger-border text-pad-danger hover:bg-pad-danger/10 cursor-pointer rounded-sm border px-1.5 py-0.5 text-2xs font-semibold"
+							disabled={!ready}
+							onclick={confirmResetSliders}
+						>
+							{m.popup_reset({}, { locale: config.locale })}
+						</button>
+					</div>
+				</div>
+			{/if}
 			{#each AIM_CONTROLS as s (s.key)}
 				<div class="grid gap-1">
 					<div class="flex items-baseline justify-between gap-2">

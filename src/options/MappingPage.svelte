@@ -61,6 +61,7 @@
 	let resetAllOpen = $state(false);
 	let resetAllPending = $state(false);
 	let resetAllError = $state<string | null>(null);
+	let rowMutationPending = $state(false);
 	let mappingHeading = $state<HTMLHeadingElement | null>(null);
 
 	const locale = $derived(pstate.globals.locale);
@@ -69,7 +70,7 @@
 		profiles.find((p) => p.id === pstate.globalDefaultProfileId)?.name ?? '',
 	);
 	const parentLocked = $derived(
-		!ready || disabled || importPending || removalPending || resetAllPending,
+		!ready || disabled || importPending || removalPending || resetAllPending || rowMutationPending,
 	);
 	const rowMutationsDisabled = $derived(parentLocked || bulkRunning);
 	const hasRefreshingRows = $derived(
@@ -171,17 +172,22 @@
 			| { type: 'set-global-default'; profileId: string },
 	): Promise<void> {
 		if (rowMutationsDisabled) return;
-		const response = await mutateProfiles(command);
-		if (!response.ok) {
-			mutationError = response.error;
-			console.error('padmonk: mapping profiles mutation failed:', response.error);
-		}
+		rowMutationPending = true;
 		try {
-			await rereadAuthority();
-			if (response.ok) mutationError = null;
-		} catch (error) {
-			mutationError = error instanceof Error ? error.message : String(error);
-			console.error('padmonk: mapping profiles reload failed:', error);
+			const response = await mutateProfiles(command);
+			if (!response.ok) {
+				mutationError = response.error;
+				console.error('padmonk: mapping profiles mutation failed:', response.error);
+			}
+			try {
+				await rereadAuthority();
+				if (response.ok) mutationError = null;
+			} catch (error) {
+				mutationError = error instanceof Error ? error.message : String(error);
+				console.error('padmonk: mapping profiles reload failed:', error);
+			}
+		} finally {
+			rowMutationPending = false;
 		}
 	}
 
@@ -306,30 +312,32 @@
 		if (!target || rowMutationsDisabled || !pstate.seenGames[target.productId]) return;
 		removalPending = true;
 		removalError = null;
-		invalidateRefresh(target.productId);
-		const response = await mutateProfiles({
-			type: 'remove-seen-game',
-			productId: target.productId,
-		});
-		if (!response.ok) {
-			removalError = response.error;
+		try {
+			invalidateRefresh(target.productId);
+			const response = await mutateProfiles({
+				type: 'remove-seen-game',
+				productId: target.productId,
+			});
+			if (!response.ok) {
+				removalError = response.error;
+				try {
+					await rereadAuthority();
+				} catch (error) {
+					console.error('padmonk: mapping removal reload failed:', error);
+				}
+				return;
+			}
 			try {
 				await rereadAuthority();
 			} catch (error) {
-				console.error('padmonk: mapping removal reload failed:', error);
+				mutationError = error instanceof Error ? error.message : String(error);
+				console.error('padmonk: mapping removal authority reload failed:', error);
 			}
+			removeTarget = null;
+			removalError = null;
+		} finally {
 			removalPending = false;
-			return;
 		}
-		try {
-			await rereadAuthority();
-		} catch (error) {
-			mutationError = error instanceof Error ? error.message : String(error);
-			console.error('padmonk: mapping removal authority reload failed:', error);
-		}
-		removalPending = false;
-		removeTarget = null;
-		removalError = null;
 	}
 
 	function requestResetAll(): void {
@@ -365,14 +373,13 @@
 	}
 
 	$effect(() => {
-		onPendingChange(bulkRunning || removalPending || resetAllPending);
+		onPendingChange(bulkRunning || removalPending || resetAllPending || rowMutationPending);
 	});
 
 	$effect(() => {
-		if (removeTarget && !pstate.seenGames[removeTarget.productId]) {
+		if (!removalPending && removeTarget && !pstate.seenGames[removeTarget.productId]) {
 			removeTarget = null;
 			removalError = null;
-			removalPending = false;
 		}
 	});
 
@@ -386,7 +393,11 @@
 				console.error('padmonk: mapping initialization failed:', error);
 			}
 		})();
-		return onProfilesChanged(adoptAuthority);
+		const unsub = onProfilesChanged(adoptAuthority);
+		return () => {
+			unsub();
+			onPendingChange(false);
+		};
 	});
 </script>
 

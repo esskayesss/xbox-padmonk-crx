@@ -52,6 +52,7 @@ import {
 	isInteractiveClickTarget,
 } from './surface-gate';
 import { isActiveGamePath } from './page-match';
+import { watchSpaNavigation } from './spa-nav';
 import {
 	DIAGNOSTICS_SNAPSHOT,
 	GET_DIAGNOSTICS,
@@ -193,20 +194,15 @@ function main(): void {
 		toastUi.update(toastProps());
 	}
 
-	// Fade the HUD only on an active game session. Xbox routes client-side, so poll
-	// the URL and refresh when we enter/leave /play/launch/... or /stream/...
-	// (a full reload isn't guaranteed). 1s latency is plenty for a passive opacity change.
+	// Fade the HUD only on an active game session. Xbox routes client-side, so
+	// refresh immediately when entering/leaving /play/launch/... or /stream/...
+	// (a full reload isn't guaranteed).
 	if (isTopFrame) {
 		subscribeKeyboardLayout((map) => {
 			layoutMap = map;
 			refreshUi();
 		});
-		let lastHref = location.href;
-		setInterval(() => {
-			if (location.href === lastHref) return;
-			lastHref = location.href;
-			refreshUi();
-		}, 1000);
+		watchSpaNavigation(() => refreshUi(), { getKey: (t) => t.location.pathname });
 	}
 
 	// 6. Lifecycle helpers. Runtime transition controller owns every config origin

@@ -9,6 +9,7 @@ import {
 	isFiniteNumber,
 	isNonEmptyString,
 	isRecord,
+	isSafeRecordKey,
 	isSupportedLocale,
 } from '../core/import-validation';
 import {
@@ -116,7 +117,10 @@ function isBindingDelta(value: unknown, allowEmpty = false): value is BindingDel
 		isRecord(value) &&
 		(allowEmpty || Object.keys(value).length > 0) &&
 		Object.entries(value).every(
-			([inputId, action]) => isNonEmptyString(inputId) && (action === null || isAction(action)),
+			([inputId, action]) =>
+				isNonEmptyString(inputId) &&
+				isSafeRecordKey(inputId) &&
+				(action === null || isAction(action)),
 		)
 	);
 }
@@ -284,13 +288,18 @@ function parseCommand(raw: unknown, current: ProfilesState): ProfilesMutationCom
 			if (
 				!hasOnlyKeys(raw, ['type', 'productId', 'profileId']) ||
 				!isNonEmptyString(raw.productId) ||
+				!isSafeRecordKey(raw.productId) ||
 				!isNonEmptyString(raw.profileId) ||
 				!hasProfile(current, raw.profileId)
 			)
 				invalidCommand();
 			return { type: 'set-game-default', productId: raw.productId, profileId: raw.profileId };
 		case 'clear-game-default':
-			if (!hasOnlyKeys(raw, ['type', 'productId']) || !isNonEmptyString(raw.productId)) {
+			if (
+				!hasOnlyKeys(raw, ['type', 'productId']) ||
+				!isNonEmptyString(raw.productId) ||
+				!isSafeRecordKey(raw.productId)
+			) {
 				invalidCommand();
 			}
 			return { type: 'clear-game-default', productId: raw.productId };
@@ -306,6 +315,7 @@ function parseCommand(raw: unknown, current: ProfilesState): ProfilesMutationCom
 			if (
 				!hasOnlyKeys(raw, ['type', 'productId', 'observation']) ||
 				!isNonEmptyString(raw.productId) ||
+				!isSafeRecordKey(raw.productId) ||
 				!isSeenGameObservation(raw.observation)
 			)
 				invalidCommand();

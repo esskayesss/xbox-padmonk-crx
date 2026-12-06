@@ -97,4 +97,27 @@ describe('coalesced popup slider dispatch', () => {
 			['bravo:sensitivity', 3],
 		]);
 	});
+
+	it('cancels pending keys (including timer handle 0), predicates, and all keys without sending', () => {
+		const { clock, runAll } = fakeClock();
+		const send = vi.fn();
+		const dispatcher = new CoalescedMutationDispatcher(send, 80, clock);
+
+		// First scheduled timer receives handle 0 in fakeClock().
+		dispatcher.schedule('alpha:sensitivity', 10);
+		dispatcher.schedule('alpha:smoothing', 20);
+		dispatcher.schedule('bravo:sensitivity', 30);
+
+		dispatcher.cancel('alpha:sensitivity');
+		dispatcher.cancelWhere((key) => key.startsWith('alpha:'));
+		runAll();
+
+		expect(send).toHaveBeenCalledTimes(1);
+		expect(send).toHaveBeenCalledWith('bravo:sensitivity', 30);
+
+		dispatcher.schedule('bravo:aimMin', 40);
+		dispatcher.cancelAll();
+		runAll();
+		expect(send).toHaveBeenCalledTimes(1);
+	});
 });

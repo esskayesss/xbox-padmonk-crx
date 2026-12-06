@@ -89,10 +89,11 @@ export function detectGameSurface(input: string | URL): GameSurface | null {
 	} catch {
 		return null;
 	}
+	if (url.protocol !== 'https:') return null;
 	const host = url.hostname.toLowerCase();
 	const path = url.pathname;
 	if (host === 'play.xbox.com') return 'play-preview';
-	if (host === 'www.xbox.com' || host === 'xbox.com') {
+	if (host === 'www.xbox.com') {
 		if (/\/play(\/|$)/.test(path)) return 'xbox-play';
 	}
 	return null;
@@ -609,7 +610,7 @@ export function gameContextFromUrl(
 	}
 	const ref = gameRefFromPath(parsed.pathname);
 	if (!ref) return null;
-	const locale = surface === 'xbox-play' ? playLocaleFromPathname(parsed.pathname) : undefined;
+	const locale = playLocaleFromPathname(parsed.pathname);
 	return {
 		surface,
 		productId: ref.productId,

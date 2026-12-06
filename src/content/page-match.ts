@@ -8,11 +8,16 @@ import { playLocaleFromPathname } from '../core/game-locale';
  * not on dashboards or tester pages.
  */
 export function isActiveGamePath(pathname: string): boolean {
-	// Active stream only (HUD fade). Preview /products is not in-game.
+	// Active stream only (HUD fade). Preview /products and /game-hub are not in-game.
+	const segs = segments(pathname);
+	const start = playLocaleFromPathname(pathname) ? 1 : 0;
+	const unlocalized = `/${segs.slice(start).join('/')}${pathname.endsWith('/') ? '/' : ''}`;
 	return (
 		/\/play\/launch\//.test(pathname) ||
 		/\/xbox\/cloud\/play\/launch\//.test(pathname) ||
-		/^\/stream\//.test(pathname)
+		/^\/stream\//.test(unlocalized) ||
+		/^\/remoteplay\//.test(unlocalized) ||
+		/\/play\/remoteplay\//.test(pathname)
 	);
 }
 
@@ -56,11 +61,13 @@ function segments(pathname: string): string[] {
 
 function refFromPlayPreviewPath(pathname: string): GameRef | null {
 	const segs = segments(pathname);
-	if (segs[0] === 'products' || segs[0] === 'stream') {
-		const productId = normalizeProductIdSegment(segs[1] ?? '');
+	const start = playLocaleFromPathname(pathname) ? 1 : 0;
+	const kind = segs[start];
+	if (kind === 'products' || kind === 'stream' || kind === 'game-hub') {
+		const productId = normalizeProductIdSegment(segs[start + 1] ?? '');
 		if (!productId) return null;
-		if (segs[3] !== undefined) return null;
-		return { productId, slug: safeSlugFromPathSegment(segs[2]) };
+		if (segs[start + 3] !== undefined) return null;
+		return { productId, slug: safeSlugFromPathSegment(segs[start + 2]) };
 	}
 	return null;
 }
@@ -127,6 +134,7 @@ const TITLE_BOILERPLATE = new Set([
 	'xbox cloud gaming',
 	'xbox cloud gaming (beta)',
 	'play',
+	'game stream',
 ]);
 
 /**
