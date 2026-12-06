@@ -111,23 +111,48 @@ describe('runtime transition controller', () => {
 		expect(t.state.buttons[0]).toBe(1);
 	});
 
-	it('re-enable is zeroed and disconnected until a new mapped down edge', () => {
+	it('re-enable resets state and connects eagerly without waiting for a mapped key', () => {
 		const t = makeRuntime();
 		t.runtime.applyInput('Space', true);
 		t.runtime.transition(config({ enabled: false }));
 		t.runtime.transition(config({ enabled: true }));
 
 		expect(t.getConfig().enabled).toBe(true);
-		expect(t.state.connected).toBe(false);
-		expect(t.state.virtualIndex).toBeNull();
+		expect(t.state.connected).toBe(true);
+		expect(t.state.virtualIndex).toBe(2);
 		expect(t.state.held.size).toBe(0);
 		expect(t.state.buttons.every((value) => value === 0)).toBe(true);
 		expect(Array.from(t.state.axes)).toEqual([0, 0, 0, 0]);
-		expect(t.connects).toHaveLength(1);
-
-		t.runtime.applyInput('Space', true);
-		expect(t.state.connected).toBe(true);
 		expect(t.connects).toHaveLength(2);
+	});
+
+	it('disconnect advances state.timestamp on emitted disconnect snapshot', () => {
+		const t = makeRuntime();
+		t.runtime.applyInput('Space', true);
+		const connectTs = t.connects[0]!.timestamp;
+
+		t.runtime.transition(config({ enabled: false }));
+
+		expect(t.disconnects).toHaveLength(1);
+		expect(t.disconnects[0]!.timestamp).toBeGreaterThan(connectTs);
+	});
+
+	it('transition cancels deferred native-collision reconnect timer', () => {
+		vi.useFakeTimers();
+		try {
+			const t = makeRuntime();
+			t.runtime.applyInput('Space', true);
+			t.runtime.handleNativeGamepadConnected(t.state.virtualIndex!);
+			expect(t.disconnects).toHaveLength(1);
+
+			// Disabling and re-enabling before setTimeout(0) cancels the stale timer.
+			t.runtime.transition(config({ enabled: false }));
+			vi.advanceTimersByTime(10);
+			expect(t.state.connected).toBe(false);
+			expect(t.connects).toHaveLength(1);
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	it('releases pointer lock and reevaluates nav guard on relevant config changes', () => {

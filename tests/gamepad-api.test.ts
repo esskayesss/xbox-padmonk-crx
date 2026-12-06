@@ -90,6 +90,23 @@ describe('createGetGamepadsOverride', () => {
 		expect(fn()[0]).toMatchObject({ id: GAMEPAD_ID, index: 0 });
 	});
 
+	it('pads preceding slots with null instead of sparse holes when virtualIndex exceeds native length', () => {
+		const state = connectedState(2);
+		const fnNull = createGetGamepadsOverride({ native: null, state });
+		const outNull = fnNull();
+		expect(outNull).toHaveLength(3);
+		expect(outNull[0]).toBeNull();
+		expect(outNull[1]).toBeNull();
+		expect(outNull[2]).toMatchObject({ id: GAMEPAD_ID, index: 2 });
+
+		const fnShort = createGetGamepadsOverride({ native: fakeReal([]), state });
+		const outShort = fnShort();
+		expect(outShort).toHaveLength(3);
+		expect(outShort[0]).toBeNull();
+		expect(outShort[1]).toBeNull();
+		expect(outShort[2]).toMatchObject({ id: GAMEPAD_ID, index: 2 });
+	});
+
 	it('snapshot in override reflects live state', () => {
 		const state = connectedState(0);
 		state.buttons[0] = 1;

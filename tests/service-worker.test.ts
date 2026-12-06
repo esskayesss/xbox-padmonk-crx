@@ -832,4 +832,36 @@ describe('service-worker profiles mutation relay', () => {
 		await flushMicrotasks();
 		expect(child).toHaveBeenCalledWith({ tabId: 41, frameId: 1 });
 	});
+
+	it('whoami waits for pending setSessionAccessLevel and still responds if it rejects', async () => {
+		let resolveAccess!: () => void;
+		sessionSetAccessLevel.mockImplementationOnce(
+			() =>
+				new Promise<void>((resolve) => {
+					resolveAccess = resolve;
+				}),
+		);
+		await import('../src/background/service-worker');
+
+		const pendingReply = vi.fn();
+		expect(messageListener?.({ __padmonk: 'whoami' }, contentSender, pendingReply)).toBe(true);
+		await flushMicrotasks();
+		expect(pendingReply).not.toHaveBeenCalled();
+
+		resolveAccess();
+		await flushMicrotasks();
+		expect(pendingReply).toHaveBeenCalledWith({ tabId: 7, frameId: 0 });
+
+		// Even if setSessionAccessLevel rejects on startup, whoami must still respond cleanly.
+		vi.resetModules();
+		installChrome(normalizeProfilesState(undefined));
+		const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+		sessionSetAccessLevel.mockRejectedValueOnce(new Error('access denied'));
+		await import('../src/background/service-worker');
+		const rejectedReply = vi.fn();
+		messageListener?.({ __padmonk: 'whoami' }, contentSender, rejectedReply);
+		await flushMicrotasks();
+		expect(rejectedReply).toHaveBeenCalledWith({ tabId: 7, frameId: 0 });
+		warn.mockRestore();
+	});
 });

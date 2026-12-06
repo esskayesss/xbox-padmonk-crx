@@ -47,7 +47,20 @@ export function createRuntimeTransitionController(
 ): RuntimeTransitionController {
 	const { state } = opts;
 	let fallbackTimer: ReturnType<typeof setTimeout> | undefined;
+	let deferredReconnectTimer: ReturnType<typeof setTimeout> | undefined;
 	let fallbackCollisionIndex: number | null = null;
+
+	function cancelFallback(): void {
+		if (fallbackTimer !== undefined) clearTimeout(fallbackTimer);
+		fallbackTimer = undefined;
+		fallbackCollisionIndex = null;
+	}
+
+	function cancelPendingTimers(): void {
+		cancelFallback();
+		if (deferredReconnectTimer !== undefined) clearTimeout(deferredReconnectTimer);
+		deferredReconnectTimer = undefined;
+	}
 
 	function sameAction(
 		left: Config['bindings'][string] | undefined,
@@ -60,13 +73,15 @@ export function createRuntimeTransitionController(
 	}
 
 	function disconnect(): boolean {
+		cancelPendingTimers();
 		if (!state.connected) {
 			state.virtualIndex = null;
 			return false;
 		}
 		const index = state.virtualIndex ?? 0;
-		// Set false BEFORE callback so disconnect event snapshot is truthful.
+		// Set false BEFORE callback and advance timestamp so disconnect snapshot is truthful.
 		state.connected = false;
+		state.timestamp = opts.now();
 		opts.onDisconnect(index);
 		state.virtualIndex = null;
 		return true;
@@ -84,9 +99,10 @@ export function createRuntimeTransitionController(
 	function transition(next: Config): void {
 		const previous = opts.getConfig();
 		opts.setConfig(next);
+		cancelPendingTimers();
 
-		// Releasing lockPointerOnClick must free an already-locked cursor even when
-		// runtime remains enabled. Disable also always frees it.
+		// Releasing lockPointerOnClick or disabling frees Padmonk's own pointer lock
+		// without disturbing a site-owned lock.
 		if (
 			(previous.enabled && !next.enabled) ||
 			(previous.lockPointerOnClick && !next.lockPointerOnClick)
@@ -104,9 +120,11 @@ export function createRuntimeTransitionController(
 		}
 
 		if (!previous.enabled) {
-			// Re-enable always starts inert. First mapped down edge reconnects it.
+			// Entering enabled from disabled: clear any stale outputs, then connect
+			// eagerly so xCloud sees a controller immediately without modals.
 			resetGamepadState(state);
 			disconnect();
+			connect();
 			opts.reconcileNavGuard();
 			return;
 		}
@@ -119,6 +137,7 @@ export function createRuntimeTransitionController(
 		}
 		// Reflect pruning immediately; waiting for RAF leaves one stale poll frame.
 		step(next, state, opts.now());
+		if (!state.connected) connect();
 		opts.reconcileNavGuard();
 	}
 
@@ -147,12 +166,6 @@ export function createRuntimeTransitionController(
 		if (!state.connected || !opts.getConfig().enabled) return;
 		disconnect();
 		connect();
-	}
-
-	function cancelFallback(): void {
-		if (fallbackTimer !== undefined) clearTimeout(fallbackTimer);
-		fallbackTimer = undefined;
-		fallbackCollisionIndex = null;
 	}
 
 	function scheduleFallback(collisionIndex: number): void {
@@ -187,9 +200,9 @@ export function createRuntimeTransitionController(
 		// Capture owns this collision over any RAF fallback. Disconnect before page
 		// listeners run, then defer virtual reconnect until native event propagation.
 		if (state.connected && state.virtualIndex === index) {
-			cancelFallback();
 			disconnect();
-			setTimeout(() => {
+			deferredReconnectTimer = setTimeout(() => {
+				deferredReconnectTimer = undefined;
 				if (opts.getConfig().enabled && !state.connected) connect();
 			}, 0);
 		}

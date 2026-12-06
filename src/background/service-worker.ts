@@ -109,18 +109,21 @@ async function clearTabProfileSafely(tabId: number): Promise<void> {
 // invocation failure; catches here prevent unhandled rejections on worker boot.
 const SESSION_ACCESS_RETRY_MS = 250;
 const SESSION_ACCESS_ATTEMPTS = 3;
-function configureSessionAccessLevel(attempt = 1): void {
-	void setSessionAccessLevel().catch((error: unknown) => {
+function configureSessionAccessLevel(attempt = 1): Promise<void> {
+	return setSessionAccessLevel().catch((error: unknown) => {
 		console.warn(`padmonk: setSessionAccessLevel failed (attempt ${attempt}):`, error);
 		if (attempt < SESSION_ACCESS_ATTEMPTS) {
-			setTimeout(() => configureSessionAccessLevel(attempt + 1), SESSION_ACCESS_RETRY_MS);
+			setTimeout(() => {
+				void configureSessionAccessLevel(attempt + 1);
+			}, SESSION_ACCESS_RETRY_MS);
 		}
 	});
 }
 
 // Grant content scripts session access, then sync toolbar icon. Repeat on
 // lifecycle events because access level may reset across browser updates.
-configureSessionAccessLevel();
+// Awaits the initial attempt (best-effort; never rejects, retries in background).
+let sessionAccessReady: Promise<void> = configureSessionAccessLevel();
 void updateActionIconFromStorage();
 
 // --- What's-new gating -----------------------------------------------------
@@ -159,7 +162,7 @@ function isMeaningful(prev: string | undefined, current: string): boolean {
 // chrome.storage.local key, intentionally separate from the profiles store.
 chrome.runtime.onInstalled.addListener(({ reason, previousVersion }) => {
 	chrome.runtime.setUninstallURL('https://reviews.esskayesss.dev/uninstall/padmonk');
-	configureSessionAccessLevel();
+	sessionAccessReady = configureSessionAccessLevel();
 	void updateActionIconFromStorage();
 	void (async () => {
 		try {
@@ -183,7 +186,7 @@ chrome.runtime.onInstalled.addListener(({ reason, previousVersion }) => {
 });
 
 chrome.runtime.onStartup.addListener(() => {
-	configureSessionAccessLevel();
+	sessionAccessReady = configureSessionAccessLevel();
 	void updateActionIconFromStorage();
 });
 
@@ -321,6 +324,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 		const frameId = contentContext ? (sender.frameId ?? 0) : null;
 		// Top frame of an active refresh job gets narrow context; child frames get none.
 		void (async (): Promise<void> => {
+			await sessionAccessReady;
 			const refresh =
 				tabId != null && frameId === 0
 					? await gameMetadataRefresh.getWhoamiContext(tabId, frameId)

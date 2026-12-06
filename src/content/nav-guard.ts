@@ -79,7 +79,6 @@ export interface NavGuardOptions {
 export interface NavGuardEnv {
 	getState(): unknown;
 	pushSentinel(state: unknown): void;
-	back(): void;
 	addPopstateListener(fn: () => void): void;
 	removePopstateListener(fn: () => void): void;
 }
@@ -88,7 +87,6 @@ function realEnv(): NavGuardEnv {
 	return {
 		getState: () => history.state,
 		pushSentinel: (s) => history.pushState(s, '', location.href),
-		back: () => history.back(),
 		addPopstateListener: (fn) => window.addEventListener('popstate', fn, true),
 		removePopstateListener: (fn) => window.removeEventListener('popstate', fn, true),
 	};
@@ -127,10 +125,14 @@ export function installNavGuard(opts: NavGuardOptions, env: NavGuardEnv = realEn
 	function arm(): void {
 		if (armed) return;
 		armed = true;
-		try {
-			env.pushSentinel(sentinel());
-		} catch {
-			/* history refused */
+		// Reuse an existing top-of-stack sentinel across unlock/re-lock cycles so
+		// history never bloats and disarm never needs to call history.back().
+		if (!isNavSentinel(env.getState())) {
+			try {
+				env.pushSentinel(sentinel());
+			} catch {
+				/* history refused */
+			}
 		}
 		env.addPopstateListener(onPop);
 	}
@@ -139,15 +141,9 @@ export function installNavGuard(opts: NavGuardOptions, env: NavGuardEnv = realEn
 		if (!armed) return;
 		armed = false;
 		env.removePopstateListener(onPop);
-		// Clean our sentinel off the stack, but ONLY if it is still top-of-stack —
-		// never pop a foreign (xCloud) entry.
-		if (isNavSentinel(env.getState())) {
-			try {
-				env.back();
-			} catch {
-				/* ignore */
-			}
-		}
+		// Intentionally do NOT call history.back() here: popping asynchronously on
+		// Escape / pointer-lock loss triggers SPA popstate / React Router blockers
+		// (issue #12: "Switch game / Never mind" + reload).
 	}
 
 	function uninstall(): void {

@@ -388,8 +388,36 @@ function syncMetadataSession(pathname: string, productId: string | null): void {
 // single failure can't wedge the chain).
 let resolveChain: Promise<void> = Promise.resolve();
 let retryTimer: ReturnType<typeof setTimeout> | null = null;
+let navPollInterval: ReturnType<typeof setInterval> | null = null;
+let unsubscribeProfiles: (() => void) | null = null;
+let tornDown = false;
 const selectionCoordinator = new SelectionCoordinator();
 let tabWriteChain: Promise<void> = Promise.resolve();
+
+function isExtensionContextInvalidated(error: unknown): boolean {
+	try {
+		if (!chrome.runtime?.id) return true;
+	} catch {
+		return true;
+	}
+	return error instanceof Error && /Extension context invalidated/i.test(error.message);
+}
+
+function teardownOnInvalidation(): void {
+	if (tornDown) return;
+	tornDown = true;
+	if (navPollInterval !== null) {
+		clearInterval(navPollInterval);
+		navPollInterval = null;
+	}
+	if (retryTimer !== null) {
+		clearTimeout(retryTimer);
+		retryTimer = null;
+	}
+	cancelMetadataSession();
+	unsubscribeProfiles?.();
+	unsubscribeProfiles = null;
+}
 
 /** Serialize session writes so a newer explicit selection always writes last. */
 function queueTabWrite(
@@ -403,6 +431,7 @@ function queueTabWrite(
 	return tabWriteChain;
 }
 function scheduleResolve(isNavigation: boolean): Promise<void> {
+	if (tornDown) return resolveChain;
 	resolveChain = resolveChain
 		.then(() =>
 			selectionCoordinator.resolveUntilStable((generation) =>
@@ -410,8 +439,12 @@ function scheduleResolve(isNavigation: boolean): Promise<void> {
 			),
 		)
 		.catch((error: unknown) => {
+			if (isExtensionContextInvalidated(error)) {
+				teardownOnInvalidation();
+				return;
+			}
 			console.error('padmonk: bridge resolution failed:', error);
-			if (retryTimer == null) {
+			if (retryTimer == null && !tornDown) {
 				retryTimer = setTimeout(() => {
 					retryTimer = null;
 					scheduleResolve(false);
@@ -421,43 +454,17 @@ function scheduleResolve(isNavigation: boolean): Promise<void> {
 	return resolveChain;
 }
 
-// Empty per-frame context block — shape posted before (or absent) a
-// resolution. Deduped here so the `lastPayload` seed and `post()` share one
-// literal; `postResolved()` overrides every field with computed values.
-const EMPTY_CONTEXT = {
-	profiles: [] as { id: string; name: string }[],
-	activeProfileId: '',
-	productId: null as string | null,
-	slug: null as string | null,
-	gameName: null as string | null,
-	gameImageUrl: '',
-	contextDefaultProfileId: '',
-	contextScope: 'global' as 'game' | 'global',
-};
-
-// The last full payload we posted — replayed verbatim when MAIN sends `hello`
-// (handshake below). Seeded with assets + safe defaults so a `hello` that lands
-// before the first resolution still gets the asset URLs.
-let lastPayload: BridgePayload = {
-	__padmonk: 'config',
-	config: {},
-	...assetUrls(),
-	...EMPTY_CONTEXT,
-};
+// Last fully-resolved payload posted to MAIN. Starts null until worker
+// authority actually resolves, so MAIN stays inert instead of treating an
+// asset-only handshake as hydrated default config.
+let lastResolvedPayload: BridgePayload | null = null;
 
 /**
- * Post an asset-only payload (empty/standalone config) to MAIN. Used ONLY for
- * the proactive handshake post before storage is read — asset URLs don't depend
- * on storage, so MAIN can render with defaults until the first resolution lands.
+ * Post extension asset URLs only (does not carry a Config and does not complete
+ * MAIN's config handshake).
  */
-function post(config: Config | Record<string, never>): void {
-	lastPayload = {
-		__padmonk: 'config',
-		config,
-		...assetUrls(),
-		...EMPTY_CONTEXT,
-	};
-	window.postMessage(lastPayload, '*');
+function postAssets(): void {
+	window.postMessage({ __padmonk: 'assets', ...assetUrls() }, '*');
 }
 
 /** Post the fully-resolved payload (config + profiles + context) to MAIN. */
@@ -472,7 +479,7 @@ function postResolved(): void {
 		? (pstate.gameDefaults[productId] ?? pstate.globalDefaultProfileId)
 		: pstate.globalDefaultProfileId;
 	const contextScope: 'game' | 'global' = hasGameDefault ? 'game' : 'global';
-	lastPayload = {
+	lastResolvedPayload = {
 		__padmonk: 'config',
 		config,
 		...assetUrls(),
@@ -485,7 +492,7 @@ function postResolved(): void {
 		contextDefaultProfileId,
 		contextScope,
 	};
-	window.postMessage(lastPayload, '*');
+	window.postMessage(lastResolvedPayload, '*');
 }
 
 /** Best-effort auto-load toast: posted on a NAVIGATION into a game default. */
@@ -495,11 +502,10 @@ function postToast(profileName: string, gameName: string): void {
 
 // HANDSHAKE (fixes the dynamic-import race): the MAIN-world inject coordinator
 // registers its `message` listener asynchronously (CRXJS loads it via dynamic
-// import), so a single proactive post can land before MAIN is listening — and
-// every asset URL silently goes missing. So we BOTH (a) post proactively, and
-// (b) reply to MAIN's `hello` pings with the latest payload. Asset URLs do not
-// depend on storage, so we post them immediately before worker authority resolves.
-post({});
+// import), so a single proactive post can land before MAIN is listening.
+// Post asset URLs immediately, and reply to `hello` pings with assets plus
+// `lastResolvedPayload` once worker authority has resolved.
+postAssets();
 
 /** Send one narrow durable mutation. Reply is acknowledgement only; resolve reads authority. */
 async function mutateDurable(command: ProfilesMutationCommand): Promise<boolean> {
@@ -646,7 +652,10 @@ window.addEventListener('message', (e) => {
 
 	switch (command.type) {
 		case 'hello':
-			window.postMessage(lastPayload, '*');
+			postAssets();
+			if (lastResolvedPayload !== null) {
+				window.postMessage(lastResolvedPayload, '*');
+			}
 			return;
 		case 'set-enabled':
 			void setEnabledFromMain(command.enabled);
@@ -782,7 +791,8 @@ void acquireTabId().then(
 // (mirrors inject.ts's 1s URL poll) and re-resolve on a change. Re-learn whoami
 // so multi-surface refresh attempts pick up the new attemptSurface.
 let lastPath = location.pathname;
-setInterval(() => {
+navPollInterval = setInterval(() => {
+	if (tornDown) return;
 	if (location.pathname === lastPath) return;
 	lastPath = location.pathname;
 	void acquireTabId().then(
@@ -793,4 +803,4 @@ setInterval(() => {
 
 // Store-change watch: any Options/popup edit re-resolves this tab and re-posts.
 // resolveAndPost reads fresh state itself, so we ignore the callback's argument.
-onProfilesChanged(() => scheduleResolve(false));
+unsubscribeProfiles = onProfilesChanged(() => scheduleResolve(false));

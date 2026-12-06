@@ -69,9 +69,6 @@ function makeFakeEnv(initial: unknown = null) {
 	const env: NavGuardEnv = {
 		getState: () => stack[stack.length - 1],
 		pushSentinel: (s) => stack.push(s),
-		back: () => {
-			stack.pop();
-		},
 		addPopstateListener: (fn) => {
 			listener = fn;
 		},
@@ -130,16 +127,28 @@ describe('installNavGuard', () => {
 		expect(onNavInput).not.toHaveBeenCalled();
 	});
 
-	it('disarm() removes the listener and pops our sentinel when top-of-stack', () => {
+	it('disarm() removes listener without calling history.back() or triggering popstate', () => {
+		const f = makeFakeEnv({ page: 'game' });
+		const guard = installNavGuard({ onNavInput: vi.fn() }, f.env);
+		guard.arm();
+		const depthBeforeDisarm = f.stack.length;
+		guard.disarm();
+		expect(f.hasListener()).toBe(false);
+		expect(f.stack.length).toBe(depthBeforeDisarm);
+		expect(isNavSentinel(f.stack[f.stack.length - 1])).toBe(true);
+	});
+
+	it('repeated arm/disarm cycles reuse top-of-stack sentinel without growing history', () => {
 		const f = makeFakeEnv({ page: 'game' });
 		const guard = installNavGuard({ onNavInput: vi.fn() }, f.env);
 		guard.arm();
 		guard.disarm();
-		expect(f.hasListener()).toBe(false);
-		expect(f.stack[f.stack.length - 1]).toEqual({ page: 'game' }); // sentinel cleaned off
+		guard.arm();
+		guard.disarm();
+		expect(f.stack.length).toBe(2);
 	});
 
-	it('disarm() never pops a foreign top-of-stack entry', () => {
+	it('disarm() leaves foreign top-of-stack entry untouched and re-arm pushes new sentinel', () => {
 		const f = makeFakeEnv(null);
 		const guard = installNavGuard({ onNavInput: vi.fn() }, f.env);
 		guard.arm();
@@ -147,7 +156,10 @@ describe('installNavGuard', () => {
 		f.env.pushSentinel({ xcloud: 'route' });
 		const depth = f.stack.length;
 		guard.disarm();
-		expect(f.stack.length).toBe(depth); // untouched — we don't pop foreign entries
+		expect(f.stack.length).toBe(depth);
+		guard.arm();
+		expect(f.stack.length).toBe(depth + 1);
+		expect(isNavSentinel(f.stack[f.stack.length - 1])).toBe(true);
 	});
 
 	it('disarmed guard ignores stray popstates', () => {

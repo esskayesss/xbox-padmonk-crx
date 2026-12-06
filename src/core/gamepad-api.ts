@@ -16,8 +16,8 @@ export interface GetGamepadsOverrideOptions {
 }
 
 /** Find first unused native slot without changing runtime state. */
-export function findFreeGamepadIndex(native: readonly (Gamepad | null)[]): number {
-	const slot = native.findIndex((gamepad) => gamepad === null);
+export function findFreeGamepadIndex(native: readonly (Gamepad | null | undefined)[]): number {
+	const slot = native.findIndex((gamepad) => gamepad == null);
 	return slot === -1 ? native.length : slot;
 }
 
@@ -38,6 +38,9 @@ export function createGetGamepadsOverride(
 		const index = state.virtualIndex;
 		if (real[index] !== null && real[index] !== undefined) return real;
 		const out = [...real];
+		// Never leave sparse `undefined` holes before `index` (e.g. `play.xbox.com`
+		// calls `navigator.getGamepads().filter((e) => e !== null)`).
+		while (out.length <= index) out.push(null);
 		out[index] = snapshot(state, index);
 		return out;
 	};

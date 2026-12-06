@@ -1,21 +1,16 @@
 // padmonk input-capture — MAIN-world DOM event wiring.
 //
-// All keyboard / mouse / wheel / pointer-lock / scroll-suppression / focus-loss
-// listeners live here, ported faithfully from the legacy inject.js monolith. The
-// coordinator (inject.ts) owns state + config + UI and hands us a small typed
+// All keyboard / mouse / wheel / pointer-lock / focus-loss listeners live here.
+// The coordinator (inject.ts) owns state + config + UI and passes a typed
 // `CaptureController` so this module stays pure DOM plumbing.
 //
-// Capture-phase everywhere: we attach in the CAPTURE phase so we beat the page's
-// own handlers (Space-scroll, etc.) before they run.
+// Capture-phase on window/document: we attach in CAPTURE phase so we intercept
+// mapped gameplay keys before page handlers while yielding cleanly to Xbox
+// dialogs, editable fields, interactive controls, and first-click pointer lock.
 
 import { comboMatches } from '../core/combos';
 import type { Config } from '../core/types';
 
-/**
- * The seam between the coordinator (inject.ts) and the DOM wiring. The
- * coordinator implements this; input-capture only calls it. Keeps state +
- * lifecycle in one place and listeners in another.
- */
 /** Hardware-originated events only. Synthetic page events must not mutate pad state. */
 export function isTrustedHardwareEvent(event: Pick<Event, 'isTrusted'>): boolean {
 	return event.isTrusted;
@@ -58,12 +53,22 @@ export interface CaptureController {
 	onToggleCombo(): void;
 	/** Help-combo pressed (F9): toggle the binds overlay. */
 	onHelpCombo(): void;
-	/** Escape pressed: close the overlay if open. */
-	onEscape(): void;
+	/** Escape pressed: close overlay if open; returns true when consumed. */
+	onEscape(): boolean;
 	/** True when an event originated inside our HUD/overlay shadow hosts. */
 	isUiEvent(e: Event): boolean;
-	/** Request pointer lock if config.lockPointerOnClick (caller gates down/!locked). */
-	requestPointerLockIfEnabled(): void;
+	/** True when keyboard input is aimed at an editable input/textarea/contentEditable. */
+	isEditableTarget(e: Event): boolean;
+	/** True when the page has a visible non-Padmonk modal/dialog blocking gameplay. */
+	hasBlockingDialog(): boolean;
+	/** True when an unlocked mouse press targets an interactive page UI control. */
+	isInteractiveClickTarget(e: Event): boolean;
+	/** Schedule deferred pointer lock after page pointerup/click handlers finish. */
+	schedulePointerLock(): void;
+	/** Cancel any pending deferred pointer lock request. */
+	cancelPendingPointerLock(): void;
+	/** Notify coordinator on document pointerlockerror. */
+	onPointerLockError(): void;
 	/** Accumulate raw mouse movement into the pad's pending right-stick delta. */
 	addMouseDelta(dx: number, dy: number): void;
 	/** Drop all held inputs + pending mouse delta (focus/visibility loss, toggle-off). */
@@ -72,45 +77,83 @@ export interface CaptureController {
 	onPointerLockChange(locked: boolean): void;
 }
 
+function swallow(e: Event): void {
+	e.preventDefault();
+	e.stopPropagation();
+	if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+}
+
+const WHEEL_PRESS_MS = 40;
+const WHEEL_GAP_MS = 30;
+const WHEEL_MAX_QUEUED = 2;
+
+type WheelId = 'WheelUp' | 'WheelDown';
+interface WheelPulseState {
+	phase: 'idle' | 'pressed' | 'gap';
+	timer: ReturnType<typeof setTimeout> | undefined;
+	queued: number;
+}
+
 /**
  * Attach every page listener and return a teardown fn that removes them all.
- * Ports the legacy capture layer 1:1.
  */
 export function installInputCapture(ctrl: CaptureController): () => void {
-	// --- Scroll-suppression state (the "swallow" dance, ported verbatim) -------
-	//
-	// When we swallow a mapped key/mouse/wheel event we must also undo any scroll
-	// the page may already have queued for it. Strategy (legacy):
-	//   1. Mark a 250ms window during which scrolling is forbidden.
-	//   2. preventDefault + stop*Propagation so the page never sees the event.
-	//   3. Re-pin the scroll position across THREE async phases (microtask, rAF,
-	//      macrotask) because different engines apply scroll at different points.
-	// A capture-phase scroll listener records the last *allowed* position while we
-	// are NOT blocking, so restoreScroll knows where to snap back to.
-	let blockScrollUntil = 0;
-	let lastAllowedScrollX = window.scrollX;
-	let lastAllowedScrollY = window.scrollY;
+	let pointerLocked = document.pointerLockElement != null;
+	ctrl.onPointerLockChange(pointerLocked);
 
-	function restoreScroll(): void {
-		if (performance.now() <= blockScrollUntil) {
-			window.scrollTo(lastAllowedScrollX, lastAllowedScrollY);
+	const eventCoordinator = createInputEventCoordinator();
+	const swallowedComboCodes = new Set<string>();
+	const passedThroughButtons = new Set<number>();
+	let pendingLockButton: number | null = null;
+	const wheelPulses: Record<WheelId, WheelPulseState> = {
+		WheelUp: { phase: 'idle', timer: undefined, queued: 0 },
+		WheelDown: { phase: 'idle', timer: undefined, queued: 0 },
+	};
+
+	function clearWheelPulses(): void {
+		for (const id of ['WheelUp', 'WheelDown'] as const) {
+			const state = wheelPulses[id];
+			if (state.timer !== undefined) clearTimeout(state.timer);
+			state.timer = undefined;
+			state.phase = 'idle';
+			state.queued = 0;
 		}
 	}
 
-	function swallow(e: Event): void {
-		blockScrollUntil = performance.now() + 250;
-		e.preventDefault();
-		e.stopPropagation();
-		if (e.stopImmediatePropagation) e.stopImmediatePropagation();
-		// Re-pin across all three timing phases — see note above.
-		queueMicrotask(restoreScroll);
-		requestAnimationFrame(restoreScroll);
-		setTimeout(restoreScroll, 0);
+	function startWheelPulse(id: WheelId): void {
+		const state = wheelPulses[id];
+		state.phase = 'pressed';
+		ctrl.apply(id, true);
+		state.timer = setTimeout(() => {
+			state.timer = undefined;
+			ctrl.apply(id, false);
+			if (state.queued > 0 && ctrl.getConfig().enabled && ctrl.isBound(id)) {
+				state.phase = 'gap';
+				state.timer = setTimeout(() => {
+					state.timer = undefined;
+					if (!ctrl.getConfig().enabled || !ctrl.isBound(id)) {
+						state.phase = 'idle';
+						state.queued = 0;
+						return;
+					}
+					state.queued -= 1;
+					startWheelPulse(id);
+				}, WHEEL_GAP_MS);
+			} else {
+				state.phase = 'idle';
+				state.queued = 0;
+			}
+		}, WHEEL_PRESS_MS);
 	}
 
-	// --- Pointer-lock tracking -------------------------------------------------
-	let pointerLocked = document.pointerLockElement != null;
-	ctrl.onPointerLockChange(pointerLocked);
+	function triggerWheelNotch(id: WheelId): void {
+		const state = wheelPulses[id];
+		if (state.phase === 'idle') {
+			startWheelPulse(id);
+		} else {
+			state.queued = Math.min(state.queued + 1, WHEEL_MAX_QUEUED);
+		}
+	}
 
 	// --- Keyboard --------------------------------------------------------------
 	function onKey(e: KeyboardEvent, down: boolean): void {
@@ -120,24 +163,37 @@ export function installInputCapture(ctrl: CaptureController): () => void {
 		}
 		const config = ctrl.getConfig();
 
+		// Release matching swallowed combo/Escape keys cleanly so the page never sees
+		// an unmatched keyup.
+		if (!down && swallowedComboCodes.has(e.code)) {
+			swallowedComboCodes.delete(e.code);
+			ctrl.apply(e.code, false);
+			swallow(e);
+			return;
+		}
+		if (down && e.repeat && swallowedComboCodes.has(e.code)) {
+			swallow(e);
+			return;
+		}
+
 		// Combos + Escape are checked BEFORE the enabled gate, so the toggle combo
 		// can re-enable a disabled pad. Combos only on a fresh (non-repeat) down.
 		if (down && !e.repeat && comboMatches(config.helpCombo, e)) {
 			ctrl.onHelpCombo();
+			swallowedComboCodes.add(e.code);
 			swallow(e);
 			return;
 		}
 		if (down && !e.repeat && comboMatches(config.toggleCombo, e)) {
 			ctrl.onToggleCombo();
+			swallowedComboCodes.add(e.code);
 			swallow(e);
 			return;
 		}
-		if (down && e.code === 'Escape') {
-			ctrl.onEscape();
-			// Note: do not swallow Escape unconditionally; legacy only acted when the
-			// overlay was open. onEscape is a no-op when closed; swallow is harmless
-			// here but we keep it scoped to avoid eating Escape for the page when our
-			// overlay is closed. (Match legacy: swallow only mattered with overlay up.)
+		if (down && e.code === 'Escape' && !e.repeat && ctrl.onEscape()) {
+			swallowedComboCodes.add(e.code);
+			swallow(e);
+			return;
 		}
 
 		// A release can arrive after config disabled or remapped its id. It must still
@@ -146,70 +202,25 @@ export function installInputCapture(ctrl: CaptureController): () => void {
 		if (!config.enabled) return;
 
 		const mapped = ctrl.isBound(e.code);
-		if (mapped) {
-			// Always swallow mapped keys — including autorepeat keydowns — so Space
-			// can't scroll / PageDown the page while also acting as Xbox A.
-			swallow(e);
+		if (!mapped) return;
+
+		// While unlocked, never hijack typing into page inputs or open site dialogs.
+		if (!pointerLocked && (ctrl.isEditableTarget(e) || ctrl.hasBlockingDialog())) {
+			return;
 		}
-		if (e.repeat) return;
-		if (down && mapped) ctrl.apply(e.code, true);
+
+		swallow(e);
+		if (down && !e.repeat) ctrl.apply(e.code, true);
 	}
 
-	function onKeyPress(e: KeyboardEvent): void {
-		if (ctrl.isUiEvent(e)) return;
-		const config = ctrl.getConfig();
-		if (!config.enabled) return;
-		// Some browsers/pages scroll on keypress rather than keydown.
-		const code = e.code || (e.key === ' ' ? 'Space' : '');
-		if (code && ctrl.isBound(code)) swallow(e);
-	}
-
-	// Keyboard guards are bound on multiple DOM levels because Space-scroll can be
-	// attached to body/document by sites. Track bound targets for clean teardown.
-	const keyboardTargets = new Set<EventTarget>();
-	const eventCoordinator = createInputEventCoordinator();
 	const keydownHandler = (e: Event) => {
 		eventCoordinator.handle(e, (event) => onKey(event as KeyboardEvent, true));
 	};
 	const keyupHandler = (e: Event) => {
 		eventCoordinator.handle(e, (event) => onKey(event as KeyboardEvent, false));
 	};
-	const keypressHandler = (e: Event) => {
-		eventCoordinator.handle(e, (event) => onKeyPress(event as KeyboardEvent));
-	};
-
-	function bindKeyboardGuards(target: EventTarget | null): void {
-		if (!target || keyboardTargets.has(target)) return;
-		keyboardTargets.add(target);
-		target.addEventListener('keydown', keydownHandler, true);
-		target.addEventListener('keypress', keypressHandler, true);
-		target.addEventListener('keyup', keyupHandler, true);
-	}
-
-	function bindBodyKeyboardGuards(): void {
-		bindKeyboardGuards(document.documentElement);
-		bindKeyboardGuards(document.body);
-	}
-
-	bindKeyboardGuards(window);
-	bindKeyboardGuards(document);
-	bindBodyKeyboardGuards();
-	let bodyGuardListener: (() => void) | null = null;
-	if (!document.body) {
-		bodyGuardListener = bindBodyKeyboardGuards;
-		document.addEventListener('DOMContentLoaded', bindBodyKeyboardGuards, { once: true });
-	}
-
-	// --- Scroll listener (records last allowed position; re-pins while blocking) -
-	const scrollHandler = (): void => {
-		if (performance.now() <= blockScrollUntil) {
-			restoreScroll();
-			return;
-		}
-		lastAllowedScrollX = window.scrollX;
-		lastAllowedScrollY = window.scrollY;
-	};
-	window.addEventListener('scroll', scrollHandler, true);
+	window.addEventListener('keydown', keydownHandler, true);
+	window.addEventListener('keyup', keyupHandler, true);
 
 	// --- Mouse buttons ---------------------------------------------------------
 	function onMouseButton(e: MouseEvent, down: boolean): void {
@@ -217,7 +228,11 @@ export function installInputCapture(ctrl: CaptureController): () => void {
 		// CLICK-SAFETY: UI presses never bind or pointer-lock, but a release that
 		// lands over UI must still clear a page-originated held mouse button.
 		if (ctrl.isUiEvent(e)) {
-			if (!down) ctrl.apply(id, false);
+			if (!down) {
+				ctrl.apply(id, false);
+				passedThroughButtons.delete(e.button);
+				if (pendingLockButton === e.button) pendingLockButton = null;
+			}
 			return;
 		}
 
@@ -225,15 +240,59 @@ export function installInputCapture(ctrl: CaptureController): () => void {
 		if (!down) ctrl.apply(id, false);
 
 		const config = ctrl.getConfig();
-		if (!config.enabled) return;
-		const mapped = ctrl.isBound(id);
-
-		// Pointer lock is requested on any (non-UI) page mousedown, independent of
-		// whether the button itself is bound. Caller checks lockPointerOnClick.
-		if (down && !pointerLocked) {
-			ctrl.requestPointerLockIfEnabled();
+		// If the matching mousedown passed through to the page (e.g. first-click
+		// unlock or dialog click), let its mouseup pass through too even if the site
+		// acquired pointer lock in between.
+		if (!down && passedThroughButtons.delete(e.button)) {
+			if (pendingLockButton === e.button) {
+				pendingLockButton = null;
+				if (config.enabled && !pointerLocked && !ctrl.hasBlockingDialog()) {
+					ctrl.schedulePointerLock();
+				}
+			}
+			return;
 		}
 
+		if (!config.enabled) {
+			pendingLockButton = null;
+			return;
+		}
+		const mapped = ctrl.isBound(id);
+
+		if (!pointerLocked) {
+			if (down) {
+				if (ctrl.hasBlockingDialog() || ctrl.isInteractiveClickTarget(e)) {
+					pendingLockButton = null;
+					passedThroughButtons.add(e.button);
+					return;
+				}
+				if (config.lockPointerOnClick) {
+					pendingLockButton = e.button;
+					// Let the first unlocked Mouse0 click reach the page intact so xCloud
+					// handles its own gesture gate / pointer lock before Padmonk steps in.
+					if (e.button === 0) {
+						passedThroughButtons.add(e.button);
+						return;
+					}
+				}
+				if (mapped) {
+					ctrl.apply(id, true);
+					swallow(e);
+				} else {
+					passedThroughButtons.add(e.button);
+				}
+				return;
+			}
+
+			if (pendingLockButton === e.button) {
+				pendingLockButton = null;
+				if (!ctrl.hasBlockingDialog()) ctrl.schedulePointerLock();
+			}
+			if (mapped) swallow(e);
+			return;
+		}
+
+		pendingLockButton = null;
 		if (mapped) {
 			if (down) ctrl.apply(id, true);
 			swallow(e);
@@ -269,12 +328,12 @@ export function installInputCapture(ctrl: CaptureController): () => void {
 			const config = ctrl.getConfig();
 			if (!config.enabled) return;
 			const we = event as WheelEvent;
-			const id = we.deltaY < 0 ? 'WheelUp' : 'WheelDown';
-			if (ctrl.isBound(id)) {
-				ctrl.apply(id, true);
-				setTimeout(() => ctrl.apply(id, false), 60); // pulse: release shortly after
-				swallow(event);
-			}
+			if (we.deltaY === 0) return;
+			const id: WheelId = we.deltaY < 0 ? 'WheelUp' : 'WheelDown';
+			if (!ctrl.isBound(id)) return;
+			if (!pointerLocked && ctrl.hasBlockingDialog()) return;
+			triggerWheelNotch(id);
+			swallow(event);
 		});
 	};
 	window.addEventListener('wheel', wheelHandler, { capture: true, passive: false });
@@ -288,41 +347,51 @@ export function installInputCapture(ctrl: CaptureController): () => void {
 	};
 	window.addEventListener('contextmenu', contextmenuHandler, true);
 
-	// --- Pointer-lock change ---------------------------------------------------
+	// --- Pointer-lock change / error -------------------------------------------
 	const pointerlockchangeHandler = (): void => {
 		pointerLocked = document.pointerLockElement != null;
+		if (pointerLocked) pendingLockButton = null;
 		ctrl.onPointerLockChange(pointerLocked);
 	};
+	const pointerlockerrorHandler = (): void => {
+		pendingLockButton = null;
+		ctrl.onPointerLockError();
+	};
 	document.addEventListener('pointerlockchange', pointerlockchangeHandler, true);
+	document.addEventListener('pointerlockerror', pointerlockerrorHandler, true);
 
 	// --- Focus / visibility loss: clear stuck inputs ---------------------------
 	// If a keyup/mouseup fires outside the page (Alt-Tab while holding W) it never
 	// reaches us, so the input would stick. Drop everything on focus/visibility loss.
-	const blurHandler = (): void => ctrl.clearInputs();
+	function resetOnFocusLoss(): void {
+		pendingLockButton = null;
+		passedThroughButtons.clear();
+		swallowedComboCodes.clear();
+		clearWheelPulses();
+		ctrl.cancelPendingPointerLock();
+		ctrl.clearInputs();
+	}
+	const blurHandler = (): void => resetOnFocusLoss();
 	const visibilityHandler = (): void => {
-		if (document.visibilityState === 'hidden') ctrl.clearInputs();
+		if (document.visibilityState === 'hidden') resetOnFocusLoss();
 	};
 	window.addEventListener('blur', blurHandler, true);
 	document.addEventListener('visibilitychange', visibilityHandler, true);
 
 	// --- Teardown --------------------------------------------------------------
 	return function uninstall(): void {
-		for (const target of keyboardTargets) {
-			target.removeEventListener('keydown', keydownHandler, true);
-			target.removeEventListener('keypress', keypressHandler, true);
-			target.removeEventListener('keyup', keyupHandler, true);
-		}
-		keyboardTargets.clear();
-		if (bodyGuardListener) {
-			document.removeEventListener('DOMContentLoaded', bodyGuardListener);
-		}
-		window.removeEventListener('scroll', scrollHandler, true);
+		clearWheelPulses();
+		passedThroughButtons.clear();
+		swallowedComboCodes.clear();
+		window.removeEventListener('keydown', keydownHandler, true);
+		window.removeEventListener('keyup', keyupHandler, true);
 		window.removeEventListener('mousedown', mousedownHandler, true);
 		window.removeEventListener('mouseup', mouseupHandler, true);
 		window.removeEventListener('mousemove', mousemoveHandler, true);
 		window.removeEventListener('wheel', wheelHandler, true);
 		window.removeEventListener('contextmenu', contextmenuHandler, true);
 		document.removeEventListener('pointerlockchange', pointerlockchangeHandler, true);
+		document.removeEventListener('pointerlockerror', pointerlockerrorHandler, true);
 		window.removeEventListener('blur', blurHandler, true);
 		document.removeEventListener('visibilitychange', visibilityHandler, true);
 	};

@@ -45,6 +45,12 @@ import {
 	createNativeRuntimeCoordinator,
 	type NativeRuntimeCoordinator,
 } from './native-runtime-coordinator';
+import { createPointerLockCoordinator } from './pointer-lock';
+import {
+	hasBlockingPageDialog,
+	isEditableEventTarget,
+	isInteractiveClickTarget,
+} from './surface-gate';
 import { isActiveGamePath } from './page-match';
 
 declare global {
@@ -60,9 +66,10 @@ if (!window.__padmonkInstalled) {
 }
 
 function main(): void {
-	// 2. State + config (defaults until the bridge posts) + asset URLs.
+	// 2. State + config (start inert/disabled until the bridge posts hydrated
+	//    storage authority) + asset URLs.
 	const state = createGamepadState();
-	const initialDurableConfig = normalizeConfig(undefined);
+	const initialDurableConfig: Config = { ...normalizeConfig(undefined), enabled: false };
 	// Every runtime-facing consumer reads effective config. Durable intent stays
 	// in nativeRuntime so native-pad suppression never writes globals.enabled.
 	let config: Config = { ...initialDurableConfig };
@@ -70,6 +77,7 @@ function main(): void {
 	let bindIconBase = '';
 	let controllerUrl = '';
 	let overlayOpen = false;
+	let gotConfig = false;
 
 	// Overlay profile context. Defaults keep off-game documents valid.
 	let profiles: { id: string; name: string }[] = [];
@@ -155,7 +163,15 @@ function main(): void {
 		locale: config.locale,
 	});
 
+	let isTopFrame = false;
+	try {
+		isTopFrame = window === window.top;
+	} catch {
+		isTopFrame = false;
+	}
+
 	function mountUi(): void {
+		if (!isTopFrame) return;
 		hud = mountHud(hudProps());
 		overlay = mountOverlay(overlayProps());
 		toastUi = mountToast(toastProps());
@@ -170,12 +186,14 @@ function main(): void {
 	// Fade the HUD only on an active game session. Xbox routes client-side, so poll
 	// the URL and refresh when we enter/leave /play/launch/... or /stream/...
 	// (a full reload isn't guaranteed). 1s latency is plenty for a passive opacity change.
-	let lastHref = location.href;
-	setInterval(() => {
-		if (location.href === lastHref) return;
-		lastHref = location.href;
-		refreshUi();
-	}, 1000);
+	if (isTopFrame) {
+		let lastHref = location.href;
+		setInterval(() => {
+			if (location.href === lastHref) return;
+			lastHref = location.href;
+			refreshUi();
+		}, 1000);
+	}
 
 	// 6. Lifecycle helpers. Runtime transition controller owns every config origin
 	// and input edge, keeping snapshots/events/config transitions coherent.
@@ -213,6 +231,14 @@ function main(): void {
 	// controller bind OR mouse→LStick activation. Authoritative pulse routes
 	// through apply() so Hold/Toggle activation works without browser navigation.
 	let pointerLocked = false;
+	let navFallbackReleaseTimer: ReturnType<typeof setTimeout> | undefined;
+	const pointerLock = createPointerLockCoordinator({
+		canRequestLock: () =>
+			config.enabled &&
+			config.lockPointerOnClick &&
+			!overlayOpen &&
+			!hasBlockingPageDialog(document),
+	});
 	function pulseNavButtonFallback(): void {
 		// A trusted raw edge is authoritative. The history sentinel is fallback only;
 		// dedupe it so Toggle cannot flip twice. The sentinel protects browser Back,
@@ -220,9 +246,13 @@ function main(): void {
 		if (performance.now() - lastRawNavDownAt < 250) return;
 		const id = 'Mouse3';
 		if (!isNavMouseInputActive(id, config.bindings, config.mouseLStickInput)) return;
+		if (navFallbackReleaseTimer !== undefined) clearTimeout(navFallbackReleaseTimer);
 		apply(id, true, 'nav-fallback');
-		setTimeout(
-			() => apply(id, false, 'nav-fallback'),
+		navFallbackReleaseTimer = setTimeout(
+			() => {
+				navFallbackReleaseTimer = undefined;
+				apply(id, false, 'nav-fallback');
+			},
 			config.mouseLStickMode === 'hold' ? 250 : 60,
 		);
 	}
@@ -267,14 +297,7 @@ function main(): void {
 			window.dispatchEvent(makeGamepadDisconnectedEvent(snapshot(state, index)));
 			refreshUi();
 		},
-		exitPointerLock: () => {
-			if (!document.pointerLockElement) return;
-			try {
-				document.exitPointerLock();
-			} catch {
-				/* ignore */
-			}
-		},
+		exitPointerLock: () => pointerLock.exitOwnLock(),
 		reconcileNavGuard: updateNavGuard,
 	});
 	// Per-document coordinator owns durable/effective projection, native epoch
@@ -309,8 +332,10 @@ function main(): void {
 		(event) => gamepadEvents.handleNativeDisconnected(event as GamepadEvent),
 		true,
 	);
-	if (document.body) mountUi();
-	else document.addEventListener('DOMContentLoaded', () => mountUi(), { once: true });
+	if (isTopFrame) {
+		if (document.body) mountUi();
+		else document.addEventListener('DOMContentLoaded', () => mountUi(), { once: true });
+	}
 	requestAnimationFrame(loop);
 
 	// Listener exists before replacement; page sees a native collision only after
@@ -334,6 +359,7 @@ function main(): void {
 		nativeRuntime.enableAnyway();
 	}
 	function toggle(): void {
+		if (!gotConfig) return;
 		nativeRuntime.toggle();
 	}
 	// Scroll-lock the page while the overlay is open (Bug: page scrolled behind
@@ -365,10 +391,13 @@ function main(): void {
 		if (overlayOpen === open) return;
 		overlayOpen = open;
 		if (open) {
-			try {
-				document.exitPointerLock?.();
-			} catch {
-				/* ignore */
+			pointerLock.cancelPending();
+			if (document.pointerLockElement) {
+				try {
+					document.exitPointerLock?.();
+				} catch {
+					/* ignore */
+				}
 			}
 			lockScroll(true);
 		} else {
@@ -379,8 +408,10 @@ function main(): void {
 	function onHelpCombo(): void {
 		setOverlay(!overlayOpen);
 	}
-	function closeOverlay(): void {
+	function closeOverlay(): boolean {
+		if (!overlayOpen) return false;
 		setOverlay(false);
+		return true;
 	}
 	// NativeRuntimeCoordinator is sole toggle authority. It calls this only for
 	// explicit durable intent changes; native-epoch-only Enable Anyway stays local.
@@ -401,7 +432,6 @@ function main(): void {
 	//    HANDSHAKE: the bridge may post before this listener exists (CRXJS loads
 	//    us via async dynamic import). So we PING the bridge with `hello` and keep
 	//    retrying until the first config arrives; the bridge replies on demand.
-	let gotConfig = false;
 	// Every bridge payload updates durable intent only. It never grants this
 	// document native-epoch consent, including after an asset-only handshake.
 	window.addEventListener('message', (e) => {
@@ -414,6 +444,13 @@ function main(): void {
 			const toastGame = typeof d.gameName === 'string' ? d.gameName : '';
 			toast = { id: ++toastSeq, profileName, gameName: toastGame };
 			toastUi?.update({ toast, locale: config.locale });
+			return;
+		}
+		if (d.__padmonk === 'assets') {
+			if (typeof d.iconUrl === 'string' && d.iconUrl) iconUrl = d.iconUrl;
+			if (typeof d.bindIconBase === 'string' && d.bindIconBase) bindIconBase = d.bindIconBase;
+			if (typeof d.controllerUrl === 'string' && d.controllerUrl) controllerUrl = d.controllerUrl;
+			refreshUi();
 			return;
 		}
 		if (d.__padmonk !== 'config') return;
@@ -443,7 +480,7 @@ function main(): void {
 		window.postMessage({ __padmonk: 'hello' }, '*');
 	}
 	requestConfig();
-	for (const t of [50, 150, 400, 900]) setTimeout(requestConfig, t);
+	for (const t of [50, 150, 400, 900, 2000]) setTimeout(requestConfig, t);
 
 	// 8. Wire DOM capture via a small typed controller seam.
 	const ctrl: CaptureController = {
@@ -455,17 +492,12 @@ function main(): void {
 		onHelpCombo,
 		onEscape: closeOverlay,
 		isUiEvent: isPadm0nkUiEvent,
-		requestPointerLockIfEnabled: () => {
-			if (!config.lockPointerOnClick) return;
-			// Bug 3: never (re)lock while the binds modal is open — a click inside the
-			// modal must keep the cursor free so the user can dismiss it.
-			if (overlayOpen) return;
-			try {
-				document.documentElement.requestPointerLock?.();
-			} catch {
-				/* ignore */
-			}
-		},
+		isEditableTarget: (e) => isEditableEventTarget(e, document),
+		hasBlockingDialog: () => hasBlockingPageDialog(document),
+		isInteractiveClickTarget: (e) => isInteractiveClickTarget(e),
+		schedulePointerLock: () => pointerLock.scheduleDeferredLock(),
+		cancelPendingPointerLock: () => pointerLock.cancelPending(),
+		onPointerLockError: () => pointerLock.handlePointerLockError(),
 		addMouseDelta: (dx, dy) => {
 			state.mouseDX += dx;
 			state.mouseDY += dy;
@@ -478,7 +510,8 @@ function main(): void {
 			// the next activation edge / config message.
 			refreshUi();
 		},
-		onPointerLockChange: (locked) => {
+		onPointerLockChange: (_locked) => {
+			const locked = pointerLock.handlePointerLockChange();
 			pointerLocked = locked;
 			if (!locked) {
 				// Lock loss: residual velocity must not coast sticks while unlocked.

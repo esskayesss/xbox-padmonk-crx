@@ -63,13 +63,12 @@ export function resetGamepadState(state: GamepadState): void {
 	state.axes.fill(0);
 }
 
-function vibrationActuatorStub(): GamepadHapticActuator {
-	return {
-		type: 'dual-rumble',
-		playEffect: () => Promise.resolve('complete'),
-		reset: () => Promise.resolve('complete'),
-	} as unknown as GamepadHapticActuator;
-}
+const VIBRATION_ACTUATOR_STUB = Object.freeze({
+	type: 'dual-rumble',
+	effects: Object.freeze(['dual-rumble']),
+	playEffect: () => Promise.resolve('complete'),
+	reset: () => Promise.resolve('complete'),
+}) as unknown as GamepadHapticActuator;
 
 /**
  * Build the W3C Gamepad object the page sees, reflecting current `state`.
@@ -105,7 +104,7 @@ export function snapshot(state: GamepadState, index = 0): Gamepad {
 		timestamp: state.timestamp,
 		axes,
 		buttons,
-		vibrationActuator: vibrationActuatorStub(),
+		vibrationActuator: VIBRATION_ACTUATOR_STUB,
 		hapticActuators: [],
 	} as unknown as Gamepad;
 }

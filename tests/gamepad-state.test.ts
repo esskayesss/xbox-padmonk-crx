@@ -147,15 +147,19 @@ describe('snapshot', () => {
 		expect(cur.buttons[0].pressed && !prev.buttons[0].pressed).toBe(true);
 	});
 
-	it('vibrationActuator stub is dual-rumble and playEffect resolves', async () => {
+	it('vibrationActuator stub is dual-rumble with effects and shared across snapshots', async () => {
 		const s = createGamepadState();
-		const g = snapshot(s, 0);
-		const act = g.vibrationActuator as unknown as {
+		const g1 = snapshot(s, 0);
+		const g2 = snapshot(s, 0);
+		const act = g1.vibrationActuator as unknown as {
 			type: string;
+			effects: string[];
 			playEffect: () => Promise<string>;
 			reset: () => Promise<string>;
 		};
 		expect(act.type).toBe('dual-rumble');
+		expect(act.effects).toEqual(['dual-rumble']);
+		expect(g1.vibrationActuator).toBe(g2.vibrationActuator);
 		await expect(act.playEffect()).resolves.toBe('complete');
 		await expect(act.reset()).resolves.toBe('complete');
 	});
